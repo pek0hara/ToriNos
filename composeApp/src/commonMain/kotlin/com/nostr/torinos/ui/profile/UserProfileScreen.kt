@@ -134,6 +134,13 @@ fun UserProfileScreen(
         }
     }
 
+    if (state.askFirstFollow) {
+        FirstFollowDialog(
+            onStartNewList = viewModel::confirmFirstFollow,
+            onUsedElsewhere = viewModel::declineFirstFollow,
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0),

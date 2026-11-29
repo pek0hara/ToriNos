@@ -42,3 +42,70 @@ internal fun NostrEvent.isNewerThan(other: NostrEvent?): Boolean =
 
 internal fun NostrEvent.isNewerThan(other: NostrEvent?, fallbackCreatedAt: Long): Boolean =
     if (other != null) isNewerThan(other) else createdAt >= fallbackCreatedAt
+
+/** フォロー更新の元にする kind:3。 */
+internal sealed interface FollowListBase {
+    data class Existing(val event: NostrEvent) : FollowListBase
+
+    /** 全リレーが EOSE を返し、どこにも kind:3 が無いと確かめられた。 */
+    data object ConfirmedEmpty : FollowListBase
+
+    /** 既存の kind:3 があるかもしれない。空から作ると既存のフォローを消すおそれがある。 */
+    data object Unknown : FollowListBase
+}
+
+/**
+ * 既存の kind:3 が無いときに空から作ってよいかを決める。
+ * CLOSED や時間切れは「無い」の根拠にしない。全リレーが EOSE を返したときだけ空とみなす。
+ */
+internal fun resolveFollowListBase(
+    accountPubkey: String,
+    loadedEvent: NostrEvent?,
+    knownFollows: Set<String>,
+    targetRelayUrls: Set<String>,
+    storedEndRelayUrls: Set<String>,
+): FollowListBase {
+    loadedEvent?.takeIf { it.kind == 3 && it.pubkey == accountPubkey }
+        ?.let { return FollowListBase.Existing(it) }
+    if (knownFollows.isNotEmpty()) return FollowListBase.Unknown
+    if (targetRelayUrls.isEmpty() || !storedEndRelayUrls.containsAll(targetRelayUrls)) {
+        return FollowListBase.Unknown
+    }
+    return FollowListBase.ConfirmedEmpty
+}
+
+/** 初めての kind:3 を作るときの編集元（署名前の空のリスト）。 */
+internal fun emptyFollowListTemplate(accountPubkey: String): NostrEvent = NostrEvent(
+    id = "",
+    pubkey = accountPubkey,
+    createdAt = 0L,
+    kind = 3,
+    tags = emptyList(),
+    content = "",
+    sig = "",
+)
+
+/** 既存のフォロー一覧があるか確かめられず、ユーザーに「はじめてか」を聞く必要がある。 */
+class FollowListNotFoundException :
+    Exception("応答のないリレーがあり既存のフォロー一覧を確認できないため、更新を中止しました")
+
+/**
+ * フォロー更新の編集元を決める。
+ * 確かめられないときは、ユーザーが「はじめてのフォロー」と答えた場合だけ空から作る。
+ * 手元にフォローが見えているなら、答えにかかわらず空からは作らない（それが消えるため）。
+ */
+internal fun followEditBaseEvent(
+    accountPubkey: String,
+    base: FollowListBase,
+    allowStartingNewList: Boolean,
+    knownFollows: Set<String>,
+): NostrEvent = when (base) {
+    is FollowListBase.Existing -> base.event
+    FollowListBase.ConfirmedEmpty -> emptyFollowListTemplate(accountPubkey)
+    FollowListBase.Unknown ->
+        if (allowStartingNewList && knownFollows.isEmpty()) {
+            emptyFollowListTemplate(accountPubkey)
+        } else {
+            throw FollowListNotFoundException()
+        }
+}

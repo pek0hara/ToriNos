@@ -8,6 +8,7 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.extractNpubReferences
 import com.nostr.torinos.account.AccountSession
+import com.nostr.torinos.network.FollowListNotFoundException
 import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
@@ -30,6 +31,8 @@ data class UserProfileState(
     val isFollowing: Boolean? = null,
     val isFollowLoading: Boolean = false,
     val followError: String? = null,
+    /** 既存のフォロー一覧を確かめられず、「はじめてのフォローか」を聞いている。 */
+    val askFirstFollow: Boolean = false,
     val canFollow: Boolean = false,
     val followingCount: Int = 0,
     /** 数えている最中に届いたフォロワー数。 */
@@ -94,17 +97,39 @@ class UserProfileViewModel(
         }
     }
 
-    fun follow() {
+    fun follow() = follow(allowStartingNewList = false)
+
+    /** 「はじめてフォローする」と答えた。空の一覧から作ってフォローする。 */
+    fun confirmFirstFollow() {
+        _state.update { it.copy(askFirstFollow = false) }
+        follow(allowStartingNewList = true)
+    }
+
+    /** 「他のアプリでも使っていた」と答えた。一覧を消さないようフォローはしない。 */
+    fun declineFirstFollow() {
+        _state.update {
+            it.copy(
+                askFirstFollow = false,
+                followError = "以前使っていたリレーを追加すると、フォロー一覧が見つかることがあります",
+            )
+        }
+    }
+
+    private fun follow(allowStartingNewList: Boolean) {
         if (_state.value.isFollowLoading || !_state.value.canFollow) return
         _state.update {
             it.copy(isFollowing = true, isFollowLoading = true, followError = null)
         }
         launch {
-            checkNotNull(accountSession).followRepository.follow(pubkey)
+            checkNotNull(accountSession).followRepository.follow(pubkey, allowStartingNewList)
                 .onSuccess { _state.update { it.copy(isFollowLoading = false) } }
                 .onFailure { e ->
                     _state.update {
-                        it.copy(isFollowing = false, isFollowLoading = false, followError = e.message)
+                        if (e is FollowListNotFoundException && !allowStartingNewList) {
+                            it.copy(isFollowing = false, isFollowLoading = false, askFirstFollow = true)
+                        } else {
+                            it.copy(isFollowing = false, isFollowLoading = false, followError = e.message)
+                        }
                     }
                 }
         }

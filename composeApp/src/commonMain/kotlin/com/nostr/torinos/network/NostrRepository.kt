@@ -1411,6 +1411,12 @@ object NostrRepository {
             }
             .map { it.relayUrl }
 
+    /** EOSE を返したリレーだけを通知する（CLOSED は含めない）。 */
+    fun endOfStoredEventsRelays(subscriptionId: String): Flow<String> =
+        bus
+            .filter { it.message is RelayMessage.EndOfStoredEvents && it.message.subscriptionId == subscriptionId }
+            .map { it.relayUrl }
+
     fun endOfStoredEvents(subscriptionId: String): Flow<Unit> =
         bus
             .filter { it.message is RelayMessage.EndOfStoredEvents && it.message.subscriptionId == subscriptionId }
