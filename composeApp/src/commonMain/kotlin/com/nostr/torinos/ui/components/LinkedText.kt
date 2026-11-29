@@ -32,6 +32,21 @@ import com.nostr.torinos.model.NostrProfile
 import kotlin.math.roundToInt
 
 /**
+ * 本文のリンク。招待（[com.nostr.torinos.chat.isInAppInviteLink]）はブラウザに渡さず、押したら参加シートで開く
+ * （docs/buzz-invite-link-design.md 5.7）。それ以外は今までどおり OS に開かせる。
+ */
+fun inAppInviteOrUrlAnnotation(url: String, styles: TextLinkStyles): LinkAnnotation =
+    if (com.nostr.torinos.chat.isInAppInviteLink(url)) {
+        LinkAnnotation.Clickable(
+            tag = "invite",
+            styles = styles,
+            linkInteractionListener = { com.nostr.torinos.chat.openInviteLinkInApp(url) },
+        )
+    } else {
+        LinkAnnotation.Url(url = url, styles = styles)
+    }
+
+/**
  * 本文中のグループへのリンク（kind 39000 の naddr、`buzz://`）を開く処理。チャットタブを用意した画面だけが与える。
  * null の間は、これらのリンクを普通の文字として表示する。
  */
@@ -118,7 +133,7 @@ fun LinkedText(
                 when (segment) {
                     is Segment.Link -> when (val link = segment.link) {
                         is TextLink.Uri -> {
-                            pushLink(LinkAnnotation.Url(url = link.uri, styles = linkStyle))
+                            pushLink(inAppInviteOrUrlAnnotation(link.uri, linkStyle))
                             // 本文では短くして読めるようにする。開く先は元の URL のまま。
                             append(shortenUrlForDisplay(link.text))
                             pop()

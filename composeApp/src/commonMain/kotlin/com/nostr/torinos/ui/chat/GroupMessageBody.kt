@@ -117,6 +117,8 @@ internal fun MarkdownMessageBody(
     val groupLinkHandler = com.nostr.torinos.ui.components.LocalGroupLinkHandler.current
     val openLink: (String) -> Unit = { url ->
         when {
+            // 招待はブラウザに渡さず、チャットタブの参加シートで開く（docs/buzz-invite-link-design.md 5.7）。
+            com.nostr.torinos.chat.openInviteLinkInApp(url) -> Unit
             url.startsWith("buzz://", ignoreCase = true) -> onBuzzLink(url)
             url.startsWith("nostr:", ignoreCase = true) -> {
                 val pubkey = com.nostr.torinos.chat.npubOfLink(url)

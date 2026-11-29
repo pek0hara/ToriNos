@@ -1,7 +1,7 @@
 # Buzz の招待リンク（ToriNos から参加とログインまで） 設計
 
 - 作成日: 2026-11-22
-- ステータス: 段階1・段階2を実装済み（段階2の確認は 5.6）。段階3は未実装
+- ステータス: 段階1・段階2を実装済み（段階2の確認は 5.6）。アプリの中で押した招待を参加シートで開く（5.7）。段階3は未実装
 - 関連: [nip29-buzz-design.md](nip29-buzz-design.md) の 2.1・2.2・6.1、[buzz-admin-design.md](buzz-admin-design.md) の 2.4（招待の発行）、[buzz-community-sync-design.md](buzz-community-sync-design.md)（kind 10009 の暗号化項目）、[web-private-key-login-design.md](web-private-key-login-design.md)、[signer-abstraction-design.md](signer-abstraction-design.md)
 - 目的: ToriNos で発行した1本のリンクから、受け取った人がアカウントを用意し、Buzz コミュニティへの参加まで迷わず終えられるようにする。
 
@@ -228,6 +228,32 @@ iOS にも独自スキームを使うことにした（7章の1）。横取り�
 - 入口ページのボタンを押してアプリが開くところ（iOS・Android とも）。Android の Chrome が `intent://` からアプリを開くところ。
 - アプリが入っていないときの動き（iOS Safari は「アドレスが無効」の表示、Android Chrome は Google Play）。
 - 実機。
+
+### 5.7 アプリの中で押した招待（2026-11-28）
+
+フィードやチャットの本文にある招待を押すと、今まではブラウザで Buzz の Web ページが開き、ToriNos では参加できなかった（`torinos://join` はリンクにもならなかった）。押したらブラウザに渡さず、段階1の預かり（`pendingInvites`）に入れる。そこから先（未ログインなら鍵設定、ログイン後にチャットタブの参加シート、確認まで何も送らない）は段階1と同じ。
+
+アプリの中で開く招待（`isInAppInviteLink`）:
+
+| 形 | 条件 |
+|---|---|
+| `https://<host>/invite/<code>`（Buzz の招待） | コードが Buzz の形（`v2.` と43文字）のときだけ。`discord.com/invite/…` など他のサービスの招待は今までどおりブラウザで開く |
+| `torinos://join?…`、Web 版の招待 URL（`#join?…`） | ToriNos の招待として読めるもの |
+| `buzz://join?…` | Markdown のリンク先に書かれたとき |
+
+| 内容 | 場所 |
+|---|---|
+| 判定と預かり | `chat/GroupModel.kt`（`isInAppInviteLink`）、`chat/ToriNosInviteLink.kt`（`offerInAppLink`・`openInviteLinkInApp`） |
+| 本文の `torinos://join?…` をリンクにする（招待でない `torinos://` はしない） | `model/UrlExtraction.kt` |
+| フィードの本文・記事のリンク | `ui/components/LinkedText.kt`（`inAppInviteOrUrlAnnotation`）、`ui/article/ArticleMarkdownContent.kt` |
+| チャットの本文（自動リンクと Markdown のリンク） | `chat/GroupLinkPreview.kt`（`withAutolinks`）、`ui/chat/GroupMessageBody.kt` |
+| リンクのプレビューカード | `ui/components/LinkPreviewCard.kt` |
+
+リンクの注釈のタグには招待コードを入れない（4章）。
+
+確認したこと: 単体テスト `InAppInviteLinkTest`（招待の形と他のサービスの招待の区別、本文の `torinos://join` の検出、チャットの自動リンク、預かり）。
+
+未確認: 実機・シミュレーターで押して参加シートが開くところ。
 
 ## 6. 採らなかった案
 

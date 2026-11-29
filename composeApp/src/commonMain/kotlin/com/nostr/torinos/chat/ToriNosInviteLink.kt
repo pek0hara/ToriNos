@@ -133,6 +133,10 @@ class PendingInviteStore {
         return true
     }
 
+    /** アプリの中で押されたリンク（[isInAppInviteLink]）を預かる。招待でなければ預からずに false。 */
+    fun offerInAppLink(url: String, nowMillis: Long): Boolean =
+        isInAppInviteLink(url) && offer(url, nowMillis)
+
     /** 期限内なら参加シートに渡すリンクを返し、預かりを消す。 */
     fun take(nowMillis: Long): String? {
         val current = _invite.value ?: return null
@@ -147,3 +151,10 @@ class PendingInviteStore {
 
 /** アプリ全体で1つの預かり場所。 */
 val pendingInvites = PendingInviteStore()
+
+/**
+ * 本文などで押された招待リンクを預ける。預けたら true（未ログインなら鍵設定の後に、チャットタブの参加シートが開く）。
+ * false なら招待ではないので、呼び出し側で今までどおり開く。
+ */
+fun openInviteLinkInApp(url: String): Boolean =
+    pendingInvites.offerInAppLink(url, kotlin.time.Clock.System.now().toEpochMilliseconds())

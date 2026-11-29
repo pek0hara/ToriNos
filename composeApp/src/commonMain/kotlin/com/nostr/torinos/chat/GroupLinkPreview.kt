@@ -15,7 +15,7 @@ fun List<MdInline>.withAutolinks(): List<MdInline> = flatMap { inline ->
     if (inline !is MdInline.Text) return@flatMap listOf(inline)
     val links = findTextLinks(inline.text).mapNotNull { link ->
         val url = when (link) {
-            is TextLink.Uri -> link.uri.takeIf(::isSafeExternalLink)
+            is TextLink.Uri -> link.uri.takeIf { isSafeExternalLink(it) || isInAppInviteLink(it) }
             is TextLink.Group -> link.uri
             is TextLink.Profile -> "nostr:" + link.npub
             is TextLink.Hashtag -> null

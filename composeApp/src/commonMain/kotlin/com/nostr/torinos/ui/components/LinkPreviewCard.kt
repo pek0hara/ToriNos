@@ -126,7 +126,7 @@ private fun PreviewCard(
                 color = MaterialTheme.colorScheme.outlineVariant,
                 shape = MaterialTheme.shapes.small,
             )
-            .clickable { uriHandler.openUri(preview.url) }
+            .clickable { if (!com.nostr.torinos.chat.openInviteLinkInApp(preview.url)) uriHandler.openUri(preview.url) }
             .padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

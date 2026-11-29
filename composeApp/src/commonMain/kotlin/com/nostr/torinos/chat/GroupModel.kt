@@ -110,6 +110,19 @@ internal fun relayUrlOf(value: String): String? {
     return normalizeRelayUrl(candidate)
 }
 
+/**
+ * アプリの中で押したとき、ブラウザに渡さずに参加シートで開く招待リンクか（docs/buzz-invite-link-design.md 5.7）。
+ * `https://<host>/invite/<code>` は、他のサービスの招待（`discord.com/invite/…` など）をブラウザで開けるよう、
+ * コードが Buzz の形のときだけ。
+ */
+fun isInAppInviteLink(url: String): Boolean {
+    val value = url.trim()
+    if (isToriNosLinkCandidate(value)) return parseToriNosInviteLink(value) != null
+    if (value.startsWith("buzz://", ignoreCase = true)) return parseBuzzInviteLink(value) is GroupInput.BuzzInvite
+    val match = INVITE_PATH_PATTERN.matchEntire(value) ?: return false
+    return BUZZ_CODE_PATTERN.matches(percentDecode(match.groupValues[2])) && parseGroupInput(value) is GroupInput.BuzzInvite
+}
+
 /** `buzz://join`・`buzz://connect`・`buzz://add-community`（Buzz の `parseInviteLink` と同じ形）。 */
 private fun parseBuzzInviteLink(value: String): GroupInput {
     val form = Regex("^buzz://(join|connect|add-community)/?\\?", RegexOption.IGNORE_CASE).find(value)?.groupValues?.get(1)?.lowercase()

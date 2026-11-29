@@ -4,6 +4,7 @@ import com.nostr.torinos.emoji.CustomEmojiCodeRegex
 
 private val webUrlRegex = Regex("""https?://\S+""")
 private val spotifySearchUriRegex = Regex("""spotify:search:[^\r\n]+""")
+private val toriNosUriRegex = Regex("""torinos://\S+""", RegexOption.IGNORE_CASE)
 
 data class ExtractedWebUrl(
     val url: String,
@@ -48,8 +49,18 @@ fun extractClickableUriMatches(content: String): List<ExtractedClickableUri> =
             start = match.start,
             endExclusive = match.endExclusive,
         )
-    } + extractSpotifySearchUriMatches(content))
+    } + extractSpotifySearchUriMatches(content) + extractToriNosInviteMatches(content))
         .sortedBy { it.start }
+
+/** 本文の `torinos://join?…`。押すとアプリの中で参加シートを開く。招待でない `torinos://` はリンクにしない。 */
+private fun extractToriNosInviteMatches(content: String): List<ExtractedClickableUri> =
+    toriNosUriRegex.findAll(content)
+        .mapNotNull { match ->
+            val uri = match.value.trimUrlBoundary()
+            if (!com.nostr.torinos.chat.isToriNosInviteLink(uri)) return@mapNotNull null
+            ExtractedClickableUri(uri = uri, text = uri, start = match.range.first, endExclusive = match.range.first + uri.length)
+        }
+        .toList()
 
 private fun extractSpotifySearchUriMatches(content: String): List<ExtractedClickableUri> =
     spotifySearchUriRegex.findAll(content)

@@ -434,7 +434,7 @@ private fun AnnotatedString.Builder.appendMarkdownInline(
                 pop()
             }
             is MarkdownInline.Link -> {
-                pushLink(LinkAnnotation.Url(url = node.url, styles = linkStyle))
+                pushLink(com.nostr.torinos.ui.components.inAppInviteOrUrlAnnotation(node.url, linkStyle))
                 appendMarkdownInline(node.children, linkStyle, codeStyle)
                 pop()
             }
