@@ -127,10 +127,14 @@ kotlin {
         val mobileTest by creating {
             dependsOn(commonTest)
         }
+        // iOS だけの実装(ImageIO など)を確かめるテスト。
+        val iosTest by creating {
+            dependsOn(mobileTest)
+        }
         val iosArm64Test by getting
         val iosSimulatorArm64Test by getting
-        iosArm64Test.dependsOn(mobileTest)
-        iosSimulatorArm64Test.dependsOn(mobileTest)
+        iosArm64Test.dependsOn(iosTest)
+        iosSimulatorArm64Test.dependsOn(iosTest)
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)

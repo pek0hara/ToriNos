@@ -36,6 +36,7 @@ private fun createAppImageLoader(context: PlatformContext): ImageLoader {
         MemoryCacheMaximumBytes,
     )
     return ImageLoader.Builder(context)
+        .components { addAppImageComponents() }
         .memoryCache {
             MemoryCache.Builder()
                 .maxSizeBytes(memoryCacheMaxBytes)
