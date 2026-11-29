@@ -638,6 +638,51 @@ class FeedRelayMergeGapTest {
     }
 
     @Test
+    fun quoteRequestInterruptedByStopIsSentAgainAfterResume() = runTest {
+        val quoted = NostrEvent(
+            id = "quoted",
+            pubkey = "quoted-author",
+            createdAt = newest - 90_000,
+            kind = 1,
+            tags = emptyList(),
+            content = "quoted",
+            sig = "signature",
+        )
+        val quoting = NostrEvent(
+            id = "quoting",
+            pubkey = "author",
+            createdAt = newest + 10,
+            kind = 1,
+            tags = listOf(listOf("q", quoted.id)),
+            content = "quote",
+            sig = "signature",
+        )
+        val relays = SimulatedRelays(mapOf("relay-a" to listOf(quoting) + sparseEvents, "relay-b" to denseEvents))
+        val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope, subscriptions = relays)
+        settle(relays)
+        assertTrue(controller.state.value.events.any { it.id == quoting.id }, "前提: 引用した投稿が表示されている")
+        assertTrue(relays.legacySubscribes.any { (id, filter) -> id.startsWith("quot-") && filter.ids?.contains(quoted.id) == true })
+
+        // 引用先が届く前にアプリが裏に回り、購読が閉じられる
+        controller.stopSubscriptions()
+        runCurrent()
+        relays.legacySubscribes.clear()
+        controller.startSubscriptions()
+        settle(relays)
+
+        assertTrue(
+            relays.legacySubscribes.any { (id, filter) -> id.startsWith("quot-") && filter.ids?.contains(quoted.id) == true },
+            "復帰後に引用先を取りに行っていない",
+        )
+        relays.deliverToEventStream("quot-", quoted)
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(quoted, controller.state.value.quotedEvents[quoted.id], "引用カードが出ない")
+        controller.close()
+    }
+
+    @Test
     fun failingRelayDoesNotKeepResumeSyncAlive() = runTest {
         val relays = SimulatedRelays(mapOf("relay-a" to sparseEvents, "relay-b" to denseEvents))
         val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope, subscriptions = relays)
@@ -911,8 +956,13 @@ class FeedRelayMergeGapTest {
         override suspend fun open(spec: SubscriptionSpec): SubscriptionSession =
             Session(spec).also(sessions::add)
 
-        override suspend fun subscribe(subscriptionId: String, filter: NostrFilter, target: RelayTarget): Set<String> =
-            emptySet()
+        /** 互換 API の購読要求（引用先の取得など）。購読 ID と送ったフィルター。 */
+        val legacySubscribes = mutableListOf<Pair<String, NostrFilter>>()
+
+        override suspend fun subscribe(subscriptionId: String, filter: NostrFilter, target: RelayTarget): Set<String> {
+            legacySubscribes += subscriptionId to filter
+            return emptySet()
+        }
 
         override fun close(subscriptionId: String) = Unit
 

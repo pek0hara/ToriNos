@@ -708,6 +708,9 @@ internal class FeedController(
                 scheduleMentionedProfileFetch(event.content)
             }
         }
+        // 止める前に届かなかった引用先、止めている間に増えた引用先は、前の購読と一緒に閉じられている。
+        // 取得待ちのまま残っており、同じ ID では二度と問い合わせないので、ここで送り直す。
+        launch { sendQuoteRequest(newCount = 0) }
 
         // ミュート・NGワード変更時にフィルタ済みリストを再構築
         if (filterMutedUsers) {
@@ -1785,18 +1788,25 @@ internal class FeedController(
             id !in currentFeedState().quotedEvents && pendingQuoteIds.add(id)
         }
         if (missingIds.isEmpty()) return
-        launch {
-            val ids = subscriptionIds ?: return@launch
-            trace.count("quote.req")
-            trace.count("quote.idsSent", pendingQuoteIds.size)
-            trace.count("quote.idsNew", missingIds.size)
-            trace.log { "quote REQ ${ids.quote} ids=${pendingQuoteIds.size} new=${missingIds.size}" }
-            subscriptions.subscribe(
-                ids.quote,
-                NostrFilter(ids = pendingQuoteIds.toList(), kinds = DISPLAY_EVENT_KINDS.toList()),
-                target = relayTarget,
-            )
-        }
+        launch { sendQuoteRequest(newCount = missingIds.size) }
+    }
+
+    /**
+     * 取得待ちの引用先をまとめて問い合わせる。購読が止まっている間は送らない。
+     * 取得待ちの ID は届くまで残し、購読を再開したときに [startSubscriptions] から送り直す。
+     */
+    private suspend fun sendQuoteRequest(newCount: Int) {
+        val ids = subscriptionIds ?: return
+        if (pendingQuoteIds.isEmpty()) return
+        trace.count("quote.req")
+        trace.count("quote.idsSent", pendingQuoteIds.size)
+        trace.count("quote.idsNew", newCount)
+        trace.log { "quote REQ ${ids.quote} ids=${pendingQuoteIds.size} new=$newCount" }
+        subscriptions.subscribe(
+            ids.quote,
+            NostrFilter(ids = pendingQuoteIds.toList(), kinds = DISPLAY_EVENT_KINDS.toList()),
+            target = relayTarget,
+        )
     }
 
     private fun newSubscriptionIds(): SubscriptionIds {
