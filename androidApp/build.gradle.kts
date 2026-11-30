@@ -28,7 +28,7 @@ android {
         applicationId = "com.nostr.torinos"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 29
+        versionCode = 30
         versionName = "1.15.1"
     }
 
