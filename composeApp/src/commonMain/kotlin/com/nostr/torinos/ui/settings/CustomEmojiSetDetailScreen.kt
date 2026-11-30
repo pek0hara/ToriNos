@@ -51,6 +51,7 @@ import com.nostr.torinos.emoji.CustomEmoji
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.ui.components.AppTopBar
+import com.nostr.torinos.ui.components.ExpandedImageDialog
 import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.ui.components.ProfileNameText
 import com.nostr.torinos.ui.components.swipeBack
@@ -84,6 +85,7 @@ internal fun EmojiSetDetailScreen(
         initial = ProfileRepository.getCached(authorPubkey),
     )
     var showsAdopters by remember { mutableStateOf(false) }
+    var expandedImageUrl by remember { mutableStateOf<String?>(null) }
     var selectedEmoji by remember(emojis, initialShortcode, initialImageUrl) {
         mutableStateOf(selectInitialEmoji(emojis, initialShortcode, initialImageUrl))
     }
@@ -165,7 +167,11 @@ internal fun EmojiSetDetailScreen(
                         url = emoji.imageUrl,
                         contentDescription = ":${emoji.shortcode}:",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(80.dp),
+                        // 見本は小さいので、押すと全画面で拡大して細部を確かめられるようにする。
+                        modifier = Modifier
+                            .size(80.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { expandedImageUrl = emoji.imageUrl },
                     )
                     Column(
                         modifier = Modifier.weight(1f),
@@ -287,6 +293,14 @@ internal fun EmojiSetDetailScreen(
                 }
             }
         }
+    }
+
+    expandedImageUrl?.let { url ->
+        ExpandedImageDialog(
+            imageUrls = listOf(url),
+            initialIndex = 0,
+            onDismiss = { expandedImageUrl = null },
+        )
     }
 
     if (showsAdopters) {
