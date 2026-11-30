@@ -1,6 +1,7 @@
 package com.nostr.torinos.emoji
 
 import com.nostr.torinos.util.appLog
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ class CustomEmojiRepository internal constructor(
     private val pubkey: String,
     private val scope: CoroutineScope,
     private val storage: EmojiPreferencesStorage = EmojiPreferencesStorage(),
+    /** 「最近使った」に記録する時刻（秒）。 */
+    private val nowSeconds: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     private val _preferences = MutableStateFlow(EmojiPreferences())
     val preferences: StateFlow<EmojiPreferences> = _preferences.asStateFlow()
@@ -89,7 +92,12 @@ class CustomEmojiRepository internal constructor(
 
     fun toggleFavorite(emoji: CustomEmoji) = local { it.toggleFavorite(emoji) }
 
-    fun recordUse(reaction: RecentReaction) = local { it.recordUse(reaction) }
+    fun toggleUnicodeFavorite(value: String) = local { it.toggleUnicodeFavorite(value) }
+
+    fun recordUse(reaction: RecentReaction) {
+        val usedAt = nowSeconds()
+        local { it.recordUse(reaction, usedAt) }
+    }
 
     fun setDefaultReaction(reaction: RecentReaction?) = local { it.setDefaultReaction(reaction) }
 
@@ -99,6 +107,10 @@ class CustomEmojiRepository internal constructor(
         sets: List<RegisteredEmojiSet>,
         unresolved: Set<EmojiSetAddress>,
     ): EmojiPreferences = remote { it.applyRemote(favorites, sets, unresolved) }
+
+    /** リレーから取れた自分のリアクションを「最近使った」に混ぜる。 */
+    internal suspend fun mergeRemoteReactions(remote: List<RecentUse>, fetchedUntil: Long?): EmojiPreferences =
+        remote { it.mergeRemoteReactions(remote, fetchedUntil) }
 
     internal suspend fun markSynced(sentRevision: Long): EmojiPreferences = remote { it.markSynced(sentRevision) }
 

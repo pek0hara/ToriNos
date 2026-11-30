@@ -40,6 +40,11 @@ internal sealed interface ProfileDrawerDestination {
     ) : ProfileDrawerDestination {
         override val stateKey: String = "thread-$eventId-${channelId.orEmpty()}-$initialTab"
     }
+
+    /** ドロワーの中の投稿から開いた記事。戻るで元の投稿に戻れるよう、中央の画面ではなくドロワーに積む。 */
+    data class Article(val pubkey: String, val identifier: String) : ProfileDrawerDestination {
+        override val stateKey: String = "article-$pubkey-$identifier"
+    }
 }
 
 /** ドロワーを開いているときに、システムの戻るで閉じる・戻る対象。 */
@@ -185,6 +190,19 @@ internal class DrawerCoordinator(
         }
     }
 
+    fun openArticle(source: ProfileDrawerDestination, pubkey: String, identifier: String) {
+        scope.launch {
+            transitionMutex.withLock {
+                if (profileDestination != source) return@withLock
+                val destination = ProfileDrawerDestination.Article(pubkey, identifier)
+                if (destination == source) return@withLock
+                profileHistory.add(source)
+                profileDestination = destination
+                isProfileContentReady = true
+            }
+        }
+    }
+
     fun navigateBackOrCloseProfile() {
         scope.launch {
             transitionMutex.withLock {
@@ -229,6 +247,17 @@ internal class DrawerCoordinator(
         scope.launch {
             transitionMutex.withLock {
                 // 左パネルは中央の操作の邪魔にならないので、開いたまま操作を続ける。
+                if (!isProfileDocked) profileState.close()
+                action()
+            }
+        }
+    }
+
+    /** 中央の画面で開く操作の前に、中央を覆うドロワーをすべて閉じる。左パネルのプロフィールは覆わないので残す。 */
+    fun closeDrawersAndThen(action: () -> Unit) {
+        scope.launch {
+            transitionMutex.withLock {
+                notificationsState.close()
                 if (!isProfileDocked) profileState.close()
                 action()
             }

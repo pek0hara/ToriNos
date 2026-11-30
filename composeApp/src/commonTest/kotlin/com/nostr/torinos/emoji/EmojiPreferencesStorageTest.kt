@@ -28,9 +28,9 @@ class EmojiPreferencesStorageTest {
         val preferences = EmojiPreferences()
             .registerSet(RegisteredEmojiSet(EmojiSetAddress(author, "cats"), "Cats", listOf(cat)))
             .toggleFavorite(star)
-            .recordUse(RecentReaction.Custom(cat))
-            .recordUse(RecentReaction.Unicode("🎉"))
-            .copy(unresolvedSetAddresses = setOf(EmojiSetAddress(author, "missing")))
+            .recordUse(RecentReaction.Custom(cat), usedAt = 100)
+            .recordUse(RecentReaction.Unicode("🎉"), usedAt = 200)
+            .copy(unresolvedSetAddresses = setOf(EmojiSetAddress(author, "missing")), reactionsFetchedUntil = 150)
 
         storage.save(pubkey, preferences)
 
@@ -78,6 +78,26 @@ class EmojiPreferencesStorageTest {
         assertEquals(listOf(manual), loaded.favorites)
         assertEquals(listOf(RecentReaction.Custom(manual)), loaded.recent)
         assertNull(store.values["custom_emojis"])
+    }
+
+    @Test
+    fun recentWithoutUsedAtLoadsAsTimeZeroInSavedOrder() = runTest {
+        val store = FakeStore(
+            mapOf(
+                "emoji_preferences_v2_$pubkey" to """{"version":2,"recent":[
+                    {"kind":"unicode","value":"🎉"},
+                    {"kind":"custom","value":"cat","imageUrl":"${cat.imageUrl}"}
+                ]}""",
+            ),
+        )
+
+        val loaded = EmojiPreferencesStorage(store).load(pubkey)
+
+        assertEquals(
+            listOf(RecentUse(RecentReaction.Unicode("🎉"), 0), RecentUse(RecentReaction.Custom(cat), 0)),
+            loaded.recentUses,
+        )
+        assertNull(loaded.reactionsFetchedUntil)
     }
 
     @Test

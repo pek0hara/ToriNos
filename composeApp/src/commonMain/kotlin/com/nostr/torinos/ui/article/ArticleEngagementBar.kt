@@ -51,7 +51,6 @@ import com.nostr.torinos.engagement.isReactionPending
 import com.nostr.torinos.engagement.NoteEngagementState
 import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.ui.components.NetworkImage
-import com.nostr.torinos.ui.components.QuickReactionMenu
 import com.nostr.torinos.ui.components.StandardEmojiPickerSheet
 import com.nostr.torinos.ui.components.DefaultReactionPickerMode
 import com.nostr.torinos.ui.components.HeartTapAction
@@ -71,7 +70,6 @@ internal fun ArticleEngagementBar(
 ) {
     val loaded = engagement as? ArticleEngagementState.Loaded
     val reactions = loaded?.reactions
-    var showQuickMenu by remember { mutableStateOf(false) }
     var showStandardEmojiPicker by remember { mutableStateOf(false) }
 
     Surface(
@@ -94,23 +92,9 @@ internal fun ArticleEngagementBar(
                     ArticleLikeButton(
                         reactions = reactions,
                         actions = actions,
-                        onLongPress = { showQuickMenu = true },
+                        // 絵文字のシートを直接開く（docs/emoji-picker-sheet-update-design.md E1）。
+                        onLongPress = { showStandardEmojiPicker = true },
                     )
-                    if (actions != null && reactions != null) {
-                        QuickReactionMenu(
-                            expanded = showQuickMenu,
-                            selectedReactionKeys = reactions.displayOwnEmojiReactionEventIds.keys,
-                            onDismiss = { showQuickMenu = false },
-                            onSelect = { option ->
-                                showQuickMenu = false
-                                actions.onReact(option)
-                            },
-                            onOpenStandardEmojiPicker = {
-                                showQuickMenu = false
-                                showStandardEmojiPicker = true
-                            },
-                        )
-                    }
                 }
                 BarPillButton(
                     onClick = onOpenComments,

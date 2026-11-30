@@ -131,33 +131,56 @@ fun List<UnicodeReaction>.decrementedWithUnicodeReaction(
     }
 }
 
+/**
+ * 絵文字だけでできた短い本文か。肌色・ZWJ・異体字セレクタ・キーキャップ・タグ列を含む結合絵文字を通し、
+ * 文字が混ざるもの（「わかる😀」）や長い本文は通さない。「最近使った」に入れるかの判定に使う。
+ */
+fun String.isEmojiOnlyReactionContent(maxLength: Int = MAX_EMOJI_ONLY_REACTION_LENGTH): Boolean {
+    val value = trim()
+    if (value.isEmpty() || value.length > maxLength) return false
+    if (!value.isUnicodeEmojiReactionContent()) return false
+    val keycap = value.contains('\u20E3')
+    var index = 0
+    while (index < value.length) {
+        val codePoint = value.codePointAt(index)
+        index += if (codePoint >= 0x10000) 2 else 1
+        val allowed = codePoint.isEmojiCodePoint() ||
+            codePoint == 0x200D || // ZWJ
+            codePoint == 0xFE0F || codePoint == 0xFE0E || // 異体字セレクタ
+            codePoint in 0xE0020..0xE007F || // タグ列（地域の旗）
+            (keycap && (codePoint in '0'.code..'9'.code || codePoint == '#'.code || codePoint == '*'.code))
+        if (!allowed) return false
+    }
+    return true
+}
+
+private const val MAX_EMOJI_ONLY_REACTION_LENGTH = 16
+
+private fun String.codePointAt(index: Int): Int {
+    val first = this[index].code
+    return if (first in 0xD800..0xDBFF && index + 1 < length && this[index + 1].code in 0xDC00..0xDFFF) {
+        0x10000 + ((first - 0xD800) shl 10) + (this[index + 1].code - 0xDC00)
+    } else {
+        first
+    }
+}
+
+private fun Int.isEmojiCodePoint(): Boolean =
+    this == 0x00A9 ||
+        this == 0x00AE ||
+        this == 0x203C ||
+        this == 0x2049 ||
+        this == 0x20E3 ||
+        this in 0x2100..0x27FF ||
+        this in 0x2B00..0x2BFF ||
+        this in 0x1F000..0x1FAFF
+
 private fun String.containsEmojiCodePoint(): Boolean {
     var index = 0
     while (index < length) {
-        val first = this[index].code
-        val codePoint = if (
-            first in 0xD800..0xDBFF &&
-            index + 1 < length &&
-            this[index + 1].code in 0xDC00..0xDFFF
-        ) {
-            index += 1
-            0x10000 + ((first - 0xD800) shl 10) + (this[index].code - 0xDC00)
-        } else {
-            first
-        }
-        if (
-            codePoint == 0x00A9 ||
-            codePoint == 0x00AE ||
-            codePoint == 0x203C ||
-            codePoint == 0x2049 ||
-            codePoint == 0x20E3 ||
-            codePoint in 0x2100..0x27FF ||
-            codePoint in 0x2B00..0x2BFF ||
-            codePoint in 0x1F000..0x1FAFF
-        ) {
-            return true
-        }
-        index += 1
+        val codePoint = codePointAt(index)
+        if (codePoint.isEmojiCodePoint()) return true
+        index += if (codePoint >= 0x10000) 2 else 1
     }
     return false
 }

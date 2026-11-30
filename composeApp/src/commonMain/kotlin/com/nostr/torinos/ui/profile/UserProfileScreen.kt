@@ -58,6 +58,14 @@ fun UserProfileScreen(
     ) {
         UserProfileViewModel(pubkey, accountSession = accountSession)
     }
+    val pinnedViewModel: PinnedNotesViewModel = viewModel(key = "pinned-$pubkey-$ownerKey") {
+        PinnedNotesViewModel(pubkey, accountSession)
+    }
+    val pinnedState by pinnedViewModel.state.collectAsState()
+    LifecycleStartEffect(pinnedViewModel) {
+        pinnedViewModel.onVisible()
+        onStopOrDispose { pinnedViewModel.onHidden() }
+    }
     var showRelayList by remember(pubkey) { mutableStateOf(false) }
     var selectedTabName by rememberSaveable(pubkey) {
         mutableStateOf(ProfileTimelineTab.Posts.name)
@@ -186,7 +194,7 @@ fun UserProfileScreen(
                 ProfileStatsRow(
                     followingCount = state.followingCount,
                     followerDisplay = followerStatDisplay(
-                        stored = state.storedFollowerCount,
+                        stored = state.storedFollowerCount ?: state.unsavedFollowerCount,
                         isLoading = state.isFollowersLoading,
                         liveCount = state.followersCount,
                     ),
@@ -210,6 +218,18 @@ fun UserProfileScreen(
                     }
                 }
                 HorizontalDivider()
+            }
+            if (selectedTab == ProfileTimelineTab.Posts) {
+                pinnedNotesItems(
+                    state = pinnedState,
+                    ownPubkey = ownPubkey,
+                    onUserClick = onUserClick,
+                    onOpenReplies = onOpenReplies,
+                    onOpenLikes = onOpenLikes,
+                    onOpenReposts = onOpenReposts,
+                    onReply = onReply,
+                    onUnpinUnusable = pinnedViewModel::unpinUnusable,
+                )
             }
         }
 

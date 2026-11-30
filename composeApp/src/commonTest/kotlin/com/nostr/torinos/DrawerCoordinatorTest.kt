@@ -59,6 +59,31 @@ class DrawerCoordinatorTest {
     }
 
     @Test
+    fun articleFromThreadReturnsToThreadAndIgnoresRepeatedTap() = runTest {
+        val coordinator = DrawerCoordinator(DrawerState(DrawerValue.Closed), DrawerState(DrawerValue.Closed), this)
+        coordinator.updateProfileDocking(true)
+        coordinator.openProfile("author")
+        runCurrent()
+        val profile = ProfileDrawerDestination.Profile("author")
+        coordinator.openThread(profile, "note")
+        runCurrent()
+        val thread = ProfileDrawerDestination.Thread("note")
+
+        coordinator.openArticle(thread, "author", "nostrism")
+        // 開き終わる前の2回目のタップは、元の投稿からの要求なので積まない。
+        coordinator.openArticle(thread, "author", "nostrism")
+        runCurrent()
+        assertEquals(ProfileDrawerDestination.Article("author", "nostrism"), coordinator.profileDestination)
+
+        coordinator.navigateBackOrCloseProfile()
+        runCurrent()
+        assertEquals(thread, coordinator.profileDestination)
+        coordinator.navigateBackOrCloseProfile()
+        runCurrent()
+        assertEquals(profile, coordinator.profileDestination)
+    }
+
+    @Test
     fun staleClosedStateFromPreviousSessionDoesNotClearReopenedProfile() = runTest {
         val profileState = DrawerState(DrawerValue.Closed)
         val coordinator = DrawerCoordinator(DrawerState(DrawerValue.Closed), profileState, this)

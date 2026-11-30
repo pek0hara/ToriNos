@@ -4,6 +4,23 @@ import com.nostr.torinos.emoji.PublishedEmojiSet
 import com.nostr.torinos.emoji.EmojiSetAddress
 import com.nostr.torinos.emoji.EmojiPreferences
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -230,8 +247,33 @@ internal fun StandardEmojiPickerSheet(
             .distinctBy { it.key }
             .take(24)
     }
+    // カスタム（kind 10030 の順）のあとに、端末だけの Unicode のお気に入り（追加した順）を並べる（E6）。
     val favoriteOptions = remember(emojiPreferences, favoriteEmojis) {
-        favoriteEmojis.map { emojiPreferences.toReactionOption(it) }
+        favoriteEmojis.map { emojiPreferences.toReactionOption(it) } +
+            emojiPreferences.unicodeFavorites.map { ReactionOption.Unicode(it) }
+    }
+    val haptic = LocalHapticFeedback.current
+    var favoriteNotice by remember { mutableStateOf<FavoriteNotice?>(null) }
+    LaunchedEffect(favoriteNotice) {
+        if (favoriteNotice != null) {
+            delay(FAVORITE_NOTICE_MILLIS)
+            favoriteNotice = null
+        }
+    }
+    // 絵文字の長押しでお気に入りを付け外しする（E4）。デフォルトを選んでいる間はしない（E7）。
+    val toggleFavorite: ((ReactionOption) -> Unit)? = accountSession?.customEmojis?.let { repository ->
+        { option ->
+            val wasFavorite = when (option) {
+                is ReactionOption.Custom -> {
+                    val emoji = CustomEmoji(option.shortcode, option.imageUrl)
+                    emojiPreferences.isFavorite(emoji).also { repository.toggleFavorite(emoji) }
+                }
+                is ReactionOption.Unicode -> emojiPreferences.isUnicodeFavorite(option.value)
+                    .also { repository.toggleUnicodeFavorite(option.value) }
+            }
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            favoriteNotice = FavoriteNotice(if (wasFavorite) "お気に入りから外しました" else "お気に入りに追加しました")
+        }
     }
     val communitySection = remember(community?.emojis) {
         community?.let { source ->
@@ -257,132 +299,174 @@ internal fun StandardEmojiPickerSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
+        // 半分の高さで開いたとき、画面の下からはみ出している高さ。カテゴリ列をその分持ち上げる（E2）。
+        var hiddenPx by remember { mutableIntStateOf(0) }
+        var footerHeightPx by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        val navigationBarBottom = WindowInsets.navigationBars.getBottom(density)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.78f)
-                .padding(horizontal = 16.dp),
+                .onGloballyPositioned { coordinates ->
+                    val rootHeight = coordinates.findRootCoordinates().size.height
+                    val bottom = coordinates.positionInRoot().y + coordinates.size.height
+                    hiddenPx = (bottom - (rootHeight - navigationBarBottom)).roundToInt().coerceAtLeast(0)
+                },
         ) {
-            if (defaultReactionMode != null && accountSession != null) {
-                DefaultReactionHeader(
-                    current = currentDefault,
-                    selecting = selectingDefault,
-                    onStartSelecting = { selectingDefault = true },
-                    onCancel = {
-                        if (defaultReactionMode == DefaultReactionPickerMode.SelectOnly) onDismiss() else selectingDefault = false
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+            ) {
+                if (defaultReactionMode != null && accountSession != null) {
+                    DefaultReactionHeader(
+                        current = currentDefault,
+                        selecting = selectingDefault,
+                        onStartSelecting = { selectingDefault = true },
+                        onCancel = {
+                            if (defaultReactionMode == DefaultReactionPickerMode.SelectOnly) onDismiss() else selectingDefault = false
+                        },
+                        emojiSetsButton = if (showEmojiSetsButton) {
+                            { EmojiSetsButton(onClick = openEmojiSets) }
+                        } else {
+                            null
+                        },
+                    )
+                } else if (showEmojiSetsButton) {
+                    EmojiSetsButton(
+                        onClick = openEmojiSets,
+                        modifier = Modifier.align(Alignment.End),
+                    )
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().avoidStaleAccessibilityFocus(),
+                    placeholder = { Text("検索") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.Search, contentDescription = null)
                     },
-                    emojiSetsButton = if (showEmojiSetsButton) {
-                        { EmojiSetsButton(onClick = openEmojiSets) }
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "検索文字を消去",
+                                )
+                            }
+                        }
                     } else {
                         null
                     },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    shape = RoundedCornerShape(14.dp),
                 )
-            } else if (showEmojiSetsButton) {
-                EmojiSetsButton(
-                    onClick = openEmojiSets,
-                    modifier = Modifier.align(Alignment.End),
-                )
-            }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().avoidStaleAccessibilityFocus(),
-                placeholder = { Text("検索") },
-                leadingIcon = {
-                    Icon(imageVector = Icons.Default.Search, contentDescription = null)
-                },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "検索文字を消去",
+                Spacer(modifier = Modifier.height(10.dp))
+                if (community != null && normalizedQuery.isBlank() && filter in setOf(EmojiPickerFilter.All, EmojiPickerFilter.Community)) {
+                    CommunityEmojiStatus(community)
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 42.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    // 重ねたカテゴリ列に最後の行が隠れないようにする（E3）。
+                    contentPadding = PaddingValues(bottom = with(density) { footerHeightPx.toDp() }),
+                ) {
+                    if (selectingDefault) {
+                        item(key = "default-like") {
+                            EmojiPickerGridTile(
+                                option = null,
+                                selected = currentDefault == null,
+                                onSelect = onTileClick,
                             )
                         }
                     }
-                } else {
-                    null
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                shape = RoundedCornerShape(14.dp),
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            if (community != null && normalizedQuery.isBlank() && filter in setOf(EmojiPickerFilter.All, EmojiPickerFilter.Community)) {
-                CommunityEmojiStatus(community)
-            }
+                    visibleSections.forEach { section ->
+                        item(
+                            key = "title-${section.title}",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            EmojiPickerSectionTitle(section.title)
+                        }
+                        items(
+                            items = section.options,
+                            key = { "${section.title}-${it.key}" },
+                        ) { option ->
+                            EmojiPickerGridTile(
+                                option = option,
+                                selected = selectingDefault && option.key == currentDefault?.key,
+                                onSelect = onTileClick,
+                                onLongPress = toggleFavorite.takeIf { !selectingDefault },
+                            )
+                        }
+                    }
 
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 42.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (selectingDefault) {
-                    item(key = "default-like") {
-                        EmojiPickerGridTile(
-                            option = null,
-                            selected = currentDefault == null,
-                            onSelect = onTileClick,
-                        )
-                    }
-                }
-                visibleSections.forEach { section ->
-                    item(
-                        key = "title-${section.title}",
-                        span = { GridItemSpan(maxLineSpan) },
-                    ) {
-                        EmojiPickerSectionTitle(section.title)
-                    }
-                    items(
-                        items = section.options,
-                        key = { "${section.title}-${it.key}" },
-                    ) { option ->
-                        EmojiPickerGridTile(
-                            option = option,
-                            selected = selectingDefault && option.key == currentDefault?.key,
-                            onSelect = onTileClick,
-                        )
-                    }
-                }
-
-                if (visibleSections.all { it.options.isEmpty() }) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        if (normalizedQuery.isNotBlank() && discoveryState.isLoading) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 24.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                )
+                    if (visibleSections.all { it.options.isEmpty() }) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            if (normalizedQuery.isNotBlank() && discoveryState.isLoading) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Text(
+                                        text = "公開絵文字を検索中…",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            } else {
                                 Text(
-                                    text = "公開絵文字を検索中…",
+                                    text = "一致する絵文字はありません",
+                                    modifier = Modifier.padding(vertical = 24.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                        } else {
-                            Text(
-                                text = "一致する絵文字はありません",
-                                modifier = Modifier.padding(vertical = 24.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
                         }
                     }
                 }
+
             }
 
+            favoriteNotice?.let { notice ->
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset { IntOffset(0, -(hiddenPx + footerHeightPx)) }
+                        .padding(bottom = 8.dp),
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                ) {
+                    Text(
+                        text = notice.text,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            // カテゴリ列はシートのいま見えている下端に重ねる。値は配置の段階でだけ読む（E2）。
             Row(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset { IntOffset(0, -hiddenPx) }
+                    .onSizeChanged { footerHeightPx = it.height }
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
                     .horizontalScroll(rememberScrollState())
-                    .padding(top = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -425,11 +509,14 @@ internal fun StandardEmojiPickerSheet(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
+
+/** 長押しでお気に入りを付け外ししたときの短い知らせ。同じ文言が続いても出し直せるよう、毎回別の値にする。 */
+private class FavoriteNotice(val text: String)
+
+private const val FAVORITE_NOTICE_MILLIS = 1_600L
 
 private const val COMMUNITY_SECTION_TITLE = "このコミュニティ"
 
@@ -594,6 +681,8 @@ private fun EmojiPickerGridTile(
     option: ReactionOption?,
     selected: Boolean,
     onSelect: (ReactionOption?) -> Unit,
+    /** 長押し（お気に入りの付け外し）。null なら長押しは何もしない。 */
+    onLongPress: ((ReactionOption) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val decodeSizePx = remember(density) { with(density) { 30.dp.roundToPx() } }
@@ -602,7 +691,15 @@ private fun EmojiPickerGridTile(
             .size(42.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-            .clickable { onSelect(option) }
+            .combinedClickable(
+                onClick = { onSelect(option) },
+                onLongClickLabel = if (onLongPress != null && option != null) "お気に入りを切り替え" else null,
+                onLongClick = if (onLongPress != null && option != null) {
+                    { onLongPress(option) }
+                } else {
+                    null
+                },
+            )
             .semantics {
                 contentDescription = option.defaultReactionLabel()
             },

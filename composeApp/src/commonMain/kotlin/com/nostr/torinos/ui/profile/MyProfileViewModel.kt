@@ -36,6 +36,8 @@ data class MyProfileState(
     val isFollowersLoading: Boolean = false,
     /** 前に数えて保存したフォロワー数。null = まだ数えたことがない。 */
     val storedFollowerCount: FollowerCountSnapshot? = null,
+    /** 数え終わったが保存しなかった結果（0件）。[storedFollowerCount] がないときに出す。 */
+    val unsavedFollowerCount: FollowerCountSnapshot? = null,
     val generalStatusPublishState: StatusPublishState = StatusPublishState.Idle,
 )
 
@@ -93,7 +95,13 @@ class MyProfileViewModel(
 
         collectorJobs += launch {
             followerCountLoader.state.collect { load ->
-                _state.update { it.copy(followersCount = load.liveCount, isFollowersLoading = load.isLoading) }
+                _state.update {
+                    it.copy(
+                        followersCount = load.liveCount,
+                        isFollowersLoading = load.isLoading,
+                        unsavedFollowerCount = load.unsavedResult,
+                    )
+                }
             }
         }
 

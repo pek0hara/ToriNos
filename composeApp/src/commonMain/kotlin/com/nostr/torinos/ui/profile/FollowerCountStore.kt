@@ -119,7 +119,7 @@ internal fun followerCountAgeLabel(countedAt: Long, now: Long): String {
 }
 
 internal sealed interface FollowerStatDisplay {
-    /** 保存なし・未取得。「—」を出し、タップで数える。 */
+    /** 保存なし・未取得。数字の代わりに ↻ を出し、タップで数える。 */
     data object Unknown : FollowerStatDisplay
 
     /** 保存なしで数えている最中。届いた数をその場で増やす。 */

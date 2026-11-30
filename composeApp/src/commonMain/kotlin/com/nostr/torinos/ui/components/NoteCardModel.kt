@@ -28,6 +28,8 @@ internal data class NoteEngagementPresentation(
 internal data class NoteReferencePresentation(
     val quotedEvents: List<QuotedEvent> = emptyList(),
     val replyParent: QuotedEvent? = null,
+    /** プロフィールの先頭に固定された投稿として出す（docs/pinned-notes-design.md P7）。 */
+    val pinned: Boolean = false,
 )
 
 internal data class NoteCardPolicy(

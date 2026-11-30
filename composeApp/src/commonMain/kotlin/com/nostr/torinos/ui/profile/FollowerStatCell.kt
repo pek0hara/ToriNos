@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +36,7 @@ import kotlinx.coroutines.delay
 import kotlin.time.Clock
 
 /**
- * フォロワー数の枠。数字・「フォロワー」・「↻ 3日前」の3行。
+ * フォロワー数の枠。数字・「フォロワー」・「↻ 3日前」（数える前は数字の代わりに ↻）の3行。
  * 3行目は数える前も高さを取っておき、数え終わったときに行の高さが変わらないようにする。
  */
 @Composable
@@ -52,7 +53,21 @@ internal fun FollowerStatCell(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (display) {
-                FollowerStatDisplay.Unknown -> CountText("—", color = muted)
+                // 「—」だと非公開・非表示に見えるので、読み込めることが分かるアイコンにする。
+                // 高さは数字の行（titleMedium）に合わせ、数え始めても行の高さが変わらないようにする。
+                FollowerStatDisplay.Unknown -> Box(
+                    modifier = Modifier.height(with(LocalDensity.current) {
+                        MaterialTheme.typography.titleMedium.lineHeight.toDp()
+                    }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "フォロワー数を読み込む",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 is FollowerStatDisplay.Counting -> CountText(display.liveCount.toString())
                 is FollowerStatDisplay.Known -> Text(
                     text = buildAnnotatedString {

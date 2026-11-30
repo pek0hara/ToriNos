@@ -4,6 +4,11 @@ import com.nostr.torinos.model.*
 
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -30,18 +35,19 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,12 +111,11 @@ internal fun NoteCardContent(
     val onHashtagClick = actions.onHashtagClick
     val quotedEvents = model.references.quotedEvents
     val replyParent = model.references.replyParent
+    val pinned = model.references.pinned
     val ownPubkey = model.author.ownPubkey
     val onDelete = actions.onDelete
     val onHide = actions.onHide
     val isMuted = model.isMuted
-    val onMute = actions.onMute
-    val onUnmute = actions.onUnmute
     val onReport = actions.onReport
     val onNoteClick = actions.onNoteClick
     val onQuotedNoteClick = actions.onQuotedNoteClick
@@ -131,7 +138,6 @@ internal fun NoteCardContent(
     var showMenu by remember(event.id) { mutableStateOf(false) }
     var showDetails by remember(event.id) { mutableStateOf(false) }
     var showReportDialog by remember(event.id) { mutableStateOf(false) }
-    var showHeartReactionMenu by remember(event.id) { mutableStateOf(false) }
     var showRepostMenu by remember(event.id) { mutableStateOf(false) }
     var showStandardEmojiPicker by remember(event.id) { mutableStateOf(false) }
     var expandedImageState by remember(event.id) { mutableStateOf<ExpandedImageState?>(null) }
@@ -214,494 +220,495 @@ internal fun NoteCardContent(
         )
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (onNoteClick != null) Modifier.clickable { onNoteClick(event.id) }
-                else Modifier
-            )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(
-            modifier = Modifier.widthIn(min = 42.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            AvatarCircle(
-                pubkey = event.pubkey,
-                name = profile?.bestName,
-                pictureUrl = profile?.picture,
-                size = 42,
-                modifier = Modifier.clickable { onUserClick(event.pubkey) },
-            )
-            AvatarBadges(badgesState, { selectedBadge = it }, { showBadges = true })
-            com.nostr.torinos.ui.article.MatometrSelectionCheckbox(event)
+    // 「⋯」と長押しのメニューで同じ項目を使う（docs/note-long-press-menu-design.md L3）。
+    val showModerationGroup = (isOwnPost && onDelete != null) || onHide != null ||
+        (!isOwnPost && onReport != null)
+    val noteActionMenuItems: @Composable (closeMenu: () -> Unit) -> Unit = { closeMenu ->
+        // よく使う操作
+        if (onQuote != null) {
+            ActionDropdownMenuItem("投稿を引用", Icons.Outlined.FormatQuote, compact = true, onClick = {
+                closeMenu()
+                onQuote(event)
+            })
         }
+        ActionDropdownMenuItem("本文をコピー", Icons.Outlined.ContentCopy, compact = true, onClick = {
+            closeMenu()
+            coroutineScope.launch { clipboard.setPlainText(event.content) }
+        })
+        if (event.canSelectForMatometr() && matometrSession != null) {
+            ActionDropdownMenuItem("まとめに追加", Icons.AutoMirrored.Outlined.PlaylistAdd, compact = true, onClick = {
+                closeMenu()
+                matometrSession.matometrSelection.toggle(event)
+            })
+        }
+        val pinnedNotes = matometrSession?.pinnedNotes
+        if (isOwnPost && event.kind == 1 && pinnedNotes != null) {
+            PinMenuItem(event.id, pinnedNotes, closeMenu)
+        }
+        ActionDropdownMenuItem("データを表示", Icons.Outlined.DataObject, compact = true, onClick = {
+            closeMenu()
+            showDetails = true
+        })
+        // 表示の制御・通報・削除は誤操作しにくいよう末尾にまとめる
+        if (showModerationGroup) ActionDropdownMenuDivider()
+        if (onHide != null) {
+            ActionDropdownMenuItem("このメッセージを非表示", Icons.Outlined.VisibilityOff, compact = true, onClick = {
+                closeMenu()
+                onHide()
+            })
+        }
+        // ユーザーのブロックはプロフィールから行う（投稿のメニューには出さない）。
+        if (!isOwnPost) {
+            if (onReport != null) {
+                ActionDropdownMenuItem("通報", Icons.Outlined.Flag, destructive = true, compact = true, onClick = {
+                    closeMenu()
+                    showReportDialog = true
+                })
+            }
+        }
+        if (isOwnPost && onDelete != null) {
+            ActionDropdownMenuItem("削除", Icons.Outlined.Delete, destructive = true, compact = true, onClick = {
+                closeMenu()
+                onDelete()
+            })
+        }
+    }
+    var showLongPressMenu by remember(event.id) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
-        Column(modifier = Modifier.weight(1f)) {
-            // Keep attribution and author controls within the avatar's height at normal font sizes.
+    // 長押しのメニューはカードを基準に出す。Row の中に置くと、開いている間だけ間隔（spacedBy）がずれるので外に置く。
+    Box {
+        NoteLongPressMenu(
+            expanded = showLongPressMenu,
+            onDismiss = { showLongPressMenu = false },
+            canReact = onEmojiReact != null && !hasOwnReaction,
+            selectedReactionKeys = ownEmojiReactionEventIds.keys,
+            onSelectReaction = { option ->
+                if (ownEmojiReactionEventIds.containsKey(option.key)) onEmojiUnreact?.invoke(option) else onEmojiReact?.invoke(option)
+            },
+            onOpenStandardEmojiPicker = { showStandardEmojiPicker = true },
+            actionItems = noteActionMenuItems,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = { onNoteClick?.invoke(event.id) },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showLongPressMenu = true
+                    },
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
-                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.widthIn(min = 42.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                val nameRowHeight = if (repostedByPubkey != null) 24.dp else 42.dp
-                if (repostedByPubkey != null) {
+                AvatarCircle(
+                    pubkey = event.pubkey,
+                    name = profile?.bestName,
+                    pictureUrl = profile?.picture,
+                    size = 42,
+                    modifier = Modifier.clickable { onUserClick(event.pubkey) },
+                )
+                AvatarBadges(badgesState, { selectedBadge = it }, { showBadges = true })
+                com.nostr.torinos.ui.article.MatometrSelectionCheckbox(event)
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                // Keep attribution and author controls within the avatar's height at normal font sizes.
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    val nameRowHeight = if (repostedByPubkey != null || pinned) 24.dp else 42.dp
+                    if (pinned) PinnedNoteLabel()
+                    if (repostedByPubkey != null) {
+                        Row(
+                            modifier = Modifier
+                                .clickable { onUserClick(repostedByPubkey) },
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Repeat,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LinkedText(
+                                text = "${repostedByProfile?.bestName ?: shortNotePubkey(repostedByPubkey)} がリポスト",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                customEmojis = repostedByProfile?.customEmojis.orEmpty(),
+                                enableWebLinks = false,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
                     Row(
-                        modifier = Modifier
-                            .clickable { onUserClick(repostedByPubkey) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = nameRowHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                ProfileNameText(
+                                    profile = profile,
+                                    fallback = event.shortPubkey,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    // 青はリンクと操作できる部分に絞る。名前は本文と同じ色の太字で見分ける。
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false).clickable { onUserClick(event.pubkey) },
+                                )
+                                if (profile?.bot == true) BotBadge(Modifier.padding(start = 4.dp))
+                            }
+                            Text(
+                                text = formatPostTimestamp(event.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                softWrap = false,
+                                modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                            )
+                            if (hasMenu) Box {
+                                IconButton(
+                                    onClick = { showMenu = true },
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.MoreVert,
+                                        contentDescription = "メニュー",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                ActionDropdownMenu(
+                                    expanded = showMenu,
+                                    onDismissRequest = { showMenu = false },
+                                ) {
+                                    noteActionMenuItems { showMenu = false }
+                                }
+                            }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                if (replyParent != null) {
+                    Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Repeat,
+                            imageVector = Icons.AutoMirrored.Filled.Reply,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        LinkedText(
-                            text = "${repostedByProfile?.bestName ?: shortNotePubkey(repostedByPubkey)} がリポスト",
+                        Text(
+                            text = "返信先: ${replyParent.profile?.bestName ?: replyParent.event.shortPubkey}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            customEmojis = repostedByProfile?.customEmojis.orEmpty(),
-                            enableWebLinks = false,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (onReplyParentClick != null) {
+                                        Modifier.clickable { onReplyParentClick(replyParent.event.id) }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                         )
                     }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = nameRowHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            ProfileNameText(
-                                profile = profile,
-                                fallback = event.shortPubkey,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                // 青はリンクと操作できる部分に絞る。名前は本文と同じ色の太字で見分ける。
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false).clickable { onUserClick(event.pubkey) },
-                            )
-                            if (profile?.bot == true) BotBadge(Modifier.padding(start = 4.dp))
-                        }
-                        Text(
-                            text = formatPostTimestamp(event.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            softWrap = false,
-                            modifier = Modifier.padding(start = 8.dp, end = 2.dp),
-                        )
-                        if (hasMenu) Box {
-                            IconButton(
-                                onClick = { showMenu = true },
-                                modifier = Modifier.size(24.dp),
-                            ) {
-                                Icon(
-                                    Icons.Default.MoreVert,
-                                    contentDescription = "メニュー",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            val closeMenu = { showMenu = false }
-                            val showModerationGroup = (isOwnPost && onDelete != null) || onHide != null ||
-                                (!isOwnPost && (isMuted || onMute != null || onReport != null))
-                            ActionDropdownMenu(
-                                expanded = showMenu,
-                                onDismissRequest = closeMenu,
-                            ) {
-                                // よく使う操作
-                                if (onQuote != null) {
-                                    ActionDropdownMenuItem("投稿を引用", Icons.Outlined.FormatQuote, onClick = {
-                                        closeMenu()
-                                        onQuote(event)
-                                    })
-                                }
-                                ActionDropdownMenuItem("本文をコピー", Icons.Outlined.ContentCopy, onClick = {
-                                    closeMenu()
-                                    coroutineScope.launch { clipboard.setPlainText(event.content) }
-                                })
-                                if (event.canSelectForMatometr() && matometrSession != null) {
-                                    ActionDropdownMenuItem("まとめに追加", Icons.AutoMirrored.Outlined.PlaylistAdd, onClick = {
-                                        closeMenu()
-                                        matometrSession.matometrSelection.toggle(event)
-                                    })
-                                }
-                                ActionDropdownMenuItem("データを表示", Icons.Outlined.DataObject, onClick = {
-                                    closeMenu()
-                                    showDetails = true
-                                })
-                                // 表示の制御・ブロック・通報・削除は誤操作しにくいよう末尾にまとめる
-                                if (showModerationGroup) ActionDropdownMenuDivider()
-                                if (onHide != null) {
-                                    ActionDropdownMenuItem("このメッセージを非表示", Icons.Outlined.VisibilityOff, onClick = {
-                                        closeMenu()
-                                        onHide()
-                                    })
-                                }
-                                if (!isOwnPost) {
-                                    if (isMuted) {
-                                        ActionDropdownMenuItem("ブロックを解除", Icons.Outlined.Block, onClick = {
-                                            closeMenu()
-                                            onUnmute?.invoke()
-                                        })
-                                    } else if (onMute != null) {
-                                        ActionDropdownMenuItem("ユーザーをブロック", Icons.Outlined.Block, onClick = {
-                                            closeMenu()
-                                            onMute()
-                                        })
-                                    }
-                                    if (onReport != null) {
-                                        ActionDropdownMenuItem("通報", Icons.Outlined.Flag, destructive = true, onClick = {
-                                            closeMenu()
-                                            showReportDialog = true
-                                        })
-                                    }
-                                }
-                                if (isOwnPost && onDelete != null) {
-                                    ActionDropdownMenuItem("削除", Icons.Outlined.Delete, destructive = true, onClick = {
-                                        closeMenu()
-                                        onDelete()
-                                    })
-                                }
-                            }
-                        }
-                }
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            if (replyParent != null) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Reply,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "返信先: ${replyParent.profile?.bestName ?: replyParent.event.shortPubkey}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(
-                                if (onReplyParentClick != null) {
-                                    Modifier.clickable { onReplyParentClick(replyParent.event.id) }
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                QuotePreview(
-                    event = replyParent.event,
-                    profile = replyParent.profile,
-                    profiles = profiles,
-                    onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
-                    onNoteClick = onReplyParentClick,
-                    showImagePreview = showImagePreviews,
-                    hostEventId = event.id,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-            if (contentWarningPresent && !sensitiveContentRevealed) {
-                SensitiveContentWarning(
-                    onReveal = { sensitiveContentRevealed = true },
-                )
-            } else {
-                if (parsedContent.textContent.isNotBlank()) {
-                    CollapsibleNoteText(
-                        text = parsedContent.textContent,
-                        style = MaterialTheme.typography.bodyMedium,
-                        customEmojis = event.tags.customEmojiMap(),
-                        onProfileClick = onUserClick,
-                        profiles = profiles,
-                        onHashtagClick = onHashtagClick,
-                    )
-                }
-                HiddenTextContent(text = event.content)
-                if (parsedContent.imageUrls.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (showImagePreviews || imagePreviewRevealed) {
-                        ImagePreviewGrid(
-                            images = parsedContent.images,
-                            onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
-                        )
-                    } else {
-                        PreviewLoadPlaceholder(
-                            label = "画像 ${parsedContent.imageUrls.size}枚",
-                            onReveal = { imagePreviewRevealed = true },
-                        )
-                    }
-                }
-                parsedContent.playableMedia.forEach { media ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    InlineMediaPlayer(
-                        media = media,
-                        sourceId = event.id,
-                        showPoster = showImagePreviews || imagePreviewRevealed,
-                    )
-                }
-                parsedContent.linkPreviewUrl?.let { url ->
-                    LinkPreviewCard(
-                        url = url,
-                        deferWebViewLoad = deferWebViewLoad,
-                        showXPreview = showXPreviews,
-                        showImagePreview = showImagePreviews,
-                    )
-                }
-                parsedContent.articleQuotes.forEach { reference ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    QuotedArticleCard(reference)
-                }
-                // 引用を並べる投稿（ランキングなど）で1件が画面を占めないよう、最初の数件だけ出して残りは畳む。
-                var showAllQuotes by remember(event.id) { mutableStateOf(false) }
-                val visibleQuotes = if (showAllQuotes) quotedEvents else quotedEvents.take(CollapsedQuoteCount)
-                visibleQuotes.forEach { quote ->
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
                     QuotePreview(
-                        event = quote.event,
-                        profile = quote.profile,
+                        event = replyParent.event,
+                        profile = replyParent.profile,
                         profiles = profiles,
                         onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
-                        onNoteClick = onQuotedNoteClick,
+                        onNoteClick = onReplyParentClick,
                         showImagePreview = showImagePreviews,
                         hostEventId = event.id,
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
-                val hiddenQuoteCount = quotedEvents.size - visibleQuotes.size
-                if (hiddenQuoteCount > 0) {
-                    InlineTextAction(
-                        label = "他${hiddenQuoteCount}件の引用を表示",
-                        onClick = { showAllQuotes = true },
+                if (contentWarningPresent && !sensitiveContentRevealed) {
+                    SensitiveContentWarning(
+                        onReveal = { sensitiveContentRevealed = true },
                     )
-                }
-            }
-            val client = event.clientName?.takeIf { it.isNotBlank() }
-            // ＋ボタンを出さないので、リアクションが無ければ行ごと省く。
-            val hasReactionChips = showReactions &&
-                (reactionCount > 0 || isLiked || customReactions.isNotEmpty() || unicodeReactions.isNotEmpty())
-            if (hasReactionChips || client != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                // リアクションの有無にかかわらず行を出し、右端に投稿したクライアントを添える。
-                val via: (@Composable () -> Unit)? = client?.let { name ->
-                    @Composable {
-                        Text(
-                            text = "via $name",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 160.dp),
+                } else {
+                    if (parsedContent.textContent.isNotBlank()) {
+                        CollapsibleNoteText(
+                            text = parsedContent.textContent,
+                            style = MaterialTheme.typography.bodyMedium,
+                            customEmojis = event.tags.customEmojiMap(),
+                            onProfileClick = onUserClick,
+                            profiles = profiles,
+                            onHashtagClick = onHashtagClick,
                         )
                     }
-                }
-                if (hasReactionChips) {
-                    ReactionSummaryRow(
-                        totalReactionCount = reactionCount,
-                        explicitLikeCount = likeReactionCount,
-                        isLiked = isLiked,
-                        customReactions = customReactions,
-                        unicodeReactions = unicodeReactions,
-                        ownEmojiReactionEventIds = ownEmojiReactionEventIds,
-                        onLike = onLike,
-                        onEmojiReact = onEmojiReact,
-                        onEmojiUnreact = onEmojiUnreact,
-                        onOpenStandardEmojiPicker = { showStandardEmojiPicker = true },
-                        trailing = via,
-                        showAddButton = false,
-                        reactors = ReactorsSource(
-                            events = reactionEvents,
-                            onUserClick = onUserClick,
-                            onLoad = onRefreshReactions,
-                            onOpenAll = onOpenLikes,
-                        ),
-                    )
-                } else if (via != null) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { via() }
-                }
-            }
-            if (showEngagement) {
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    modifier = Modifier.offset(x = (-1).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    EngagementCount(
-                        icon = Icons.Outlined.ChatBubbleOutline,
-                        contentDescription = "返信",
-                        count = replyCount,
-                        countText = if (replyCount > 0) {
-                            "$replyCount${if (expandedEngagement == ExpandedEngagement.Replies) "⌃" else "⌄"}"
+                    HiddenTextContent(text = event.content)
+                    if (parsedContent.imageUrls.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (showImagePreviews || imagePreviewRevealed) {
+                            ImagePreviewGrid(
+                                images = parsedContent.images,
+                                onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
+                            )
                         } else {
-                            replyCount.toString()
-                        },
-                        tint = if (expandedEngagement == ExpandedEngagement.Replies) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        onClick = onReply,
-                        onCountClick = if (replyCount > 0) {
-                            {
-                                expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Replies)
-                            }
-                        } else {
-                            onOpenReplies
-                        },
-                    )
-                    Box {
-                        EngagementCount(
-                            icon = Icons.Default.Repeat,
-                            contentDescription = "リポスト",
-                            count = repostCount,
-                            countText = if (repostCount > 0) {
-                                "$repostCount${if (expandedEngagement == ExpandedEngagement.Reposts) "⌃" else "⌄"}"
-                            } else {
-                                repostCount.toString()
-                            },
-                            tint = when {
-                                expandedEngagement == ExpandedEngagement.Reposts -> MaterialTheme.colorScheme.primary
-                                isReposted -> Color(0xFF2BAE66)
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            onClick = onRepost,
-                            // 長押しでリポストと引用リポストを選べるようにする。
-                            onLongClick = if (onRepost != null && onQuote != null) {
-                                { showRepostMenu = true }
-                            } else {
-                                null
-                            },
-                            onCountClick = if (repostCount > 0) {
-                                {
-                                    expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Reposts)
-                                }
-                            } else {
-                                onOpenReposts
-                            },
-                        )
-                        ActionDropdownMenu(
-                            expanded = showRepostMenu,
-                            onDismissRequest = { showRepostMenu = false },
-                        ) {
-                            if (onRepost != null) {
-                                ActionDropdownMenuItem(
-                                    if (isReposted) "リポストを取り消す" else "リポスト",
-                                    Icons.Default.Repeat,
-                                    onClick = {
-                                        showRepostMenu = false
-                                        onRepost()
-                                    },
-                                )
-                            }
-                            if (onQuote != null) {
-                                ActionDropdownMenuItem("引用リポスト", Icons.Outlined.FormatQuote, onClick = {
-                                    showRepostMenu = false
-                                    onQuote(event)
-                                })
-                            }
+                            PreviewLoadPlaceholder(
+                                label = "画像 ${parsedContent.imageUrls.size}枚",
+                                onReveal = { imagePreviewRevealed = true },
+                            )
                         }
                     }
-                    Box {
-                        EngagementCount(
-                            // 自分がまだ反応していない間は輪郭だけにして、押した状態と見分けられるようにする。
-                            icon = if (hasOwnReaction) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            reaction = ownEmojiReaction.takeUnless { isLiked },
-                            contentDescription = when {
-                                isLiked -> "いいねを解除"
-                                ownEmojiReaction != null -> "${ownEmojiReaction.eventContent}のリアクションを解除"
-                                hasOwnReaction -> "リアクションを解除"
-                                else -> defaultReactionState.value.takeIf { onEmojiReact != null }.heartContentDescription()
-                            },
-                            count = reactionCount,
-                            countText = if (reactionCount > 0) {
-                                "$reactionCount${if (expandedEngagement == ExpandedEngagement.Reactions) "⌃" else "⌄"}"
-                            } else {
-                                reactionCount.toString()
-                            },
-                            tint = when {
-                                expandedEngagement == ExpandedEngagement.Reactions -> MaterialTheme.colorScheme.primary
-                                hasOwnReaction -> Color(0xFFE17055)
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            onClick = onHeartClick,
-                            onLongClick = if (onEmojiReact != null && !hasOwnReaction) {
-                                { showHeartReactionMenu = true }
-                            } else {
-                                null
-                            },
-                            onCountClick = if (reactionCount > 0) {
-                                {
-                                    if (expandedEngagement != ExpandedEngagement.Reactions) {
-                                        onRefreshReactions?.invoke()
-                                    }
-                                    expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Reactions)
-                                }
-                            } else {
-                                onOpenLikes
-                            },
-                        )
-                        QuickReactionMenu(
-                            expanded = showHeartReactionMenu,
-                            selectedReactionKeys = ownEmojiReactionEventIds.keys,
-                            onDismiss = { showHeartReactionMenu = false },
-                            onSelect = { option ->
-                                showHeartReactionMenu = false
-                                if (ownEmojiReactionEventIds.containsKey(option.key)) {
-                                    onEmojiUnreact?.invoke(option)
-                                } else {
-                                    onEmojiReact?.invoke(option)
-                                }
-                            },
-                            onOpenStandardEmojiPicker = {
-                                showHeartReactionMenu = false
-                                showStandardEmojiPicker = true
-                            },
+                    parsedContent.playableMedia.forEach { media ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        InlineMediaPlayer(
+                            media = media,
+                            sourceId = event.id,
+                            showPoster = showImagePreviews || imagePreviewRevealed,
                         )
                     }
-                    // リポストのカードでも、event は元の投稿なので元の作者へ送る。
-                    com.nostr.torinos.ui.zap.ZapAction(event = event, authorProfile = profile, hidden = isMuted)
+                    parsedContent.linkPreviewUrl?.let { url ->
+                        LinkPreviewCard(
+                            url = url,
+                            deferWebViewLoad = deferWebViewLoad,
+                            showXPreview = showXPreviews,
+                            showImagePreview = showImagePreviews,
+                        )
+                    }
+                    parsedContent.articleQuotes.forEach { reference ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        QuotedArticleCard(reference)
+                    }
+                    // 引用を並べる投稿（ランキングなど）で1件が画面を占めないよう、最初の数件だけ出して残りは畳む。
+                    var showAllQuotes by remember(event.id) { mutableStateOf(false) }
+                    val visibleQuotes = if (showAllQuotes) quotedEvents else quotedEvents.take(CollapsedQuoteCount)
+                    visibleQuotes.forEach { quote ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        QuotePreview(
+                            event = quote.event,
+                            profile = quote.profile,
+                            profiles = profiles,
+                            onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
+                            onNoteClick = onQuotedNoteClick,
+                            showImagePreview = showImagePreviews,
+                            hostEventId = event.id,
+                        )
+                    }
+                    val hiddenQuoteCount = quotedEvents.size - visibleQuotes.size
+                    if (hiddenQuoteCount > 0) {
+                        InlineTextAction(
+                            label = "他${hiddenQuoteCount}件の引用を表示",
+                            onClick = { showAllQuotes = true },
+                        )
+                    }
                 }
-                AnimatedVisibility(
-                    visible = expandedEngagement != null,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    EngagementDetailsPanel(
-                        expanded = expandedEngagement,
-                        replyCount = replyCount,
-                        replies = replies,
-                        reactionCount = reactionCount,
-                        likeReactionCount = likeReactionCount,
-                        customReactions = customReactions,
-                        unicodeReactions = unicodeReactions,
-                        reactionEvents = reactionEvents,
-                        repostCount = repostCount,
-                        repostPubkeys = repostPubkeys,
-                        quoteRepostEvents = quoteRepostEvents,
-                        profiles = profiles,
-                        onUserClick = onUserClick,
-                        onOpenReplies = onOpenReplies,
-                        onOpenLikes = onOpenLikes,
-                        onOpenReposts = onOpenReposts,
-                        onOpenNote = onNoteClick,
-                        onImageClick = { urls, index ->
-                            expandedImageState = ExpandedImageState(urls, index)
-                        },
-                        showImagePreview = showImagePreviews,
-                    )
+                val client = event.clientName?.takeIf { it.isNotBlank() }
+                // ＋ボタンを出さないので、リアクションが無ければ行ごと省く。
+                val hasReactionChips = showReactions &&
+                    (reactionCount > 0 || isLiked || customReactions.isNotEmpty() || unicodeReactions.isNotEmpty())
+                if (hasReactionChips || client != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // リアクションの有無にかかわらず行を出し、右端に投稿したクライアントを添える。
+                    val via: (@Composable () -> Unit)? = client?.let { name ->
+                        @Composable {
+                            Text(
+                                text = "via $name",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 160.dp),
+                            )
+                        }
+                    }
+                    if (hasReactionChips) {
+                        ReactionSummaryRow(
+                            totalReactionCount = reactionCount,
+                            explicitLikeCount = likeReactionCount,
+                            isLiked = isLiked,
+                            customReactions = customReactions,
+                            unicodeReactions = unicodeReactions,
+                            ownEmojiReactionEventIds = ownEmojiReactionEventIds,
+                            onLike = onLike,
+                            onEmojiReact = onEmojiReact,
+                            onEmojiUnreact = onEmojiUnreact,
+                            onOpenStandardEmojiPicker = { showStandardEmojiPicker = true },
+                            trailing = via,
+                            showAddButton = false,
+                            reactors = ReactorsSource(
+                                events = reactionEvents,
+                                onUserClick = onUserClick,
+                                onLoad = onRefreshReactions,
+                                onOpenAll = onOpenLikes,
+                            ),
+                        )
+                    } else if (via != null) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { via() }
+                    }
+                }
+                if (showEngagement) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier.offset(x = (-1).dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        EngagementCount(
+                            icon = Icons.Outlined.ChatBubbleOutline,
+                            contentDescription = "返信",
+                            count = replyCount,
+                            countText = if (replyCount > 0) {
+                                "$replyCount${if (expandedEngagement == ExpandedEngagement.Replies) "⌃" else "⌄"}"
+                            } else {
+                                replyCount.toString()
+                            },
+                            tint = if (expandedEngagement == ExpandedEngagement.Replies) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            onClick = onReply,
+                            onCountClick = if (replyCount > 0) {
+                                {
+                                    expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Replies)
+                                }
+                            } else {
+                                onOpenReplies
+                            },
+                        )
+                        Box {
+                            EngagementCount(
+                                icon = Icons.Default.Repeat,
+                                contentDescription = "リポスト",
+                                count = repostCount,
+                                countText = if (repostCount > 0) {
+                                    "$repostCount${if (expandedEngagement == ExpandedEngagement.Reposts) "⌃" else "⌄"}"
+                                } else {
+                                    repostCount.toString()
+                                },
+                                tint = when {
+                                    expandedEngagement == ExpandedEngagement.Reposts -> MaterialTheme.colorScheme.primary
+                                    isReposted -> Color(0xFF2BAE66)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                onClick = onRepost,
+                                // 長押しでリポストと引用リポストを選べるようにする。
+                                onLongClick = if (onRepost != null && onQuote != null) {
+                                    { showRepostMenu = true }
+                                } else {
+                                    null
+                                },
+                                onCountClick = if (repostCount > 0) {
+                                    {
+                                        expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Reposts)
+                                    }
+                                } else {
+                                    onOpenReposts
+                                },
+                            )
+                            ActionDropdownMenu(
+                                expanded = showRepostMenu,
+                                onDismissRequest = { showRepostMenu = false },
+                            ) {
+                                if (onRepost != null) {
+                                    ActionDropdownMenuItem(
+                                        if (isReposted) "リポストを取り消す" else "リポスト",
+                                        Icons.Default.Repeat,
+                                        onClick = {
+                                            showRepostMenu = false
+                                            onRepost()
+                                        },
+                                    )
+                                }
+                                if (onQuote != null) {
+                                    ActionDropdownMenuItem("引用リポスト", Icons.Outlined.FormatQuote, onClick = {
+                                        showRepostMenu = false
+                                        onQuote(event)
+                                    })
+                                }
+                            }
+                        }
+                        Box {
+                            EngagementCount(
+                                // 自分がまだ反応していない間は輪郭だけにして、押した状態と見分けられるようにする。
+                                icon = if (hasOwnReaction) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                reaction = ownEmojiReaction.takeUnless { isLiked },
+                                contentDescription = when {
+                                    isLiked -> "いいねを解除"
+                                    ownEmojiReaction != null -> "${ownEmojiReaction.eventContent}のリアクションを解除"
+                                    hasOwnReaction -> "リアクションを解除"
+                                    else -> defaultReactionState.value.takeIf { onEmojiReact != null }.heartContentDescription()
+                                },
+                                count = reactionCount,
+                                countText = if (reactionCount > 0) {
+                                    "$reactionCount${if (expandedEngagement == ExpandedEngagement.Reactions) "⌃" else "⌄"}"
+                                } else {
+                                    reactionCount.toString()
+                                },
+                                tint = when {
+                                    expandedEngagement == ExpandedEngagement.Reactions -> MaterialTheme.colorScheme.primary
+                                    hasOwnReaction -> Color(0xFFE17055)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                onClick = onHeartClick,
+                                onLongClick = if (onEmojiReact != null && !hasOwnReaction) {
+                                    { showStandardEmojiPicker = true } // 絵文字のシートを直接開く（docs/emoji-picker-sheet-update-design.md E1）
+                                } else {
+                                    null
+                                },
+                                onCountClick = if (reactionCount > 0) {
+                                    {
+                                        if (expandedEngagement != ExpandedEngagement.Reactions) {
+                                            onRefreshReactions?.invoke()
+                                        }
+                                        expandedEngagement = expandedEngagement.toggled(ExpandedEngagement.Reactions)
+                                    }
+                                } else {
+                                    onOpenLikes
+                                },
+                            )
+                        }
+                        // リポストのカードでも、event は元の投稿なので元の作者へ送る。
+                        com.nostr.torinos.ui.zap.ZapAction(event = event, authorProfile = profile, hidden = isMuted)
+                    }
+                    AnimatedVisibility(
+                        visible = expandedEngagement != null,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        EngagementDetailsPanel(
+                            expanded = expandedEngagement,
+                            replyCount = replyCount,
+                            replies = replies,
+                            reactionCount = reactionCount,
+                            likeReactionCount = likeReactionCount,
+                            customReactions = customReactions,
+                            unicodeReactions = unicodeReactions,
+                            reactionEvents = reactionEvents,
+                            repostCount = repostCount,
+                            repostPubkeys = repostPubkeys,
+                            quoteRepostEvents = quoteRepostEvents,
+                            profiles = profiles,
+                            onUserClick = onUserClick,
+                            onOpenReplies = onOpenReplies,
+                            onOpenLikes = onOpenLikes,
+                            onOpenReposts = onOpenReposts,
+                            onOpenNote = onNoteClick,
+                            onImageClick = { urls, index ->
+                                expandedImageState = ExpandedImageState(urls, index)
+                            },
+                            showImagePreview = showImagePreviews,
+                        )
+                    }
                 }
             }
         }
@@ -733,3 +740,134 @@ private fun AvatarBadges(
 
 /** 投稿カードで最初から表示する引用の件数。 */
 private const val CollapsedQuoteCount = 2
+
+/** 「プロフィールに固定」／「固定を解除」。メニューを開いている間だけ固定の状態を読む。 */
+@Composable
+private fun PinMenuItem(
+    eventId: String,
+    store: com.nostr.torinos.pin.PinnedNotesStore,
+    closeMenu: () -> Unit,
+) {
+    val pinnedIds by store.pinnedIds.collectAsState()
+    val pendingIds by store.pendingIds.collectAsState()
+    val isPinned = eventId in pinnedIds
+    ActionDropdownMenuItem(
+        label = if (isPinned) "固定を解除" else "プロフィールに固定",
+        icon = Icons.Outlined.PushPin,
+        enabled = eventId !in pendingIds,
+        compact = true,
+        onClick = {
+            closeMenu()
+            store.toggle(eventId)
+        },
+    )
+}
+
+/** プロフィールの先頭に固定された投稿の目印。リポストの「〜がリポスト」と同じ形。 */
+@Composable
+private fun PinnedNoteLabel() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.PushPin,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "固定された投稿",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * 投稿の長押しメニュー（docs/note-long-press-menu-design.md）。上に「最近使った」の絵文字、下に「⋯」と同じ操作。
+ * 絵文字の並びは、ハートの長押しと同じ条件（[canReact]）のときだけ出す。
+ */
+@Composable
+private fun NoteLongPressMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    canReact: Boolean,
+    selectedReactionKeys: Set<String>,
+    onSelectReaction: (ReactionOption) -> Unit,
+    onOpenStandardEmojiPicker: () -> Unit,
+    actionItems: @Composable (closeMenu: () -> Unit) -> Unit,
+) {
+    val accountSession = LocalAccountSession.current
+    ActionDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(min = 200.dp, max = 240.dp),
+    ) {
+        if (canReact) {
+            CompactReactionGrid(
+                options = rememberRecentReactionOptions(limit = COMPACT_REACTION_COUNT),
+                selectedReactionKeys = selectedReactionKeys,
+                onSelect = { option ->
+                    onDismiss()
+                    accountSession.recordReactionUse(option)
+                    onSelectReaction(option)
+                },
+                onOpenStandardEmojiPicker = {
+                    onDismiss()
+                    onOpenStandardEmojiPicker()
+                },
+            )
+            ActionDropdownMenuDivider()
+        }
+        actionItems(onDismiss)
+    }
+}
+
+/** 長押しメニューに並べる「最近使った」の数。最後のマスは全部の絵文字を開く［＋］にして、4個×2列に収める。 */
+private const val COMPACT_REACTION_COUNT = 7
+
+/** 長押しメニュー用の小さな絵文字の並び（4個×2列）。最後のマスで絵文字のシートを開く。 */
+@Composable
+private fun CompactReactionGrid(
+    options: List<ReactionOption>,
+    selectedReactionKeys: Set<String>,
+    onSelect: (ReactionOption) -> Unit,
+    onOpenStandardEmojiPicker: () -> Unit,
+) {
+    val cells: List<ReactionOption?> = options.take(COMPACT_REACTION_COUNT) + null
+    Column(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        cells.chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    if (option == null) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onOpenStandardEmojiPicker)
+                                .semantics { contentDescription = "絵文字を選ぶ" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    } else {
+                        ReactionPickerTile(
+                            option = option,
+                            selected = option.key in selectedReactionKeys,
+                            onClick = { onSelect(option) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

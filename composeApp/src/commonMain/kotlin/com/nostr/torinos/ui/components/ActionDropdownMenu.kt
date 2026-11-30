@@ -2,6 +2,7 @@ package com.nostr.torinos.ui.components
 
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -52,6 +53,8 @@ internal fun ActionDropdownMenuItem(
     /** 削除・通報など取り消しにくい操作。文字とアイコンをエラー色にする。 */
     destructive: Boolean = false,
     enabled: Boolean = true,
+    /** 行の高さを詰める（投稿のメニュー）。 */
+    compact: Boolean = false,
 ) {
     val baseColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val baseIconColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -62,7 +65,7 @@ internal fun ActionDropdownMenuItem(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium, color = color) },
         onClick = onClick,
         leadingIcon = { Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp)) },
-        modifier = Modifier.padding(horizontal = 4.dp),
+        modifier = Modifier.padding(horizontal = 4.dp).then(if (compact) Modifier.height(40.dp) else Modifier),
         contentPadding = PaddingValues(horizontal = 12.dp),
     )
 }

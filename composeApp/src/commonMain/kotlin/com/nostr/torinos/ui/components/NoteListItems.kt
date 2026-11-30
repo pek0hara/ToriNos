@@ -311,7 +311,8 @@ internal fun EmptyTimelineMessage(text: String) {
     )
 }
 
-private fun String.replyPreviewText(): String =
+/** 返信欄に出す引用元の短い本文。 */
+internal fun String.replyPreviewText(): String =
     stripImageUrls(stripNostrEventUris(this))
         .lineSequence()
         .map { it.trim() }

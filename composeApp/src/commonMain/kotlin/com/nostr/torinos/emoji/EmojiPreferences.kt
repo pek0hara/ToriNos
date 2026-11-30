@@ -18,7 +18,10 @@ data class RegisteredEmojiSet(
     val emojis: List<CustomEmoji>,
 )
 
-/** 最近使ったリアクション。端末内だけに保存し、同期しない（決定事項 D4）。 */
+/**
+ * 最近使ったリアクション。端末内だけに保存し、リレーへは送らない（決定事項 D4）。
+ * リレーにある自分の kind 7 から取り込んだ分も混ざる（docs/recent-emoji-from-reactions-design.md）。
+ */
 sealed interface RecentReaction {
     val key: String
 
@@ -31,6 +34,9 @@ sealed interface RecentReaction {
     }
 }
 
+/** 「最近使った」の1件。[usedAt] は使った時刻（秒）。時刻が分からない旧データは 0。 */
+data class RecentUse(val reaction: RecentReaction, val usedAt: Long)
+
 /**
  * アカウントごとのカスタム絵文字設定。
  *
@@ -39,16 +45,28 @@ sealed interface RecentReaction {
  *
  * [defaultReaction] はハートボタンのタップで送るリアクション。`null` はいいね（`+`）。
  * 端末内だけに保存し、同期しない。
+ *
+ * [recentUses] は時刻の新しい順。[reactionsFetchedUntil] はリレーから取れた自分の kind 7 の最新の
+ * created_at（秒）で、次の取得の `since` に使う。
  */
 data class EmojiPreferences(
     val sets: List<RegisteredEmojiSet> = emptyList(),
     val favorites: List<CustomEmoji> = emptyList(),
     val unresolvedSetAddresses: Set<EmojiSetAddress> = emptySet(),
-    val recent: List<RecentReaction> = emptyList(),
+    val recentUses: List<RecentUse> = emptyList(),
     val defaultReaction: RecentReaction? = null,
     val revision: Long = 0,
     val syncedRevision: Long = 0,
+    val reactionsFetchedUntil: Long? = null,
+    /**
+     * お気に入りの Unicode 絵文字（追加した順）。kind 10030 にはカスタム絵文字しか入れられないので、端末の中だけに保存し、
+     * 同期しない（docs/emoji-picker-sheet-update-design.md E6）。
+     */
+    val unicodeFavorites: List<String> = emptyList(),
 ) {
+    /** 最近使ったリアクション（新しい順）。 */
+    val recent: List<RecentReaction> get() = recentUses.map { it.reaction }
+
     /** 使える絵文字。優先順（お気に入り → セットの登録順）で、(shortcode, imageUrl) の重複を除く。 */
     val available: List<CustomEmoji> by lazy {
         (favorites + sets.flatMap { it.emojis }).distinctBy { it.identity }
@@ -69,4 +87,6 @@ data class EmojiPreferences(
         sets.firstOrNull { set -> set.emojis.any { it.sameEmojiAs(emoji) } }?.address
 
     fun isFavorite(emoji: CustomEmoji): Boolean = favorites.any { it.sameEmojiAs(emoji) }
+
+    fun isUnicodeFavorite(value: String): Boolean = value.trim() in unicodeFavorites
 }

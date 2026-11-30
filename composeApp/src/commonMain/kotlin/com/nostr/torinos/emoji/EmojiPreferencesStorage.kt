@@ -75,7 +75,8 @@ internal class EmojiPreferencesStorage(
                 values[LEGACY_RECENT_SHORTCODES]?.decodeList(String.serializer()).orEmpty()
                     .mapNotNull { shortcode -> base.resolve(shortcode)?.let { RecentReaction.Custom(it) } }
             }
-        val withRecent = legacyRecent.asReversed().fold(base) { acc, reaction -> acc.recordUse(reaction) }
+        // 旧形式には時刻がないので 0 にする。同じ時刻なら並び順を保つので、古い順に記録すれば元の順になる。
+        val withRecent = legacyRecent.asReversed().fold(base) { acc, reaction -> acc.recordUse(reaction, usedAt = 0) }
         // 旧形式の内容はすでにリレーへ送信済み、または取り込み済みとみなす。
         return withRecent.copy(revision = 0, syncedRevision = 0)
     }
@@ -112,6 +113,8 @@ private data class StoredEmojiPreferences(
     val defaultReaction: StoredRecentReaction? = null,
     val revision: Long = 0,
     val syncedRevision: Long = 0,
+    val reactionsFetchedUntil: Long? = null,
+    val unicodeFavorites: List<String> = emptyList(),
 )
 
 @Serializable
@@ -121,12 +124,16 @@ private data class StoredEmojiSet(
     val emojis: List<CustomEmoji>,
 )
 
-/** 旧形式と v2 で共通の最近使ったリアクション。v2 のデフォルトのリアクションにも使う。 */
+/**
+ * 旧形式と v2 で共通の最近使ったリアクション。v2 のデフォルトのリアクションにも使う。
+ * [usedAt] は使った時刻（秒）。時刻を持たない旧データとデフォルトのリアクションでは 0。
+ */
 @Serializable
 private data class StoredRecentReaction(
     val kind: String,
     val value: String,
     val imageUrl: String = "",
+    val usedAt: Long = 0,
 ) {
     fun toRecent(preferences: EmojiPreferences? = null): RecentReaction? = when (kind) {
         UNICODE -> value.takeIf { it.isNotBlank() }?.let { RecentReaction.Unicode(it) }
@@ -139,9 +146,9 @@ private data class StoredRecentReaction(
         const val UNICODE = "unicode"
         const val CUSTOM = "custom"
 
-        fun from(reaction: RecentReaction) = when (reaction) {
-            is RecentReaction.Unicode -> StoredRecentReaction(UNICODE, reaction.value)
-            is RecentReaction.Custom -> StoredRecentReaction(CUSTOM, reaction.emoji.shortcode, reaction.emoji.imageUrl)
+        fun from(reaction: RecentReaction, usedAt: Long = 0) = when (reaction) {
+            is RecentReaction.Unicode -> StoredRecentReaction(UNICODE, reaction.value, usedAt = usedAt)
+            is RecentReaction.Custom -> StoredRecentReaction(CUSTOM, reaction.emoji.shortcode, reaction.emoji.imageUrl, usedAt)
         }
     }
 }
@@ -166,10 +173,12 @@ private fun EmojiPreferences.toStored() = StoredEmojiPreferences(
     sets = sets.map { StoredEmojiSet(it.address.value, it.title, it.emojis) },
     favorites = favorites,
     unresolvedSetAddresses = unresolvedSetAddresses.map { it.value },
-    recent = recent.map(StoredRecentReaction::from),
-    defaultReaction = defaultReaction?.let(StoredRecentReaction::from),
+    recent = recentUses.map { StoredRecentReaction.from(it.reaction, it.usedAt) },
+    defaultReaction = defaultReaction?.let { StoredRecentReaction.from(it) },
     revision = revision,
     syncedRevision = syncedRevision,
+    reactionsFetchedUntil = reactionsFetchedUntil,
+    unicodeFavorites = unicodeFavorites,
 )
 
 private fun StoredEmojiPreferences.toPreferences(): EmojiPreferences {
@@ -180,9 +189,11 @@ private fun StoredEmojiPreferences.toPreferences(): EmojiPreferences {
         sets = registered,
         favorites = favorites,
         unresolvedSetAddresses = unresolvedSetAddresses.mapNotNull(EmojiSetAddress::parse).toSet(),
-        recent = recent.mapNotNull { it.toRecent() },
+        recentUses = recent.mapNotNull { stored -> stored.toRecent()?.let { RecentUse(it, stored.usedAt) } },
         defaultReaction = defaultReaction?.toRecent(),
         revision = revision,
         syncedRevision = syncedRevision,
+        reactionsFetchedUntil = reactionsFetchedUntil,
+        unicodeFavorites = unicodeFavorites.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
     )
 }

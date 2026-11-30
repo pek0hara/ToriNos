@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
@@ -192,6 +193,31 @@ class AccountSession internal constructor(
         ),
         ensureActive = ::ensureActive,
     )
+    /** 自分の kind 7 から「最近使った」を補う（docs/recent-emoji-from-reactions-design.md）。 */
+    internal val recentReactionSync = com.nostr.torinos.emoji.RecentReactionSync(
+        pubkey = pubkey,
+        repository = customEmojis,
+        scope = resources.scope,
+        transport = com.nostr.torinos.emoji.NostrRecentReactionTransport(
+            sessionId = sessionId,
+            relaysLoaded = { relayStore.isLoaded.first { it } },
+        ),
+        ensureActive = ::ensureActive,
+    )
+    /** 自分の固定した投稿（docs/pinned-notes-design.md）。 */
+    val pinnedNotes = com.nostr.torinos.pin.PinnedNotesStore(
+        pubkey = pubkey,
+        signer = signer,
+        scope = resources.scope,
+        transport = com.nostr.torinos.pin.NostrPinnedNotesTransport(
+            sessionId = sessionId,
+            relaysLoaded = { relayStore.isLoaded.first { it } },
+            writableRelayUrls = relayStore::writableRelayUrlsSnapshot,
+        ),
+        storage = com.nostr.torinos.pin.LocalPinnedNotesStorage,
+        deletedEventIds = com.nostr.torinos.ui.timeline.NoteDeletionSync.updates.map { it.eventId },
+        ensureActive = ::ensureActive,
+    )
     /** Zap の送信。セッションのスコープで動き、アカウントの切り替えで支払い待ちも捨てる。 */
     val zaps: com.nostr.torinos.zap.ZapSender by lazy { com.nostr.torinos.zap.createZapSender(this, resources.scope) }
     private var repositoriesStarted = false
@@ -240,6 +266,8 @@ class AccountSession internal constructor(
         privateMuteListStore.start()
         customEmojis.start()
         emojiPreferenceSync.start()
+        recentReactionSync.start()
+        pinnedNotes.start()
         badges.start()
         badgeIssuer.start()
         // 自分の鍵なら、起動時から DM を受信してフッターに未読を出す。外部 signer はチャットタブを開いたとき（§8.4.4）。
@@ -257,6 +285,8 @@ class AccountSession internal constructor(
         NostrRepository.onAppForeground()
         (signer as? InteractiveSigner)?.onAppForeground()
         emojiPreferenceSync.onAppForeground()
+        recentReactionSync.onAppForeground()
+        pinnedNotes.onAppForeground()
         zaps.onAppForeground()
         badges.onForeground()
         badgeIssuer.onForeground()

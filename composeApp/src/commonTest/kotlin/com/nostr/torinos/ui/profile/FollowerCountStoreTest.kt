@@ -129,6 +129,19 @@ class FollowerCountStoreTest {
     }
 
     @Test
+    fun zeroResultIsShownWithoutSaving() {
+        // 0件は保存しないが、数え終わったことは画面に出す（↻ に戻ると押しても何も起きなかったように見える）
+        val unsaved = unsavedFollowerCountResult(count = 0, countedAt = 20L)
+        assertEquals(FollowerCountSnapshot(0, limited = false, countedAt = 20L), unsaved)
+        assertEquals(
+            FollowerStatDisplay.Known(0, limited = false, countedAt = 20L, refreshing = false),
+            followerStatDisplay(stored = unsaved, isLoading = false, liveCount = 0),
+        )
+        // 1件以上は保存されるので、その場だけの結果は作らない
+        assertNull(unsavedFollowerCountResult(count = 3, countedAt = 20L))
+    }
+
+    @Test
     fun unknownStoreEntryIsNull() = runTest {
         val store = store(FakeStorage(), now = { 1L })
         store.ensureLoaded()

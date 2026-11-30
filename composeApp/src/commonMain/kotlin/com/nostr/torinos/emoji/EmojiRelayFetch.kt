@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class RelayFetchResult(val events: List<NostrEvent>, val complete: Boolean)
+/** [answered] は1つ以上のリレーが EOSE まで答えたか、イベントを1件でも受け取ったか。 */
+internal data class RelayFetchResult(val events: List<NostrEvent>, val complete: Boolean, val answered: Boolean = events.isNotEmpty())
 
 /**
  * 有限購読で、全リレーの応答（EOSE・拒否・接続不可）か購読のタイムアウトまで受け取り、購読を閉じる。
@@ -28,6 +29,7 @@ internal suspend fun fetchEventsFromRelays(
     val timeout = (spec.behavior as SubscriptionBehavior.Fetch).timeoutMillis
     val events = linkedMapOf<String, NostrEvent>()
     var complete = false
+    var anyEose = false
     val session = open(spec)
     try {
         // FetchCompleted が来ない異常時にも止まるよう、購読のタイムアウトより少し長く待つ。
@@ -38,8 +40,11 @@ internal suspend fun fetchEventsFromRelays(
                         events.getOrPut(signal.event.id) { signal.event }
                         traceReceived(spec.id, signal)
                     }
-                    is SubscriptionSignal.FetchCompleted -> complete = !signal.timedOut &&
-                        signal.outcomes.isNotEmpty() && signal.outcomes.values.all { it is RelayOutcome.Eose }
+                    is SubscriptionSignal.FetchCompleted -> {
+                        complete = !signal.timedOut &&
+                            signal.outcomes.isNotEmpty() && signal.outcomes.values.all { it is RelayOutcome.Eose }
+                        anyEose = signal.outcomes.values.any { it is RelayOutcome.Eose }
+                    }
                     else -> Unit
                 }
                 signal is SubscriptionSignal.FetchCompleted
@@ -48,7 +53,7 @@ internal suspend fun fetchEventsFromRelays(
     } finally {
         withContext(NonCancellable) { session.close() }
     }
-    return RelayFetchResult(events.values.toList(), complete)
+    return RelayFetchResult(events.values.toList(), complete, answered = anyEose || events.isNotEmpty())
 }
 
 private fun traceReceived(subscriptionId: String, signal: SubscriptionSignal.Event) {

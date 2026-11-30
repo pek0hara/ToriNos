@@ -11,10 +11,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
 
 internal data class FollowerCountLoadState(
     val liveCount: Int = 0,
     val isLoading: Boolean = false,
+    /**
+     * 数え終わったが保存しなかった結果（0件）。この画面を開いている間だけ出す。
+     * 出さないと数える前の ↻ に戻り、押しても何も起きなかったように見える。
+     */
+    val unsavedResult: FollowerCountSnapshot? = null,
 )
 
 /**
@@ -29,6 +35,7 @@ internal class FollowerCountLoader(
     private val store: FollowerCountStore = FollowerCountStore.shared,
     private val limit: Int = FOLLOWERS_FETCH_LIMIT,
     private val timeoutMillis: Long = FOLLOWERS_LOAD_TIMEOUT_MS,
+    private val now: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     private val mutableState = MutableStateFlow(FollowerCountLoadState())
     val state: StateFlow<FollowerCountLoadState> = mutableState.asStateFlow()
@@ -73,6 +80,9 @@ internal class FollowerCountLoader(
                         limited = isFollowerCountLimited(eventIds.size, limit),
                         followers = pubkeys.toSet(),
                     )
+                } else {
+                    val unsaved = unsavedFollowerCountResult(pubkeys.size, now())
+                    mutableState.update { it.copy(unsavedResult = unsaved) }
                 }
             } finally {
                 collector.cancel()
@@ -93,3 +103,8 @@ internal class FollowerCountLoader(
         private const val FOLLOWERS_LOAD_TIMEOUT_MS = 10_000L
     }
 }
+
+/** 数え終わったのに保存しなかったときに、その場で出す結果。保存する数（1件以上）なら null。 */
+internal fun unsavedFollowerCountResult(count: Int, countedAt: Long): FollowerCountSnapshot? =
+    if (shouldRecordFollowerCount(cancelled = false, count = count)) null
+    else FollowerCountSnapshot(count = count, limited = false, countedAt = countedAt)

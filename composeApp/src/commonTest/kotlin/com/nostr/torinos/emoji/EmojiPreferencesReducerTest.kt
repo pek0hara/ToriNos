@@ -69,9 +69,9 @@ class EmojiPreferencesReducerTest {
     @Test
     fun recordUseMovesToFrontWithoutChangingRevision() {
         val preferences = EmojiPreferences()
-            .recordUse(RecentReaction.Unicode("👍"))
-            .recordUse(RecentReaction.Custom(cat))
-            .recordUse(RecentReaction.Unicode(" 👍 "))
+            .recordUse(RecentReaction.Unicode("👍"), usedAt = 10)
+            .recordUse(RecentReaction.Custom(cat), usedAt = 20)
+            .recordUse(RecentReaction.Unicode(" 👍 "), usedAt = 30)
 
         assertEquals(listOf(RecentReaction.Unicode("👍"), RecentReaction.Custom(cat)), preferences.recent)
         assertEquals(0, preferences.revision)
@@ -79,7 +79,7 @@ class EmojiPreferencesReducerTest {
 
     @Test
     fun recordUseKeepsAtMost24Entries() {
-        val preferences = (1..30).fold(EmojiPreferences()) { acc, i -> acc.recordUse(RecentReaction.Unicode("$i")) }
+        val preferences = (1..30).fold(EmojiPreferences()) { acc, i -> acc.recordUse(RecentReaction.Unicode("$i"), usedAt = i.toLong()) }
 
         assertEquals(MAX_RECENT_REACTIONS, preferences.recent.size)
         assertEquals(RecentReaction.Unicode("30"), preferences.recent.first())

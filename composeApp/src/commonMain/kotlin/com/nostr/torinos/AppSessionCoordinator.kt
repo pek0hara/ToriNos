@@ -88,6 +88,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -285,6 +286,19 @@ internal fun AppSessionCoordinator(
             }
         }
 
+        // 投稿の固定・解除の結果（docs/pinned-notes-design.md）。メニューを閉じた後でも出す。
+        LaunchedEffect(accountSession?.pubkey) {
+            val pubkey = accountSession?.pubkey ?: return@LaunchedEffect
+            com.nostr.torinos.pin.PinNotices.results.collect { notice ->
+                if (notice.authorPubkey != pubkey) return@collect
+                val message = notice.message ?: return@collect
+                launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+
         val ownPubkey = accountSession?.pubkey
         var ownProfile by remember { mutableStateOf<NostrProfile?>(null) }
         val isAccountLoaded = true
@@ -389,6 +403,15 @@ internal fun AppSessionCoordinator(
             nav.navigate(route) {
                 launchSingleTop = true
                 restoreState = true
+            }
+        }
+
+        fun openArticleTopic(topic: String) {
+            articleTopic = topic
+            currentServiceTab = ServiceTab.Articles
+            // 記事タブがスタックにあればそこまで戻し、途中の一覧や詳細を積み残さない。
+            if (!nav.popBackStack(route = "services", inclusive = false)) {
+                navigateTopLevelRoute("services")
             }
         }
 
@@ -718,6 +741,7 @@ internal fun AppSessionCoordinator(
                 is ProfileDrawerDestination.Following -> destination.pubkey
                 is ProfileDrawerDestination.Followers -> destination.pubkey
                 is ProfileDrawerDestination.Thread,
+                is ProfileDrawerDestination.Article,
                 is ProfileDrawerDestination.CustomEmoji -> lastProfileDrawerPubkey
             }
             if (handledProfileNavigationSessionId != sessionId) {
@@ -930,9 +954,14 @@ internal fun AppSessionCoordinator(
                 composer.openFullScreen()
             }
         }
-        // 投稿の中の記事引用から記事を開く。
+        // 投稿の中の記事引用から記事を開く。連打で同じ記事を重ねると、戻っても同じ記事が出て戻れないように見える。
         val articleNavigator = remember(nav) {
-            { pubkey: String, identifier: String -> nav.navigate(ArticleRoute(pubkey, identifier)) }
+            { pubkey: String, identifier: String ->
+                val route = ArticleRoute(pubkey, identifier)
+                val top = nav.currentBackStackEntry
+                val isAlreadyOpen = top?.destination?.hasRoute<ArticleRoute>() == true && top.toRoute<ArticleRoute>() == route
+                if (!isAlreadyOpen) nav.navigate(route)
+            }
         }
         // 記事一覧の「投稿フィードに共有」。投稿の引用と同じく、記事を引用した投稿シートを開く。
         val articleShareHandler = { quote: com.nostr.torinos.ui.post.PostQuote ->
@@ -956,6 +985,16 @@ internal fun AppSessionCoordinator(
                     LocalCustomEmojiNavigator provides { request ->
                         drawerCoordinator.openCustomEmoji(drawerDestination, request)
                     },
+                    // 記事もドロワーの中に積む。中央で開くとドロワーの裏に隠れ、戻ると元の投稿ではなくフィードに出る。
+                    LocalArticleNavigator provides { pubkey, identifier ->
+                        drawerCoordinator.openArticle(drawerDestination, pubkey, identifier)
+                    },
+                    // プロフィールのまとめ選択バーから開く下書き・元投稿は中央の画面に出るので、ドロワーを閉じてから開く。
+                    LocalMatometrActions provides matometrActions.copy(
+                        article = { closeProfileDrawerAndThen(matometrActions.article) },
+                        openNote = { eventId -> closeProfileDrawerAndThen { matometrActions.openNote(eventId) } },
+                        cancelAdd = { closeProfileDrawerAndThen(matometrActions.cancelAdd) },
+                    ),
                 ) {
                     profileDrawerStateHolder.SaveableStateProvider(
                         key = "profile-drawer-${drawerDestination.stateKey}",
@@ -1057,6 +1096,27 @@ internal fun AppSessionCoordinator(
                                 initialImageUrl = drawerDestination.request.imageUrl,
                                 initialSetAddress = drawerDestination.request.setAddress,
                                 returnToSourceOnDetailBack = true,
+                            )
+                            is ProfileDrawerDestination.Article -> ArticleDetailScreen(
+                                pubkey = drawerDestination.pubkey,
+                                identifier = drawerDestination.identifier,
+                                ownPubkey = ownPubkey,
+                                onBack = drawerCoordinator::navigateBackOrCloseProfile,
+                                onEditArticle = { pubkey, identifier ->
+                                    closeProfileDrawerAndThen { nav.navigate(ArticleEditorRoute(pubkey, identifier)) }
+                                },
+                                onUserClick = ::openProfileDrawer,
+                                onAuthorArticlesClick = { pubkey ->
+                                    closeProfileDrawerAndThen { openUserArticles(pubkey) }
+                                },
+                                onNoteClick = { eventId ->
+                                    drawerCoordinator.openThread(drawerDestination, eventId)
+                                },
+                                onTopicClick = { topic -> closeProfileDrawerAndThen { openArticleTopic(topic) } },
+                                onComment = { target, preview ->
+                                    closeProfileDrawerAndThen { openArticleCommentComposer(target, preview) }
+                                },
+                                commentPostedSignal = articleCommentPostedSignal,
                             )
                             is ProfileDrawerDestination.Thread -> {
                                 val channelId = drawerDestination.channelId
@@ -1221,6 +1281,15 @@ internal fun AppSessionCoordinator(
                 endDrawer = true,
                 gesturesEnabled = true,
                 drawerContent = {
+                    // 通知の中の記事引用・カスタム絵文字は中央の画面で開くので、通知ドロワーを閉じてから開く。
+                    CompositionLocalProvider(
+                        LocalArticleNavigator provides { pubkey, identifier ->
+                            drawerCoordinator.closeDrawersAndThen { articleNavigator(pubkey, identifier) }
+                        },
+                        LocalCustomEmojiNavigator provides { request ->
+                            drawerCoordinator.closeDrawersAndThen { openCustomEmoji(request) }
+                        },
+                    ) {
                     NotificationsDrawer(
                         ownPubkey = ownPubkey,
                         isOpen = notificationsDrawerState.currentValue == DrawerValue.Open,
@@ -1237,6 +1306,7 @@ internal fun AppSessionCoordinator(
                             }
                         },
                     )
+                    }
                 },
             ) {
             val isServiceRoute = currentRoute == "services" ||
@@ -1756,14 +1826,7 @@ internal fun AppSessionCoordinator(
                             onUserClick = ::openProfileDrawer,
                             onAuthorArticlesClick = ::openUserArticles,
                             onNoteClick = { eventId -> nav.navigate(ThreadRoute(eventId)) },
-                            onTopicClick = { topic ->
-                                articleTopic = topic
-                                currentServiceTab = ServiceTab.Articles
-                                // 記事タブがスタックにあればそこまで戻し、途中の一覧や詳細を積み残さない。
-                                if (!nav.popBackStack(route = "services", inclusive = false)) {
-                                    navigateTopLevelRoute("services")
-                                }
-                            },
+                            onTopicClick = ::openArticleTopic,
                             onComment = ::openArticleCommentComposer,
                             commentPostedSignal = articleCommentPostedSignal,
                         )
@@ -2115,7 +2178,8 @@ internal fun AppSessionCoordinator(
                     snackbarHostState.showSnackbar("下書きを保存しました")
                 }
             },
-            onOpenCustomEmojiSettings = { nav.navigate(CustomEmojiRoute()) },
+            // ドロワーの中から引用した投稿シートでも、設定画面がドロワーの裏に開かないようにする。
+            onOpenCustomEmojiSettings = { drawerCoordinator.closeDrawersAndThen { nav.navigate(CustomEmojiRoute()) } },
             onBackgroundPostFailed = { message ->
                 scope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()

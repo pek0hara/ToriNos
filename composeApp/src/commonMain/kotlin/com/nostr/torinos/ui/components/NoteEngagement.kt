@@ -391,7 +391,6 @@ internal fun ReactionSummaryRow(
     val likeCount = explicitLikeCount
         ?: (totalReactionCount - emojiReactionCount).coerceAtLeast(if (isLiked) 1 else 0)
     val hasOwnReaction = isLiked || ownEmojiReactionEventIds.isNotEmpty()
-    var showQuickMenu by remember { mutableStateOf(false) }
     val openCustomEmoji = LocalCustomEmojiNavigator.current
     /** 長押しでリアクションした人を出しているチップ（[ReactionOption.key] か [LikeReactionGroupKey]）。 */
     var reactorsOpenFor by remember { mutableStateOf<String?>(null) }
@@ -539,7 +538,7 @@ internal fun ReactionSummaryRow(
                         .clip(CircleShape)
                         .background(reactionChipColors.background)
                         .border(1.dp, reactionChipColors.border, CircleShape)
-                        .clickable { showQuickMenu = true },
+                        .clickable { onOpenStandardEmojiPicker() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -549,23 +548,6 @@ internal fun ReactionSummaryRow(
                         tint = reactionChipColors.content,
                     )
                 }
-                QuickReactionMenu(
-                    expanded = showQuickMenu,
-                    selectedReactionKeys = ownEmojiReactionEventIds.keys,
-                    onDismiss = { showQuickMenu = false },
-                    onSelect = { option ->
-                        showQuickMenu = false
-                        if (ownEmojiReactionEventIds.containsKey(option.key)) {
-                            onEmojiUnreact?.invoke(option)
-                        } else {
-                            onEmojiReact(option)
-                        }
-                    },
-                    onOpenStandardEmojiPicker = {
-                        showQuickMenu = false
-                        onOpenStandardEmojiPicker()
-                    },
-                )
             }
         }
     }
@@ -673,44 +655,21 @@ internal fun reactionChipColors(darkTheme: Boolean): ReactionChipColors =
         )
     }
 
+/** リアクションのプルダウンに並べる「最近使った」。ハートの長押しと投稿の長押しで同じものを出す。 */
 @Composable
-internal fun QuickReactionMenu(
-    expanded: Boolean,
-    selectedReactionKeys: Set<String>,
-    onDismiss: () -> Unit,
-    onSelect: (ReactionOption) -> Unit,
-    onOpenStandardEmojiPicker: () -> Unit,
-) {
-    val accountSession = LocalAccountSession.current
+internal fun rememberRecentReactionOptions(limit: Int = 16): List<ReactionOption> {
     val emojiPreferences = rememberEmojiPreferences()
-    val recentOptions = remember(emojiPreferences) {
+    return remember(emojiPreferences) {
         emojiPreferences.recent
             .map { it.toReactionOption(emojiPreferences::setAddressOf) }
             .distinctBy { it.key }
-            .take(16)
-    }
-
-    ActionDropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier,
-    ) {
-        QuickReactionContent(
-            options = recentOptions,
-            selectedReactionKeys = selectedReactionKeys,
-            onDismiss = onDismiss,
-            onSelect = { option ->
-                accountSession.recordReactionUse(option)
-                onSelect(option)
-            },
-            onOpenStandardEmojiPicker = onOpenStandardEmojiPicker,
-        )
+            .take(limit)
     }
 }
 
 /**
  * リアクションのプルダウンの中身（「最近使った」の並び、絵文字セット、絵文字を選ぶ）。
- * フィードの［＋］のメニューと、チャットのメッセージの長押しメニューで使う。
+ * フィードの［＋］のメニュー、投稿の長押しメニュー、チャットのメッセージの長押しメニューで使う。
  */
 @Composable
 internal fun QuickReactionContent(
