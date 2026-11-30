@@ -373,8 +373,10 @@ fun ThreadScreen(
                                                     customReactions = state.customReactions[reply.id].orEmpty(),
                                                     unicodeReactions = state.unicodeReactions[reply.id].orEmpty(),
                                                     reactionEvents = state.reactionEvents[reply.id].orEmpty(),
+                                                    repostCount = state.repostCount(reply.id, eventId),
                                                     isLiked = state.isLiked(reply.id),
                                                     ownEmojiReactionEventIds = state.displayOwnEmojiReactionEventIds(reply.id),
+                                                    isReposted = state.isReposted(reply.id, eventId),
                                                 ),
                                                 references = NoteReferencePresentation(
                                                     replyParent = replyParentId?.let { parentId ->
@@ -423,6 +425,15 @@ fun ThreadScreen(
                                                 onOpenLikes = { onOpenLikes(reply.id) },
                                                 onOpenReposts = { onOpenReposts(reply.id) },
                                                 onRefreshReactions = { viewModel.refreshReactions(reply.id) },
+                                                onRepost = if (reply.kind == 1 && ownPubkey != null) {
+                                                    {
+                                                        if (state.isReposted(reply.id, eventId)) {
+                                                            viewModel.unrepost(reply.id)
+                                                        } else {
+                                                            viewModel.repost(reply)
+                                                        }
+                                                    }
+                                                } else null,
                                                 onNoteClick = onOpenThread,
                                                 onDelete = if (reply.pubkey == ownPubkey) {
                                                     { deleteTargetId = reply.id }
