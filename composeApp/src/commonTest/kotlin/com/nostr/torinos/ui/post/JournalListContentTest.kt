@@ -16,15 +16,15 @@ class JournalListContentTest {
 
     @Test
     fun dayViewShowsTheDayWithoutWaitingForTheMonth() {
-        assertEquals(JournalListContent.Entries, content(isBackfilling = true, hasEntries = true, showCalendar = true))
-        assertEquals(JournalListContent.Empty, content(isBackfilling = true, showCalendar = true))
-        assertEquals(JournalListContent.Loading, content(isLoading = true, showCalendar = true))
+        assertEquals(JournalListContent.Entries, content(isBackfilling = true, hasEntries = true, isDateSelected = true))
+        assertEquals(JournalListContent.Empty, content(isBackfilling = true, isDateSelected = true))
+        assertEquals(JournalListContent.Loading, content(isLoading = true, isDateSelected = true))
     }
 
     @Test
     fun pullRefreshKeepsTheShownList() {
         assertEquals(JournalListContent.Entries, content(isLoading = true, isBackfilling = true, hasEntries = true, isPullRefreshing = true))
-        assertEquals(JournalListContent.Entries, content(isLoading = true, hasEntries = true, showCalendar = true, isPullRefreshing = true))
+        assertEquals(JournalListContent.Entries, content(isLoading = true, hasEntries = true, isDateSelected = true, isPullRefreshing = true))
         // 出している行がなければ、引っ張って更新していてもスケルトンを出す。
         assertEquals(JournalListContent.Loading, content(isLoading = true, isPullRefreshing = true))
     }
@@ -39,8 +39,8 @@ class JournalListContentTest {
         isLoading: Boolean = false,
         isBackfilling: Boolean = false,
         hasEntries: Boolean = false,
-        showCalendar: Boolean = false,
+        isDateSelected: Boolean = false,
         hasError: Boolean = false,
         isPullRefreshing: Boolean = false,
-    ) = journalListContent(isLoading, isBackfilling, showCalendar, hasEntries, hasError, isPullRefreshing)
+    ) = journalListContent(isLoading, isBackfilling, isDateSelected, hasEntries, hasError, isPullRefreshing)
 }

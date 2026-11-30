@@ -43,6 +43,7 @@ internal class NostrJournalEventSource(
 ) : JournalEventSource {
     override suspend fun fetch(request: JournalFetchRequest): JournalFetchResult {
         val received = mutableListOf<Pair<String, NostrEvent>>()
+        val startedAt = kotlin.time.TimeSource.Monotonic.markNow()
         val completed = collectFetch(
             openSession = openSession,
             spec = SubscriptionSpec(
@@ -62,6 +63,7 @@ internal class NostrJournalEventSource(
                 journalPageThreshold(maxLimit(relayUrl), requested)
             }
         }
+        journalTraceLog { journalFetchStatLine(request, received, completed, truncatedAt, requested, startedAt.elapsedNow().inWholeMilliseconds) }
         return JournalFetchResult(
             request = request,
             events = completed.events,
@@ -244,6 +246,36 @@ private suspend fun collectFetch(
         }
     }
     CollectedFetch(events = events.values.toList(), status = status)
+}
+
+/**
+ * TODO(調査用・一時): 取り方の効率を比べるための1取得ごとの記録。
+ * リレーごとの件数・最古の時刻と、重複を除いた件数、日ごとの最多件数（UTC の日で数える）、所要時間を出す。
+ * `grep '\[Journal\] stat'` で拾う。
+ */
+private fun journalFetchStatLine(
+    request: JournalFetchRequest,
+    received: List<Pair<String, NostrEvent>>,
+    completed: CollectedFetch,
+    truncatedAt: Long?,
+    requested: Int?,
+    elapsedMs: Long,
+): String {
+    val dates = request.dates.let {
+        when {
+            it.isEmpty() -> "-"
+            it.size == 1 -> "${it.single()}"
+            else -> "${it.first()}..${it.last()}(${it.size}d)"
+        }
+    }
+    val byRelay = received.groupBy({ it.first }, { it.second }).entries.joinToString(" ") { (url, events) ->
+        val unique = events.distinctBy { it.id }
+        "${url.removePrefix("wss://")}:n=${unique.size},oldest=${unique.minOf { it.createdAt }}"
+    }.ifEmpty { "none" }
+    val perDay = completed.events.groupingBy { it.createdAt / 86_400 }.eachCount().values
+    return "stat fetch dates=$dates kinds=${request.kinds.joinToString(",")} until=${request.filters.firstOrNull()?.until} " +
+        "limit=$requested elapsedMs=$elapsedMs received=${received.size} unique=${completed.events.size} " +
+        "maxPerDay=${perDay.maxOrNull() ?: 0} truncatedAt=$truncatedAt complete=${completed.status.complete} byRelay=[$byRelay]"
 }
 
 private fun journalSubscriptionId(prefix: String): String =

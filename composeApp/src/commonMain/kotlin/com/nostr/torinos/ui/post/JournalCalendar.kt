@@ -24,9 +24,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nostr.torinos.journal.monthEnd
 import com.nostr.torinos.journal.plusDays
@@ -47,39 +50,46 @@ internal fun JournalCalendarHeader(
     onNextMonth: () -> Unit,
     onToggleCalendar: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onPreviousMonth) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "前月",
-            )
-        }
-        Text(
-            text = "${state.selectedMonth.year}年${state.selectedMonth.month.ordinal + 1}月",
-            modifier = Modifier.clickable(onClick = onToggleCalendar),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        IconButton(
-            onClick = onNextMonth,
-            enabled = state.canGoNextMonth,
+    // 見出しの縦幅を詰めるため、この行だけボタンを48dp四方へ広げない。矢印は横幅を残して押しやすくする。
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "翌月",
+            IconButton(
+                onClick = onPreviousMonth,
+                modifier = Modifier.size(width = 48.dp, height = JournalHeaderButtonHeight),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "前月",
+                )
+            }
+            Text(
+                text = "${state.selectedMonth.year}年${state.selectedMonth.month.ordinal + 1}月",
+                modifier = Modifier.clickable(onClick = onToggleCalendar),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
             )
+            IconButton(
+                onClick = onNextMonth,
+                enabled = state.canGoNextMonth,
+                modifier = Modifier.size(width = 48.dp, height = JournalHeaderButtonHeight),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "翌月",
+                )
+            }
         }
     }
 }
 
 /**
- * [collapsed]なら選択日を含む週だけを出し、下の取っ手で月全体へ戻す。
+ * [collapsed]なら選択日（月の一覧では日の一覧へ戻したときの日）を含む週だけを出し、下の取っ手で月全体へ戻す。
  * 選択週は置いたまま、ほかの週を縦に縮めて消すことで、月が選択週へ畳まれるように見せる。
  */
 @Composable
@@ -122,11 +132,11 @@ internal fun JournalCalendarGrid(
                 ) {
                     week.forEach { date ->
                         if (date == null) {
-                            Box(modifier = Modifier.weight(1f).height(32.dp))
+                            Box(modifier = Modifier.weight(1f).height(CalendarDayMinHeight))
                         } else {
                             JournalCalendarDay(
                                 date = date,
-                                selected = date == state.selectedDate,
+                                selected = state.isDateSelected && date == state.selectedDate,
                                 isToday = date == state.today,
                                 isFuture = date > state.today,
                                 entryCount = state.entryCountsByDate[date] ?: 0,
@@ -136,7 +146,7 @@ internal fun JournalCalendarGrid(
                         }
                     }
                     repeat(7 - week.size) {
-                        Box(modifier = Modifier.weight(1f).height(32.dp))
+                        Box(modifier = Modifier.weight(1f).height(CalendarDayMinHeight))
                     }
                 }
             }
@@ -212,7 +222,7 @@ private fun JournalCalendarDay(
     Box(
         // 文字を大きくしたときは日付の下に今日のドットの場所を残したまま縦に伸ばす。
         modifier = modifier
-            .heightIn(min = 32.dp)
+            .heightIn(min = CalendarDayMinHeight)
             .clip(shape)
             .background(backgroundColor)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
@@ -225,7 +235,7 @@ private fun JournalCalendarDay(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (selected || isToday) FontWeight.Bold else null,
             color = contentColor,
-            modifier = Modifier.padding(vertical = 4.dp),
+            modifier = Modifier.padding(vertical = 2.dp),
         )
         if (isToday) {
             // 今日は枠ではなく数字下のドットで示し、選択枠と競合させない
@@ -247,6 +257,8 @@ private fun calendarEntryIntensity(entryCount: Int): Float {
     return CalendarEntryMinIntensity + (CalendarEntryMaxIntensity - CalendarEntryMinIntensity) * step
 }
 
+private val JournalHeaderButtonHeight = 36.dp
+private val CalendarDayMinHeight = 28.dp
 private const val CalendarEntryMaxGradientCount = 10
 private const val CalendarEntryMinIntensity = 0.16f
 private const val CalendarEntryMaxIntensity = 0.82f

@@ -304,6 +304,8 @@ internal fun AppSessionCoordinator(
         // 投稿したばかりの自分の投稿を、フィードの開いているタブで見せる。
         var feedShowPostRequest by remember { mutableStateOf<com.nostr.torinos.ui.feed.ShowPostRequest?>(null) }
         val feedChromeState = remember { FeedChromeState() }
+        // ジャーナルでカレンダーをスクロールで畳んでいる間は、フッターも一緒に隠す。
+        var journalFooterHidden by remember { mutableStateOf(false) }
         var feedLongBackgroundResetRequest by remember { mutableStateOf(0) }
         var backgroundedAtMillis by remember { mutableStateOf<Long?>(null) }
         var showAccountSwitcher by remember(ownPubkey) { mutableStateOf(false) }
@@ -775,6 +777,7 @@ internal fun AppSessionCoordinator(
             if (currentRoute != "feed") {
                 feedChromeState.collapseFraction = 0f
             }
+            if (currentRoute != "journal") journalFooterHidden = false
         }
 
         // 画面が変わったら簡易コンポーザーを閉じ、新規投稿状態を破棄する。
@@ -1471,21 +1474,28 @@ internal fun AppSessionCoordinator(
                             autoFocus = !isWebPlatform,
                         )
                     } else if (hasBottomBar && !isWideLayout) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(bottomBarHeight)
-                                .graphicsLayer {
-                                    translationY = bottomBarHeightPx * activeFeedChromeCollapseFraction()
-                                }
-                                .background(MaterialTheme.colorScheme.background),
+                        // ジャーナルは一覧の下に余白を取っているため、ずらすのではなく高さごと縮めて一覧を広げる。
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !(currentRoute == "journal" && journalFooterHidden),
+                            enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
+                            exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
                         ) {
-                            AppBottomBarRow(
-                                destinations = footerDestinations,
-                                menuEntries = footerMenuEntries,
-                                menuTrailingEntries = footerMenuTrailingEntries,
-                                modifier = Modifier.graphicsLayer { alpha = 1f - activeFeedChromeCollapseFraction() },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(bottomBarHeight)
+                                    .graphicsLayer {
+                                        translationY = bottomBarHeightPx * activeFeedChromeCollapseFraction()
+                                    }
+                                    .background(MaterialTheme.colorScheme.background),
+                            ) {
+                                AppBottomBarRow(
+                                    destinations = footerDestinations,
+                                    menuEntries = footerMenuEntries,
+                                    menuTrailingEntries = footerMenuTrailingEntries,
+                                    modifier = Modifier.graphicsLayer { alpha = 1f - activeFeedChromeCollapseFraction() },
+                                )
+                            }
                         }
                     }
                 },
@@ -1815,6 +1825,7 @@ internal fun AppSessionCoordinator(
                         JournalScreen(
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             toggleCalendarRequest = composer.journalToggleCalendarRequest,
+                            onFooterHiddenChange = { journalFooterHidden = it },
                             accountKey = accountSession?.sessionId.orEmpty(),
                             onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
                             onReply = { event, preview ->

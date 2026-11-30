@@ -28,8 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nostr.torinos.account.accountSessionViewModel
@@ -102,6 +105,8 @@ import kotlinx.datetime.LocalDate
 fun JournalScreen(
     onBack: () -> Unit,
     toggleCalendarRequest: Int = 0,
+    /** スクロールでカレンダーを畳んだら true。フッターも一緒に隠す。 */
+    onFooterHiddenChange: (Boolean) -> Unit = {},
     onOpenThread: (eventId: String) -> Unit = {},
     onReply: ((event: NostrEvent, preview: String) -> Unit)? = null,
     onUserClick: (pubkey: String) -> Unit = {},
@@ -120,7 +125,9 @@ fun JournalScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
     val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
-    var showFilterHeader by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(true) }
+    // 種類のフィルターと人の選択は別々に開閉する。人の選択は使うときだけ開けばよいので、初めは閉じておく。
+    var showKindFilter by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(true) }
+    var showMemberBar by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
     var selectedKindNames by rememberSaveable(accountKey, targetPubkey) {
         mutableStateOf(emptyList<String>())
     }
@@ -134,28 +141,41 @@ fun JournalScreen(
     val journalListState = rememberLazyListState()
     // 引っ張って更新したか。そのときは出している一覧を残し、スケルトンに替えない（引っ張りの表示だけにする）。
     var pullRefreshRequested by remember(accountKey, targetPubkey) { mutableStateOf(false) }
-    val isListLoading = isJournalListLoading(state.isLoading, state.isBackfilling, state.showCalendar)
+    val isListLoading = isJournalListLoading(state.isLoading, state.isBackfilling, state.isDateSelected)
     val isPullRefreshing = pullRefreshRequested && isListLoading
     LaunchedEffect(isListLoading) {
         if (!isListLoading) pullRefreshRequested = false
     }
     // 開いたときは選択週だけに畳んでおき、一覧を広く見せる。
     var calendarCollapsed by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(true) }
-    // 今日へ合わせ済みの月。詳細から戻って画面を作り直したときに、読み返していた位置から飛ばさない。
-    var todayScrolledMonth by rememberSaveable(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
-    // 日表示から月表示へ切り替えたか。切り替えたときは今日ではなく、日表示で見ていた行から見せる。
+    // スクロールで畳んだか。開いた直後の畳んだ状態ではフッターを隠さず、スクロールで畳んだときだけ一緒に隠す。
+    var collapsedByScroll by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
+    val footerHidden = calendarCollapsed && collapsedByScroll
+    val currentOnFooterHiddenChange by rememberUpdatedState(onFooterHiddenChange)
+    LaunchedEffect(footerHidden) { currentOnFooterHiddenChange(footerHidden) }
+    DisposableEffect(Unit) { onDispose { currentOnFooterHiddenChange(false) } }
+    // 先頭へ合わせ済みの月。詳細から戻って画面を作り直したときに、読み返していた位置から飛ばさない。
+    var openScrolledMonth by rememberSaveable(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
+    // 日表示から月表示へ切り替えたか。切り替えたときは先頭ではなく、日表示で見ていた行から見せる。
     var listEnteredFromDay by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
-    // 今月を開いたとき、一覧の最初の配置の前に今日の位置へ合わせる（先頭で1コマ描いてから跳ばないように）。
-    val pendingTodayScroll = remember { booleanArrayOf(false) }
+    // 月を開いたとき、一覧の最初の配置の前に最初の行へ合わせる（前の位置で1コマ描いてから跳ばないように）。
+    val pendingOpenScroll = remember { booleanArrayOf(false) }
     // 日表示で先頭に見えていた行と、その行の中のずれ。
     var dayViewAnchor by remember(accountKey, targetPubkey) { mutableStateOf<JournalDayViewAnchor?>(null) }
-    // カレンダーを畳んでいる間はフィルターも一緒に畳み、一覧を広く見せる。広げると元の開閉に戻る。
-    val isFilterVisible = showFilterHeader && !(state.showCalendar && calendarCollapsed)
-    val calendarCollapseConnection = remember(journalListState, accountKey, targetPubkey) {
+    // フィルターはスクロールで畳んだときだけカレンダー・フッターと一緒に隠す。開いた直後の畳んだ状態では出しておく。
+    val isKindFilterVisible = showKindFilter && !footerHidden
+    val isMemberBarVisible = showMemberBar && !footerHidden
+    val collapseThresholdPx = with(LocalDensity.current) { JournalCalendarCollapseThreshold.toPx() }
+    val calendarCollapseConnection = remember(journalListState, accountKey, targetPubkey, collapseThresholdPx) {
         JournalCalendarCollapseConnection(
             listState = journalListState,
-            isCollapsed = { calendarCollapsed },
-            setCollapsed = { calendarCollapsed = it },
+            thresholdPx = collapseThresholdPx,
+            isCalendarCollapsed = { calendarCollapsed },
+            isHiddenByScroll = { calendarCollapsed && collapsedByScroll },
+            setCollapsed = {
+                calendarCollapsed = it
+                collapsedByScroll = it
+            },
         )
     }
 
@@ -183,8 +203,8 @@ fun JournalScreen(
     }
 
     // 日表示の間は、先頭に見えている行を覚えておく。
-    LaunchedEffect(state.showCalendar, journalListState) {
-        if (!state.showCalendar) return@LaunchedEffect
+    LaunchedEffect(state.isDateSelected, journalListState) {
+        if (!state.isDateSelected) return@LaunchedEffect
         listEnteredFromDay = true
         snapshotFlow {
             JournalDayViewAnchor(
@@ -198,35 +218,29 @@ fun JournalScreen(
 
     // 月表示は次のどちらかから見せる。戻る操作で作り直したときは、どちらもせず位置を保つ。
     // - 日表示から切り替えたとき: 日表示で先頭に見えていた行（記録のない日なら、その日の位置）。
-    // - 今月を開いたとき: 今日までで一番新しい行（ふつうは一覧の一番下）。
+    // - 月を開いたとき: 今日までで一番新しい行（一覧は新しい順なので、ふつうは先頭）。
     //   取得が進んで行が増えても追いかけ、利用者がほかの行へスクロールしたらやめる。
-    LaunchedEffect(state.showCalendar, state.selectedMonth, journalListState) {
-        if (state.showCalendar) return@LaunchedEffect
+    LaunchedEffect(state.isDateSelected, state.selectedMonth, journalListState) {
+        if (state.isDateSelected) return@LaunchedEffect
         val month = state.selectedMonth.toString()
         if (listEnteredFromDay) {
             listEnteredFromDay = false
-            todayScrolledMonth = month
+            openScrolledMonth = month
             val anchor = dayViewAnchor ?: return@LaunchedEffect
             val index = state.dayAnchorIndex(anchor.eventId, anchor.date) ?: return@LaunchedEffect
             journalListState.scrollWhenLaidOut(index, if (anchor.eventId != null) anchor.offset else 0)
             return@LaunchedEffect
         }
-        if (todayScrolledMonth == month) return@LaunchedEffect
-        todayScrolledMonth = month
-        pendingTodayScroll[0] = true
+        if (openScrolledMonth == month) return@LaunchedEffect
+        openScrolledMonth = month
+        pendingOpenScroll[0] = true
         // 最後に自分で合わせた位置。ここから動いていれば利用者がスクロールしたとみなす。
-        // 今日が一覧の末尾近くだと先頭まで上げられず、上に行が増えるたびに末尾へ寄せ直される。
-        // そのため、合わせたときに末尾にいて今も末尾にいるなら、動かしていないとみなす。
         var anchored: Pair<Any?, Int>? = null
-        var anchoredAtEnd = false
         fun currentPosition(): Pair<Any?, Int> =
             journalListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key to
                 journalListState.firstVisibleItemScrollOffset
-        fun isUntouched(): Boolean =
-            anchored == null ||
-                anchored == currentPosition() ||
-                (anchoredAtEnd && !journalListState.canScrollForward)
-        snapshotFlow { state.todayScrollIndex() }
+        fun isUntouched(): Boolean = anchored == null || anchored == currentPosition()
+        snapshotFlow { state.monthOpenScrollIndex() }
             .filterNotNull()
             .distinctUntilChanged()
             .takeWhile { isUntouched() }
@@ -234,7 +248,6 @@ fun JournalScreen(
                 // 一覧がまだ配置されていなければ位置を比べられないため、次の更新でも合わせ直す。
                 val laidOut = journalListState.scrollWhenLaidOut(index)
                 anchored = currentPosition().takeIf { laidOut && it.first != null }
-                anchoredAtEnd = anchored != null && !journalListState.canScrollForward
             }
     }
 
@@ -306,31 +319,30 @@ fun JournalScreen(
                 },
                 actions = {
                     com.nostr.torinos.ui.article.MatometrStartButton()
-                    // フィルターと同じく、カレンダーを出している間は色を付ける。
-                    IconButton(onClick = viewModel::toggleCalendar) {
-                        Icon(
-                            Icons.Default.CalendarMonth,
-                            contentDescription = if (state.showCalendar) "月の一覧に切り替える" else "カレンダーを表示する",
-                            tint = if (state.showCalendar) MaterialTheme.colorScheme.primary else headerContentColor,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (isFilterVisible) {
-                                showFilterHeader = false
-                            } else {
-                                // 畳まれて見えないときは、カレンダーごと広げて出す。
-                                showFilterHeader = true
-                                calendarCollapsed = false
-                            }
+                    // 日の一覧と月の一覧は、カレンダーの日・月の見出し・ジャーナルタブの再タップで切り替える。
+                    JournalHeaderToggle(
+                        icon = Icons.Default.Groups,
+                        visible = isMemberBarVisible,
+                        openLabel = "表示する人を開く",
+                        closeLabel = "表示する人を閉じる",
+                        inactiveTint = headerContentColor,
+                        onToggle = {
+                            showMemberBar = !isMemberBarVisible
+                            // スクロールで隠れているときは、隠したのをやめて出す（カレンダーは畳んだまま）。
+                            if (showMemberBar) collapsedByScroll = false
                         },
-                    ) {
-                        Icon(
-                            Icons.Default.FilterList,
-                            contentDescription = if (isFilterVisible) "フィルターを閉じる" else "フィルターを開く",
-                            tint = if (isFilterVisible) MaterialTheme.colorScheme.primary else headerContentColor,
-                        )
-                    }
+                    )
+                    JournalHeaderToggle(
+                        icon = Icons.Default.FilterList,
+                        visible = isKindFilterVisible,
+                        openLabel = "フィルターを開く",
+                        closeLabel = "フィルターを閉じる",
+                        inactiveTint = headerContentColor,
+                        onToggle = {
+                            showKindFilter = !isKindFilterVisible
+                            if (showKindFilter) collapsedByScroll = false
+                        },
+                    )
                 },
             )
             com.nostr.torinos.ui.article.MatometrSelectionBar()
@@ -342,57 +354,60 @@ fun JournalScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .journalHorizontalSwipe(
-                    canGoNext = if (state.showCalendar) state.canGoNextDate else state.canGoNextMonth,
-                    onPrevious = if (state.showCalendar) viewModel::previousDate else viewModel::previousMonth,
-                    onNext = if (state.showCalendar) viewModel::nextDate else viewModel::nextMonth,
+                    canGoNext = if (state.isDateSelected) state.canGoNextDate else state.canGoNextMonth,
+                    onPrevious = if (state.isDateSelected) viewModel::previousDate else viewModel::previousMonth,
+                    onNext = if (state.isDateSelected) viewModel::nextDate else viewModel::nextMonth,
                 ),
         ) {
             JournalCalendarHeader(
                 state = state,
                 onPreviousMonth = viewModel::previousMonth,
                 onNextMonth = viewModel::nextMonth,
-                onToggleCalendar = viewModel::toggleCalendar,
+                onToggleCalendar = viewModel::toggleDateSelection,
             )
-            if (state.showCalendar) {
-                JournalCalendarGrid(
-                    state = state,
-                    collapsed = calendarCollapsed,
-                    onSelectDate = viewModel::selectDate,
-                    onExpand = { calendarCollapsed = false },
-                )
-            }
+            // 日を選んでいないときもカレンダーは出したままにし、押した日の一覧へ切り替えられるようにする。
+            JournalCalendarGrid(
+                state = state,
+                collapsed = calendarCollapsed,
+                onSelectDate = viewModel::toggleDate,
+                onExpand = { calendarCollapsed = false },
+            )
             AnimatedVisibility(
-                visible = isFilterVisible,
+                visible = isKindFilterVisible,
                 enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                 exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
             ) {
-                Column {
-                    JournalFilterHeader(
-                        kinds = JournalActivityKind.entries.filter { it in availableKinds },
-                        selectedKinds = explicitlySelectedKinds,
-                        defaultKinds = defaultJournalKinds(),
-                        counts = state.kindCounts,
-                        onToggle = { kind ->
-                            val nextKinds = if (kind in explicitlySelectedKinds) {
-                                explicitlySelectedKinds - kind
-                            } else {
-                                explicitlySelectedKinds + kind
-                            }
-                            selectedKindNames = nextKinds.sortedBy { it.ordinal }.map { it.name }
-                        },
-                    )
-                    // 先頭（自分、または開いた人）は外せない。他人のジャーナルで足した人は保存しない。
-                    JournalMemberBar(
-                        members = state.members,
-                        selectedMembers = state.selectedMembers,
-                        profiles = state.profiles,
-                        removablePubkey = { it != state.members.firstOrNull() },
-                        canAdd = state.canAddMember,
-                        onToggle = viewModel::toggleMemberSelection,
-                        onRemove = viewModel::removeMember,
-                        onAdd = { showMemberSheet = true },
-                    )
-                }
+                JournalFilterHeader(
+                    kinds = JournalActivityKind.entries.filter { it in availableKinds },
+                    selectedKinds = explicitlySelectedKinds,
+                    defaultKinds = defaultJournalKinds(),
+                    counts = state.kindCounts,
+                    onToggle = { kind ->
+                        val nextKinds = if (kind in explicitlySelectedKinds) {
+                            explicitlySelectedKinds - kind
+                        } else {
+                            explicitlySelectedKinds + kind
+                        }
+                        selectedKindNames = nextKinds.sortedBy { it.ordinal }.map { it.name }
+                    },
+                )
+            }
+            AnimatedVisibility(
+                visible = isMemberBarVisible,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                // 先頭（自分、または開いた人）は外せない。他人のジャーナルで足した人は保存しない。
+                JournalMemberBar(
+                    members = state.members,
+                    selectedMembers = state.selectedMembers,
+                    profiles = state.profiles,
+                    removablePubkey = { it != state.members.firstOrNull() },
+                    canAdd = state.canAddMember,
+                    onToggle = viewModel::toggleMemberSelection,
+                    onRemove = viewModel::removeMember,
+                    onAdd = { showMemberSheet = true },
+                )
             }
             HorizontalDivider()
             val scope = rememberCoroutineScope()
@@ -412,7 +427,7 @@ fun JournalScreen(
                     journalListContent(
                         isLoading = state.isLoading,
                         isBackfilling = state.isBackfilling,
-                        showCalendar = state.showCalendar,
+                        isDateSelected = state.isDateSelected,
                         hasEntries = visibleEntries.isNotEmpty(),
                         hasError = state.error != null,
                         isPullRefreshing = isPullRefreshing,
@@ -430,16 +445,16 @@ fun JournalScreen(
                     JournalListContent.Empty -> JournalMessage(
                         text = when {
                             JournalActivityKind.ReceivedLike in state.kinds -> "被いいねされた投稿はありません"
-                            state.showCalendar -> "この日の投稿はありません"
+                            state.isDateSelected -> "この日の投稿はありません"
                             else -> "この月の投稿はありません"
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     JournalListContent.Entries -> {
-                        if (pendingTodayScroll[0] && !state.showCalendar) {
-                            state.todayScrollIndex()?.let { index ->
+                        if (pendingOpenScroll[0] && !state.isDateSelected) {
+                            state.monthOpenScrollIndex()?.let { index ->
                                 journalListState.requestScrollToItem(index)
-                                pendingTodayScroll[0] = false
+                                pendingOpenScroll[0] = false
                             }
                         }
                         LazyColumn(
@@ -470,7 +485,7 @@ fun JournalScreen(
             // 折りたたみはプルで更新より外側で受け、畳まれている間の引っ張りは展開に使う。
             val contentModifier = Modifier
                 .fillMaxSize()
-                .let { if (state.showCalendar) it.nestedScroll(calendarCollapseConnection) else it }
+                .nestedScroll(calendarCollapseConnection)
             if (isWebPlatform) {
                 Box(modifier = contentModifier, content = journalContent)
             } else {
@@ -620,13 +635,13 @@ private fun JournalSelectionHeading(
     onScrollToBottom: () -> Unit,
 ) {
     // 月一覧では真上に月の見出しがあるため、ここでは繰り返さない。
-    val title = if (state.showCalendar) journalDayTitle(state.selectedDate) else "この月"
+    val title = if (state.isDateSelected) journalDayTitle(state.selectedDate) else "この月"
     val countText = state.visibleEntries.size
         .takeIf {
             journalListContent(
                 state.isLoading,
                 state.isBackfilling,
-                state.showCalendar,
+                state.isDateSelected,
                 it > 0,
                 state.error != null,
                 isPullRefreshing,
@@ -648,8 +663,8 @@ private fun JournalSelectionHeading(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // 月表示は今日へ合わせて開くうえ、月の移動は見出しの矢印でできるため「今日」は日表示だけに出す。
-        if (state.showCalendar && !state.isShowingToday) {
+        // 月表示は一番新しい行から開くうえ、月の移動は見出しの矢印でできるため「今日」は日表示だけに出す。
+        if (state.isDateSelected && !state.isShowingToday) {
             TextButton(onClick = onGoToToday) {
                 Text("今日")
             }
@@ -669,6 +684,25 @@ private fun JournalSelectionHeading(
                 onClick = onScrollToBottom,
             )
         }
+    }
+}
+
+/** 見出しの開閉ボタン。開いている間は色を付ける。 */
+@Composable
+private fun JournalHeaderToggle(
+    icon: ImageVector,
+    visible: Boolean,
+    openLabel: String,
+    closeLabel: String,
+    inactiveTint: Color,
+    onToggle: () -> Unit,
+) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            icon,
+            contentDescription = if (visible) closeLabel else openLabel,
+            tint = if (visible) MaterialTheme.colorScheme.primary else inactiveTint,
+        )
     }
 }
 
@@ -695,32 +729,72 @@ internal fun journalDayTitle(date: LocalDate): String =
 private val JournalWeekdayLabels = listOf("月", "火", "水", "木", "金", "土", "日")
 
 /**
- * 日表示のカレンダーを一覧のスクロールで畳む。
- * スクロール位置からではなく指の動きで決める。位置から決めると、畳んで一覧が広がった拍子に位置が0へ戻り開閉が揺れるため。
+ * カレンダーを一覧のスクロールの向きで開閉する。フィードのフッターと同じく、下へ読み進めたら畳み、上へ戻したら広げる。
+ * スクロール位置からではなく指の動きで決める。位置から決めると、畳んで一覧が広がった拍子に位置が動き開閉が揺れるため。
+ * 指の小さな揺れで開閉しないよう、同じ向きに[thresholdPx]だけ動いてから切り替える。
  */
 private class JournalCalendarCollapseConnection(
     private val listState: LazyListState,
-    private val isCollapsed: () -> Boolean,
+    private val thresholdPx: Float,
+    /** カレンダーが畳まれているか。開いた直後も畳まれている。 */
+    private val isCalendarCollapsed: () -> Boolean,
+    /** スクロールでカレンダー・フィルター・フッターを隠しているか。開いた直後の畳んだ状態は含まない。 */
+    private val isHiddenByScroll: () -> Boolean,
+    /** true ならスクロールで隠し、false なら全部出してカレンダーも広げる。 */
     private val setCollapsed: (Boolean) -> Unit,
 ) : NestedScrollConnection {
+    private val tracker = JournalCalendarCollapseTracker(thresholdPx)
+
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput) return Offset.Zero
-        val collapsed = isCollapsed()
-        when {
-            available.y < 0f && !collapsed && listState.canScrollForward -> setCollapsed(true)
-            available.y > 0f && collapsed && !listState.canScrollBackward -> {
-                setCollapsed(false)
-                // 同じ引っ張りでプルで更新まで始めないよう、この移動はここで使い切る。
-                return Offset(0f, available.y)
-            }
+        // 先頭で畳まれているときの引っ張りは、プルで更新より先に展開へ使う（一覧が動かないので向きでは拾えない）。
+        if (available.y > 0f && isCalendarCollapsed() && !listState.canScrollBackward) {
+            setCollapsed(false)
+            tracker.reset()
+            return Offset(0f, available.y)
         }
         return Offset.Zero
     }
 
-    // ホイールや慣性は先頭で止まると引っ張りが届かないため、先頭まで戻った時点で広げる。
+    // 慣性も含め、一覧が実際に動いた量で向きを見る。
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (consumed.y > 0f && isCollapsed() && !listState.canScrollBackward) setCollapsed(false)
+        // 開いた直後はカレンダーだけが畳まれている。下へ読み進めたらフィルターとフッターも隠し、上へ戻したら全部出す。
+        val next = tracker.onScroll(
+            deltaY = consumed.y,
+            canCollapse = !isHiddenByScroll(),
+            canExpand = isCalendarCollapsed(),
+        ) ?: return Offset.Zero
+        // 一覧が1画面に収まっていて、畳んでもスクロールできないなら畳まない。
+        if (next && !listState.canScrollForward && !listState.canScrollBackward) return Offset.Zero
+        setCollapsed(next)
         return Offset.Zero
+    }
+}
+
+/**
+ * スクロールの向きから開閉を決める。[onScroll]の[deltaY]は一覧が動いた量で、正なら上へ戻した（内容が下がった）。
+ * 同じ向きに[thresholdPx]以上たまったら、隠す（true）か広げる（false）を返す。変えないなら null。
+ * 下向きは[canCollapse]、上向きは[canExpand]のときだけ切り替える。
+ */
+internal class JournalCalendarCollapseTracker(private val thresholdPx: Float) {
+    private var accumulated = 0f
+
+    fun reset() {
+        accumulated = 0f
+    }
+
+    fun onScroll(deltaY: Float, canCollapse: Boolean, canExpand: Boolean): Boolean? {
+        if (deltaY == 0f) return null
+        // 向きが変わったら数え直す。
+        if (accumulated != 0f && (accumulated > 0f) != (deltaY > 0f)) accumulated = 0f
+        accumulated += deltaY
+        val next = when {
+            accumulated <= -thresholdPx && canCollapse -> true
+            accumulated >= thresholdPx && canExpand -> false
+            else -> return null
+        }
+        accumulated = 0f
+        return next
     }
 }
 
@@ -768,6 +842,7 @@ private fun Modifier.journalHorizontalSwipe(
 }
 
 private const val SwipeThresholdPx = 80f
+private val JournalCalendarCollapseThreshold = 24.dp
 private const val JournalInitialLoadDelayMs = 200L
 private const val JournalVisibleEngagementDelayMs = 150L
 private const val JournalEngagementPrefetchItems = 6
@@ -796,8 +871,8 @@ private suspend fun LazyListState.scrollWhenLaidOut(index: Int, offset: Int = 0)
 internal enum class JournalListContent { Loading, Error, Empty, Entries }
 
 /** 一覧の欄が読み込み中か。月一覧は月の残りの取得（参照先・名前を含む）も待つ。 */
-internal fun isJournalListLoading(isLoading: Boolean, isBackfilling: Boolean, showCalendar: Boolean): Boolean =
-    isLoading || (!showCalendar && isBackfilling)
+internal fun isJournalListLoading(isLoading: Boolean, isBackfilling: Boolean, isDateSelected: Boolean): Boolean =
+    isLoading || (!isDateSelected && isBackfilling)
 
 /**
  * 月一覧は月の残りの取得（参照先・名前を含む）が終わってから1回で出す。先に届いた今日の分だけを出すと、
@@ -807,13 +882,13 @@ internal fun isJournalListLoading(isLoading: Boolean, isBackfilling: Boolean, sh
 internal fun journalListContent(
     isLoading: Boolean,
     isBackfilling: Boolean,
-    showCalendar: Boolean,
+    isDateSelected: Boolean,
     hasEntries: Boolean,
     hasError: Boolean,
     isPullRefreshing: Boolean,
 ): JournalListContent = when {
     isPullRefreshing && hasEntries -> JournalListContent.Entries
-    isJournalListLoading(isLoading, isBackfilling, showCalendar) -> JournalListContent.Loading
+    isJournalListLoading(isLoading, isBackfilling, isDateSelected) -> JournalListContent.Loading
     hasError -> JournalListContent.Error
     hasEntries -> JournalListContent.Entries
     else -> JournalListContent.Empty

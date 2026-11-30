@@ -103,7 +103,7 @@ internal class JournalController(
     private val profileSource: JournalProfileSource = JournalProfileSource.Repository,
     private val memberStorage: JournalMemberStorage = JournalMemberStorage.Local,
     private val interactionSource: JournalInteractionSource = NostrJournalInteractionSource(),
-    initialShowCalendar: Boolean = true,
+    initialDateSelected: Boolean = false,
 ) {
     private val isSelf = targetPubkey == null
     private val ownPubkey = accountSession?.signer?.pubkey
@@ -111,7 +111,7 @@ internal class JournalController(
     private val primaryPubkey: String? = targetPubkey ?: ownPubkey
 
     private val launcher = SafeCoroutineLauncher(scope, "JournalController")
-    private val store = StateStore(JournalState.initial(isSelf, listOfNotNull(primaryPubkey), clock, initialShowCalendar).withDerived())
+    private val store = StateStore(JournalState.initial(isSelf, listOfNotNull(primaryPubkey), clock, initialDateSelected).withDerived())
     val state: StateFlow<JournalState> = store.state
 
     private val engagementCoordinator = NoteEngagementCoordinator(accountSession?.signer)
@@ -134,6 +134,8 @@ internal class JournalController(
     private var saveJob: Job? = null
     private var monthGeneration = 0L
     private var lastCalendarToggleRequest = 0
+    /** TODO(調査用・一時): 月を開いてから一覧を出すまでの取得の回数・件数・時間。 */
+    private var loadStats = JournalLoadStats()
     private var visibleNoteIds: Set<String> = emptySet()
     private val loadedEngagementNoteIds = mutableSetOf<String>()
     private val watchedPubkeys = mutableSetOf<String>()
@@ -268,6 +270,16 @@ internal class JournalController(
         loadDate(date)
     }
 
+    /** カレンダーの日を押したとき。選んでいる日をもう一度押したら選ぶのをやめ、月の一覧へ戻す。 */
+    fun toggleDate(date: LocalDate) {
+        val current = store.value
+        if (current.isDateSelected && current.selectedDate == date) {
+            setDateSelected(false)
+        } else {
+            selectDate(date)
+        }
+    }
+
     fun previousDate() {
         val current = store.value
         navigateDate(JournalDateNavigator.previous(current.selectedDate, current::datesWithEntries))
@@ -281,13 +293,13 @@ internal class JournalController(
 
     fun goToToday() = navigateDate(clock.today())
 
-    fun toggleCalendar() = setCalendarVisible(!store.value.showCalendar)
+    fun toggleDateSelection() = setDateSelected(!store.value.isDateSelected)
 
     // 画面へ戻ると LaunchedEffect が再起動するため、処理済みの要求は再実行しない。
     fun applyCalendarToggleRequest(request: Int) {
         if (request <= lastCalendarToggleRequest) return
         lastCalendarToggleRequest = request
-        toggleCalendar()
+        toggleDateSelection()
     }
 
     fun previousMonth() {
@@ -309,7 +321,7 @@ internal class JournalController(
 
     fun refresh() {
         val current = store.value
-        if (current.showCalendar) {
+        if (current.isDateSelected) {
             loadDate(current.selectedDate, force = true)
         } else {
             loadMonth(current.selectedMonth, refresh = true)
@@ -456,9 +468,9 @@ internal class JournalController(
     private fun currentMembers(): JournalMembers? =
         store.value.members.takeIf { it.isNotEmpty() }?.let { JournalMembers(it.toSet()) }
 
-    private fun setCalendarVisible(visible: Boolean) {
-        if (store.value.showCalendar == visible) return
-        update { JournalCalendarReducer.reduce(it, JournalCalendarAction.SetCalendarVisibility(visible)) }
+    private fun setDateSelected(selected: Boolean) {
+        if (store.value.isDateSelected == selected) return
+        update { JournalCalendarReducer.reduce(it, JournalCalendarAction.SetDateSelected(selected)) }
     }
 
     private fun navigateDate(date: LocalDate) {
@@ -487,6 +499,7 @@ internal class JournalController(
         monthGeneration += 1
         val monthStart = month.monthStart()
         val token = LoadToken(monthGeneration, monthStart)
+        loadStats = JournalLoadStats()
         val today = clock.today()
         val current = store.value
         // 種類やメンバーの切り替えでは、待っている取り直しを続ける（取得済みの記録はもう付いている）。
@@ -558,12 +571,17 @@ internal class JournalController(
                 val coverage = store.value.coverage
                 val monthReceivedLikes =
                     JournalFetchPlanner.willFetchMonthReceivedLikes(monthStart, today, kinds, coverage, targets)
-                val initialMissing = coverage.missingByMember(nextSelectedDate, kinds, targets).let { missing ->
-                    if (monthReceivedLikes) missing.withoutReceivedLikes() else missing
+                // 月の一覧は月の取得がそろってから出すため、選択日だけを先に取っても早く出せない。
+                // 月の範囲の取得に任せ、1日分の取得を挟まない（範囲の取得はその日も取り直すため二度手間になる）。
+                val initialRequests = if (store.value.isDateSelected) {
+                    val initialMissing = coverage.missingByMember(nextSelectedDate, kinds, targets).let { missing ->
+                        if (monthReceivedLikes) missing.withoutReceivedLikes() else missing
+                    }
+                    JournalFetchPlanner.forDate(nextSelectedDate, initialMissing, relayUrl, clock)
+                } else {
+                    emptyList()
                 }
-                val results = fetchAll(
-                    JournalFetchPlanner.forDate(nextSelectedDate, initialMissing, relayUrl, clock),
-                )
+                val results = fetchAll(initialRequests)
                 if (!isCurrent(token)) return@launch logStale("initial", token)
                 val accepted = applyResults(results, replace = refresh)
                 scheduleRelayRetries(results)
@@ -608,16 +626,20 @@ internal class JournalController(
             val requests = JournalFetchPlanner.forRange(
                 token.month.daysOfMonthUntil(today), current.coverage, kinds, current.fetchMembers, relayUrl, clock,
             )
-            for (request in requests) {
-                val fetched = fetchPages(token, request, replace) ?: return
-                scheduleRelayRetries(request, fetched.retryRelays)
+            // 投稿などともらったいいねはフィルターが違う別の取得なので、並べて取る。
+            val fetched = coroutineScope {
+                requests.map { request -> async { request to fetchPages(token, request, replace) } }.awaitAll()
             }
+            if (fetched.any { it.second == null }) return
+            fetched.forEach { (request, paged) -> scheduleRelayRetries(request, paged!!.retryRelays) }
             log { "backfill done month=${token.month} ${store.value.summary()}" }
+            val fetchedStats = loadStats.snapshot()
             // 参照先は日ごとではなく、月の分がそろってから1回で取る。返信の親やいいねの対象が
             // 同じ月の自分の投稿なら、取得済みの行から解決できる。
             fetchReferences(store.value.monthEvents(token.month, kinds))
             // 月一覧は名前がそろってから出す（16進のまま出て後から差し替わらないように）。待ちには上限がある。
             awaitWatchedProfiles()
+            log { monthStatLine(token.month, kinds, fetchedStats) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -747,6 +769,7 @@ internal class JournalController(
             requests.map { request ->
                 async {
                     eventSource.fetch(request).also { result ->
+                        loadStats.record(result)
                         log {
                             val dates = request.dates.let { if (it.size == 1) "${it.single()}" else "${it.first()}..${it.last()}(${it.size}d)" }
                             "fetch dates=$dates kinds=${request.kinds} target=${request.target} " +
@@ -757,6 +780,22 @@ internal class JournalController(
                 }
             }.awaitAll()
         }
+
+    /**
+     * TODO(調査用・一時): 月を開いてから一覧を出すまでのまとめ。`grep '\[Journal\] .*stat month'` で拾う。
+     * [fetched]は月の取得が終わった時点（参照先と名前を待つ前）。日ごとの件数の分布から、日ごと・範囲の取り方を比べる。
+     */
+    private fun monthStatLine(month: LocalDate, kinds: Set<JournalActivityKind>, fetched: JournalLoadStats.Snapshot): String {
+        val state = store.value
+        val perDay = state.timeline.countsByDate(month, kinds, state.visibleMembers).values.sortedDescending()
+        val total = loadStats.snapshot()
+        return "stat month month=$month mode=${if (state.isDateSelected) "day" else "month"} " +
+            "members=${state.fetchMembers.size} kinds=${kinds.joinToString(",")} " +
+            "requests=${fetched.requests} received=${fetched.events} fetchMs=${fetched.elapsedMs} " +
+            "readyMs=${total.elapsedMs} rows=${perDay.sum()} days=${perDay.size} " +
+            "maxPerDay=${perDay.firstOrNull() ?: 0} medianPerDay=${perDay.getOrNull(perDay.size / 2) ?: 0} " +
+            "daysOver100=${perDay.count { it > 100 }} truncatedPages=${fetched.truncated}"
+    }
 
     private fun logStale(stage: String, token: LoadToken) = log {
         "dropped stale result stage=$stage token=${token.generation}/${token.month} " +
@@ -1085,3 +1124,21 @@ private const val CANDIDATE_PARTIAL_INTERVAL_MS = 200L
 // TODO(調査用・一時): 投稿IDの先頭8文字とリアクション数。
 private fun Map<String, JournalNoteEngagement>.reactionTrace(): String =
     entries.joinToString(prefix = "[", postfix = "]") { (id, e) -> "${id.take(8)}=${e.summary.reactionCount}" }
+
+/** TODO(調査用・一時): 月を開いてからの取得の回数・件数・打ち切られた回数と経過時間。 */
+private class JournalLoadStats {
+    private val startedAt = kotlin.time.TimeSource.Monotonic.markNow()
+    private var requests = 0
+    private var events = 0
+    private var truncated = 0
+
+    fun record(result: JournalFetchResult) {
+        requests += 1
+        events += result.events.size
+        if (result.truncatedAt != null) truncated += 1
+    }
+
+    fun snapshot() = Snapshot(requests, events, truncated, startedAt.elapsedNow().inWholeMilliseconds)
+
+    class Snapshot(val requests: Int, val events: Int, val truncated: Int, val elapsedMs: Long)
+}

@@ -41,7 +41,7 @@ class JournalStateTest {
     @Test
     fun onlyTimelineKindsSelectionAndModeChangesRebuildDerivedValues() {
         assertFalse(needsDerivedUpdate(base, base.copy(isLoading = true, profiles = emptyMap())))
-        assertTrue(needsDerivedUpdate(base, base.copy(showCalendar = false)))
+        assertTrue(needsDerivedUpdate(base, base.copy(isDateSelected = false)))
         assertTrue(needsDerivedUpdate(base, base.copy(timeline = JournalTimeline.Empty.upsert(listOf(activity(post("a")))))))
     }
 
@@ -50,12 +50,13 @@ class JournalStateTest {
         val timeline = JournalTimeline.Empty.upsert(
             listOf(activity(post("a")), activity(post("b", createdAt = epochOf(LocalDate(2026, 9, 3))))),
         )
-        val state = base.copy(timeline = timeline, showCalendar = false).withDerived()
-        assertEquals(listOf("b", "a"), state.visibleEntries.map { it.event.id })
+        val state = base.copy(timeline = timeline, isDateSelected = false).withDerived()
+        // 新しい順。上へ戻すとカレンダーが開くので、新しいものを上に置く。
+        assertEquals(listOf("a", "b"), state.visibleEntries.map { it.event.id })
     }
 
     @Test
-    fun monthModeScrollsToTheLatestEntryOfToday() {
+    fun monthModeOpensAtTheLatestEntryOfToday() {
         val timeline = JournalTimeline.Empty.upsert(
             listOf(
                 activity(post("old", createdAt = epochOf(LocalDate(2026, 9, 3)))),
@@ -63,8 +64,21 @@ class JournalStateTest {
                 activity(post("today2", createdAt = epochOf(sep15, hour = 9))),
             ),
         )
-        val state = base.copy(timeline = timeline, showCalendar = false).withDerived()
-        assertEquals(2, state.todayScrollIndex())
+        val state = base.copy(timeline = timeline, isDateSelected = false).withDerived()
+        assertEquals(listOf("today2", "today1", "old"), state.visibleEntries.map { it.event.id })
+        assertEquals(0, state.monthOpenScrollIndex())
+    }
+
+    @Test
+    fun dayModeListsTheDayNewestFirst() {
+        val timeline = JournalTimeline.Empty.upsert(
+            listOf(
+                activity(post("today1", createdAt = epochOf(sep15, hour = 8))),
+                activity(post("today2", createdAt = epochOf(sep15, hour = 9))),
+            ),
+        )
+        val state = base.copy(timeline = timeline).withDerived()
+        assertEquals(listOf("today2", "today1"), state.visibleEntries.map { it.event.id })
     }
 
     @Test
@@ -76,12 +90,12 @@ class JournalStateTest {
                 activity(post("future", createdAt = epochOf(LocalDate(2026, 9, 20)))),
             ),
         )
-        val state = base.copy(timeline = timeline, showCalendar = false).withDerived()
-        assertEquals(1, state.todayScrollIndex())
+        val state = base.copy(timeline = timeline, isDateSelected = false).withDerived()
+        assertEquals(1, state.monthOpenScrollIndex())
     }
 
     @Test
-    fun withoutEntriesTodayMonthModeScrollsToTheLatestDay() {
+    fun withoutEntriesTodayMonthModeOpensAtTheLatestDay() {
         val timeline = JournalTimeline.Empty.upsert(
             listOf(
                 activity(post("sep3", createdAt = epochOf(LocalDate(2026, 9, 3)))),
@@ -89,8 +103,8 @@ class JournalStateTest {
                 activity(post("sep10b", createdAt = epochOf(LocalDate(2026, 9, 10), hour = 9))),
             ),
         )
-        val state = base.copy(timeline = timeline, showCalendar = false).withDerived()
-        assertEquals(2, state.todayScrollIndex())
+        val state = base.copy(timeline = timeline, isDateSelected = false).withDerived()
+        assertEquals(0, state.monthOpenScrollIndex())
     }
 
     @Test
@@ -104,27 +118,32 @@ class JournalStateTest {
                 activity(post("sep10b", createdAt = epochOf(sep10, hour = 9))),
             ),
         )
-        val month = base.copy(timeline = timeline, showCalendar = false).withDerived()
+        val month = base.copy(timeline = timeline, isDateSelected = false).withDerived()
 
-        assertEquals(2, month.dayAnchorIndex("sep10b", sep10))
-        // 記録のない日は、その日以降で最初の行。
-        assertEquals(1, month.dayAnchorIndex(null, LocalDate(2026, 9, 5)))
-        // 以降に記録がなければ最後の行。
-        assertEquals(2, month.dayAnchorIndex(null, LocalDate(2026, 9, 12)))
-        assertEquals(null, base.copy(showCalendar = false).withDerived().dayAnchorIndex(null, sep10))
+        // 一覧は sep10b, sep10a, sep3 の順。
+        assertEquals(0, month.dayAnchorIndex("sep10b", sep10))
+        assertEquals(1, month.dayAnchorIndex("sep10a", sep10))
+        // 記録のない日は、その日以前で最初（一番新しい）の行。
+        assertEquals(2, month.dayAnchorIndex(null, LocalDate(2026, 9, 5)))
+        assertEquals(0, month.dayAnchorIndex(null, LocalDate(2026, 9, 12)))
+        // 以前に記録がなければ最後の行。
+        assertEquals(2, month.dayAnchorIndex(null, LocalDate(2026, 9, 1)))
+        assertEquals(null, base.copy(isDateSelected = false).withDerived().dayAnchorIndex(null, sep10))
     }
 
     @Test
-    fun noTodayScrollInDayModeOrOtherMonths() {
-        val timeline = JournalTimeline.Empty.upsert(listOf(activity(post("a"))))
-        assertEquals(null, base.copy(timeline = timeline).withDerived().todayScrollIndex())
+    fun otherMonthsAlsoOpenAtTheTopButDayModeDoesNotScroll() {
+        val timeline = JournalTimeline.Empty.upsert(
+            listOf(activity(post("a")), activity(post("aug", createdAt = epochOf(LocalDate(2026, 8, 20))))),
+        )
+        assertEquals(null, base.copy(timeline = timeline).withDerived().monthOpenScrollIndex())
         val august = base.copy(
             timeline = timeline,
-            showCalendar = false,
+            isDateSelected = false,
             selectedMonth = LocalDate(2026, 8, 1),
             selectedDate = LocalDate(2026, 8, 1),
         ).withDerived()
-        assertEquals(null, august.todayScrollIndex())
+        assertEquals(0, august.monthOpenScrollIndex())
     }
 
     @Test
@@ -161,7 +180,7 @@ class JournalStateTest {
             listOf(activity(post("a")), activity(post("b", createdAt = epochOf(earlier)))),
         )
         val partly = JournalCoverage().markLoaded(listOf(sep15), setOf(JournalActivityKind.Post), setOf(OWNER))
-        val partlyState = base.copy(timeline = timeline, coverage = partly, showCalendar = false).withDerived()
+        val partlyState = base.copy(timeline = timeline, coverage = partly, isDateSelected = false).withDerived()
         assertEquals(emptyMap(), partlyState.kindCounts)
 
         val whole = JournalCoverage().markLoaded(base.selectedMonth.daysOfMonthUntil(sep15), setOf(JournalActivityKind.Post), setOf(OWNER))
@@ -194,8 +213,8 @@ class JournalStateTest {
     fun showingTodayDependsOnTheMode() {
         assertTrue(base.isShowingToday)
         assertFalse(base.copy(selectedDate = LocalDate(2026, 9, 3)).isShowingToday)
-        assertTrue(base.copy(selectedDate = LocalDate(2026, 9, 3), showCalendar = false).isShowingToday)
-        assertFalse(base.copy(selectedMonth = LocalDate(2026, 8, 1), showCalendar = false).isShowingToday)
+        assertTrue(base.copy(selectedDate = LocalDate(2026, 9, 3), isDateSelected = false).isShowingToday)
+        assertFalse(base.copy(selectedMonth = LocalDate(2026, 8, 1), isDateSelected = false).isShowingToday)
     }
 
     @Test

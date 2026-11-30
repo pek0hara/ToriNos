@@ -47,7 +47,7 @@ class JournalControllerTest {
     private val sep2 = LocalDate(2026, 9, 2)
 
     @Test
-    fun calendarIsShownByDefault() = runTest {
+    fun opensTheMonthListWithoutSelectingADate() = runTest {
         val controller = JournalController(
             accountSession = session(),
             scope = backgroundScope,
@@ -58,24 +58,53 @@ class JournalControllerTest {
             profileSource = NoProfiles,
             memberStorage = FakeMemberStorage(),
         )
-        assertTrue(controller.state.value.showCalendar)
+        assertFalse(controller.state.value.isDateSelected)
+    }
+
+    @Test
+    fun tappingADayShowsItAndTappingItAgainReturnsToTheMonth() = runTest {
+        val controller = controller(FakeRelay(), isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        controller.toggleDate(sep3)
+        assertTrue(controller.state.value.isDateSelected)
+        assertEquals(sep3, controller.state.value.selectedDate)
+
+        controller.toggleDate(sep15)
+        assertTrue(controller.state.value.isDateSelected)
+        assertEquals(sep15, controller.state.value.selectedDate)
+
+        controller.toggleDate(sep15)
+        assertFalse(controller.state.value.isDateSelected)
+        // 畳んだカレンダーの週と、日の一覧へ戻したときの日として残す。
+        assertEquals(sep15, controller.state.value.selectedDate)
+    }
+
+    @Test
+    fun goingToTodayDoesNotClearTheSelectedToday() = runTest {
+        val controller = controller(FakeRelay())
+        controller.setRelayUrl("wss://memo")
+        settle()
+        controller.goToToday()
+        assertTrue(controller.state.value.isDateSelected)
     }
 
     @Test
     fun returningToJournalDoesNotReplayCalendarToggle() = runTest {
         val controller = controller(FakeRelay())
         controller.applyCalendarToggleRequest(0)
-        assertTrue(controller.state.value.showCalendar)
+        assertTrue(controller.state.value.isDateSelected)
 
         controller.applyCalendarToggleRequest(1)
-        assertFalse(controller.state.value.showCalendar)
+        assertFalse(controller.state.value.isDateSelected)
 
         // 詳細から戻ると、同じ要求番号で画面の Effect が再実行される。
         controller.applyCalendarToggleRequest(1)
-        assertFalse(controller.state.value.showCalendar)
+        assertFalse(controller.state.value.isDateSelected)
 
         controller.applyCalendarToggleRequest(2)
-        assertTrue(controller.state.value.showCalendar)
+        assertTrue(controller.state.value.isDateSelected)
     }
 
     @Test
@@ -83,11 +112,11 @@ class JournalControllerTest {
         val controller = controller(FakeRelay())
         controller.applyCalendarToggleRequest(1)
         controller.applyCalendarToggleRequest(2)
-        controller.toggleCalendar()
-        assertFalse(controller.state.value.showCalendar)
+        controller.toggleDateSelection()
+        assertFalse(controller.state.value.isDateSelected)
 
         controller.applyCalendarToggleRequest(2)
-        assertFalse(controller.state.value.showCalendar)
+        assertFalse(controller.state.value.isDateSelected)
     }
 
     @Test
@@ -107,9 +136,46 @@ class JournalControllerTest {
     }
 
     @Test
+    fun monthListFetchesTheMonthAsARangeWithoutASingleDayRequestFirst() = runTest {
+        val relay = FakeRelay(post("today"), post("earlier", createdAt = epochOf(sep3)))
+        val controller = controller(relay, isDateSelected = false)
+
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        // 月の一覧は月の取得がそろってから出すため、先に選択日だけを取っても早く出せない。
+        assertTrue(relay.requests.isNotEmpty())
+        assertTrue(relay.requests.all { it.dates.first() == sep1 && it.dates.last() == sep15 })
+        val state = controller.state.value
+        assertEquals(setOf("today", "earlier"), state.visibleEntries.map { it.event.id }.toSet())
+        assertTrue(state.coverage.hasLoadedMonth(sep1, state.kinds, sep15, setOf(OWNER)))
+        assertFalse(state.isLoading)
+        assertFalse(state.isBackfilling)
+    }
+
+    @Test
+    fun choosingADayAfterTheMonthListDoesNotFetchThatDayAgain() = runTest {
+        val relay = FakeRelay(post("today"), post("earlier", createdAt = epochOf(sep3)))
+        val controller = controller(relay, isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        val requestCount = relay.requests.size
+
+        controller.toggleDate(sep3)
+        settle()
+        controller.toggleDate(sep15)
+        settle()
+
+        // 月の一覧で取り終えた日は、日の一覧でも取り直さない。
+        assertEquals(requestCount, relay.requests.size)
+        assertEquals(listOf("today"), controller.state.value.visibleEntries.map { it.event.id })
+        assertFalse(controller.state.value.isLoading)
+    }
+
+    @Test
     fun journalStartsAsLoadingBeforeTheFirstFetch() = runTest {
         // 開く前（タブの切り替え中）に「投稿はありません・0件」を出さない。
-        val controller = controller(FakeRelay(), showCalendar = false)
+        val controller = controller(FakeRelay(), isDateSelected = false)
         assertTrue(controller.state.value.isLoading)
         // リレーが決まる前に読み込みが呼ばれても、読み込み中のまま待つ。
         controller.setKinds(setOf(JournalActivityKind.Repost))
@@ -121,11 +187,11 @@ class JournalControllerTest {
     fun monthListIsRevealedOnceTheMonthReferencesAndNamesAreReady() = runTest {
         val relay = FakeRelay(post("earlier", createdAt = epochOf(sep3)))
         relay.backfillGate = CompletableDeferred()
-        val controller = controller(relay, showCalendar = false, profiles = KnownProfiles(OWNER))
+        val controller = controller(relay, isDateSelected = false, profiles = KnownProfiles(OWNER))
 
         controller.setRelayUrl("wss://memo")
         settle()
-        // 今日の分（0件）を取り終えても、月の残りの取得中は「取得中」のまま。
+        // 月の取得を待っている間は「取得中」のまま。
         assertFalse(controller.state.value.isLoading)
         assertTrue(controller.state.value.isBackfilling)
 
@@ -139,7 +205,7 @@ class JournalControllerTest {
     @Test
     fun missingNamesDoNotHoldTheMonthListForever() = runTest {
         val relay = FakeRelay(post("earlier", createdAt = epochOf(sep3)))
-        val controller = controller(relay, showCalendar = false, profiles = SilentProfiles)
+        val controller = controller(relay, isDateSelected = false, profiles = SilentProfiles)
 
         controller.setRelayUrl("wss://memo")
         settle()
@@ -207,7 +273,7 @@ class JournalControllerTest {
         val controller = controller(relay)
         controller.setRelayUrl("wss://memo")
         settle()
-        controller.toggleCalendar()
+        controller.toggleDateSelection()
 
         relay.complete = false
         controller.refresh()
@@ -399,7 +465,7 @@ class JournalControllerTest {
     fun refreshKeepsRowsWhenARelayDidNotFinish() = runTest {
         val onlyOnDown = reaction("only-on-down", targetId = "t", createdAt = epochOf(sep3))
         val relay = FakeRelay(onlyOnDown)
-        val controller = controller(relay, showCalendar = false)
+        val controller = controller(relay, isDateSelected = false)
         controller.setKinds(setOf(JournalActivityKind.ReceivedLike))
         // 全リレーを対象にした取得（リレー未選択）で確かめる。
         controller.setRelayUrl(null)
@@ -619,7 +685,7 @@ class JournalControllerTest {
         assertEquals(setOf("sep2-late", "sep2-early", "deleted"), controller.state.value.timeline.eventIdsOn(listOf(sep2)))
 
         relay.events -= deleted
-        controller.toggleCalendar()
+        controller.toggleDateSelection()
         controller.refresh()
         settle()
 
@@ -877,7 +943,7 @@ class JournalControllerTest {
             referenceSource = NoReferences,
             profileSource = NoProfiles,
             memberStorage = storage,
-            initialShowCalendar = true,
+            initialDateSelected = true,
         )
         controller.setRelayUrl("wss://memo")
         settle()
@@ -981,7 +1047,7 @@ class JournalControllerTest {
         interactions: JournalInteractionSource = JournalInteractionSource { _, _, _ -> emptyList() },
         references: JournalReferenceSource = NoReferences,
         profiles: JournalProfileSource = NoProfiles,
-        showCalendar: Boolean = true,
+        isDateSelected: Boolean = true,
     ) = JournalController(
         accountSession = session(),
         scope = backgroundScope,
@@ -993,7 +1059,7 @@ class JournalControllerTest {
         memberStorage = storage,
         interactionSource = interactions,
         // 既存のテストは日ごとの表示で確かめる。
-        initialShowCalendar = showCalendar,
+        initialDateSelected = isDateSelected,
     )
 
     /** プロフィールが届かない（監視は続く）取得元。 */
@@ -1038,7 +1104,7 @@ class JournalControllerTest {
         var complete = true
         var pageLimit: Int? = null
         var gate: CompletableDeferred<Unit>? = null
-        /** 2回目以降（月の残りの取得）だけを止める。 */
+        /** 月の範囲の取得（2日以上をまとめた取得）だけを止める。 */
         var backfillGate: CompletableDeferred<Unit>? = null
         /** 有効な全リレーへの取得で取り終えないリレー。このリレーだけへの取得は[downRelayRecovered]まで失敗する。 */
         var downRelay: String? = null
@@ -1051,7 +1117,7 @@ class JournalControllerTest {
         override suspend fun fetch(request: JournalFetchRequest): JournalFetchResult {
             requests += request
             gate?.await()
-            if (requests.size > 1) backfillGate?.await()
+            if (request.dates.size > 1) backfillGate?.await()
             val down = downRelay
             val failed = if (down == null || downRelayRefuses) emptySet() else setOf(down)
             if (down != null && request.target == RelayTarget.Single(down)) {

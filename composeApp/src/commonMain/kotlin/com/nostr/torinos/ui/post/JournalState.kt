@@ -42,9 +42,14 @@ data class JournalState(
     val memberCandidates: JournalMemberCandidates = JournalMemberCandidates(),
     val today: LocalDate,
     val selectedMonth: LocalDate,
+    /**
+     * 選んでいる日。月の一覧（[isDateSelected]が false）のときも、畳んだカレンダーに出す週と
+     * 日の一覧へ戻したときの日として残す。
+     */
     val selectedDate: LocalDate,
     val kinds: Set<JournalActivityKind> = defaultJournalKinds(),
-    val showCalendar: Boolean = true,
+    /** 日を選んでその日の一覧を出しているか。false なら月の一覧を出す。カレンダーはどちらでも出す。 */
+    val isDateSelected: Boolean = true,
     val timeline: JournalTimeline = JournalTimeline.Empty,
     val coverage: JournalCoverage = JournalCoverage(),
     val referencedEvents: Map<String, NostrEvent> = emptyMap(),
@@ -68,7 +73,7 @@ data class JournalState(
     val canGoNextMonth: Boolean get() = selectedMonth < today.monthStart()
     val canGoNextDate: Boolean get() = selectedDate < today
     val isShowingToday: Boolean
-        get() = if (showCalendar) selectedDate == today else selectedMonth == today.monthStart()
+        get() = if (isDateSelected) selectedDate == today else selectedMonth == today.monthStart()
 
     /** 取得する（表示中の）メンバー。選んでいないメンバーの分は、選んだときに取る。 */
     val fetchMembers: Set<String>
@@ -88,13 +93,14 @@ data class JournalState(
             isSelf: Boolean,
             members: List<String>,
             clock: JournalClock = JournalClock(),
-            showCalendar: Boolean = true,
+            // 開いたときは日を選ばず、月の一覧を出す。
+            isDateSelected: Boolean = false,
         ): JournalState {
             val today = clock.today()
             return JournalState(
                 isSelf = isSelf,
                 members = members,
-                showCalendar = showCalendar,
+                isDateSelected = isDateSelected,
                 today = today,
                 selectedMonth = today.monthStart(),
                 selectedDate = today,
@@ -110,11 +116,12 @@ data class JournalState(
 /** 導出値を作り直す。中身が変わらなければ前のインスタンスを使い、一覧と可視範囲の監視を作り直させない。 */
 internal fun JournalState.withDerived(): JournalState {
     val members = visibleMembers
-    val entries = if (showCalendar) {
+    // 一覧は新しい順。上へ戻すとカレンダーが開くので、新しいものを上に置き、古いものへは下へ読み進める。
+    val entries = if (isDateSelected) {
         timeline.entries(selectedDate, kinds, members)
     } else {
         timeline.monthEntries(selectedMonth, kinds, members)
-    }
+    }.asReversed().toList()
     val counts = timeline.countsByDate(selectedMonth, kinds, members)
     val byKind = loadedKindCounts()
     return copy(
@@ -130,7 +137,7 @@ private fun JournalState.loadedKindCounts(): Map<JournalActivityKind, Int> {
     val members = visibleMembers
     val loadedKinds: Set<JournalActivityKind>
     val activities: List<JournalActivity>
-    if (showCalendar) {
+    if (isDateSelected) {
         loadedKinds = coverage.loadedKinds(selectedDate, allKinds, fetchMembers)
         activities = timeline.entries(selectedDate, loadedKinds, members)
     } else {
@@ -145,23 +152,22 @@ private fun JournalState.loadedKindCounts(): Map<JournalActivityKind, Int> {
 }
 
 /**
- * カレンダーなしで今月を見ているとき、最初に見せる行。
- * 今日までで一番新しい行（一覧は古い順なので、ふつうは末尾）。それ以外の月や日表示では null。
- * 今日の件数によって着地点が変わらないよう、日の先頭ではなく最新の行に合わせる。
+ * 月の一覧を開いたとき、最初に見せる行。今日までで一番新しい行（一覧は新しい順なので、ふつうは先頭）。
+ * 日表示では null。
  */
-internal fun JournalState.todayScrollIndex(): Int? {
-    if (showCalendar || selectedMonth != today.monthStart()) return null
-    return visibleEntries.indexOfLast { it.date <= today }.takeIf { it >= 0 }
+internal fun JournalState.monthOpenScrollIndex(): Int? {
+    if (isDateSelected) return null
+    return visibleEntries.indexOfFirst { it.date <= today }.takeIf { it >= 0 }
 }
 
 /**
  * 日表示から月表示へ切り替えたとき、最初に見せる行。
- * 日表示で先頭に見えていた[eventId]の行、なければ[date]以降で最初の行、それもなければ最後の行。
+ * 日表示で先頭に見えていた[eventId]の行、なければ[date]以前で最初（一番新しい）の行、それもなければ最後の行。
  */
 internal fun JournalState.dayAnchorIndex(eventId: String?, date: LocalDate): Int? {
     if (visibleEntries.isEmpty()) return null
     eventId?.let { id -> visibleEntries.indexOfFirst { it.event.id == id }.takeIf { it >= 0 }?.let { return it } }
-    return visibleEntries.indexOfFirst { it.date >= date }.takeIf { it >= 0 } ?: visibleEntries.lastIndex
+    return visibleEntries.indexOfFirst { it.date <= date }.takeIf { it >= 0 } ?: visibleEntries.lastIndex
 }
 
 /** [previous]から[next]への更新で導出値を作り直す必要があるか。 */
@@ -173,7 +179,7 @@ internal fun needsDerivedUpdate(previous: JournalState, next: JournalState): Boo
         previous.selectedMembers != next.selectedMembers ||
         previous.selectedDate != next.selectedDate ||
         previous.selectedMonth != next.selectedMonth ||
-        previous.showCalendar != next.showCalendar
+        previous.isDateSelected != next.isDateSelected
 
 /** 先頭のメンバーのほかに追加できる人数。 */
 const val JOURNAL_MAX_ADDED_MEMBERS = 5
