@@ -1,34 +1,30 @@
 package com.nostr.torinos.ui.notification
 
-import com.nostr.torinos.model.CustomReaction
-import com.nostr.torinos.model.NostrEvent
-import com.nostr.torinos.model.UnicodeReaction
-import com.nostr.torinos.model.incrementedWith
-import com.nostr.torinos.model.incrementedWithUnicodeReaction
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.model.toCustomReaction
 
-/** 投稿全体の累計ではなく、この通知グループに含まれるリアクションの内訳。 */
-internal data class NotificationReactions(
-    val totalCount: Int = 0,
-    val likeCount: Int = 0,
-    val customReactions: List<CustomReaction> = emptyList(),
-    val unicodeReactions: List<UnicodeReaction> = emptyList(),
-)
+/** 通知の見出しで、その人のアバターに重ねるリアクション。 */
+internal sealed interface ActorReaction {
+    data object Like : ActorReaction
+    data class Custom(val shortcode: String, val imageUrl: String) : ActorReaction
+    /** Unicode 絵文字のほか、NIP-25 の低評価や絵文字以外の文字列もそのまま出す。 */
+    data class Text(val content: String) : ActorReaction
+}
 
-internal fun notificationReactions(events: List<NostrEvent>): NotificationReactions {
-    var summary = NotificationReactions()
-    events.filter { it.kind == 7 }.distinctBy { it.id }.forEach { event ->
+/**
+ * 通知グループの各人が送ったリアクション。[items] は新しい順なので、同じ人が何度か送っていたら最新を使う。
+ */
+internal fun actorReactions(items: List<NotificationItem>): Map<String, ActorReaction> {
+    val result = LinkedHashMap<String, ActorReaction>()
+    items.forEach { item ->
+        val event = item.event?.takeIf { it.kind == 7 } ?: return@forEach
+        if (item.actorPubkey in result) return@forEach
         val custom = event.toCustomReaction()
-        summary = when {
-            event.isLikeReaction() -> summary.copy(likeCount = summary.likeCount + 1)
-            custom != null -> summary.copy(customReactions = summary.customReactions.incrementedWith(custom))
-            else -> {
-                // NIP-25 の低評価や、絵文字以外の文字列も従来どおり表示する。
-                val content = event.content.trim().let { if (it == "-") "👎" else it }
-                summary.copy(unicodeReactions = summary.unicodeReactions.incrementedWithUnicodeReaction(UnicodeReaction(content)))
-            }
-        }.copy(totalCount = summary.totalCount + 1)
+        result[item.actorPubkey] = when {
+            event.isLikeReaction() -> ActorReaction.Like
+            custom != null -> ActorReaction.Custom(custom.shortcode, custom.imageUrl)
+            else -> ActorReaction.Text(event.content.trim().let { if (it == "-") "👎" else it })
+        }
     }
-    return summary
+    return result
 }

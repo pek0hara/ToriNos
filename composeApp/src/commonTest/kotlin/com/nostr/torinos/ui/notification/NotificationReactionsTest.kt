@@ -1,58 +1,66 @@
 package com.nostr.torinos.ui.notification
 
 import com.nostr.torinos.model.NostrEvent
-import com.nostr.torinos.model.UnicodeReaction
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class NotificationReactionsTest {
     @Test
-    fun countsPlainLikesIncludingEmptyContent() {
-        val summary = notificationReactions(listOf(event("a", "+"), event("b", "  ")))
-        assertEquals(NotificationReactions(totalCount = 2, likeCount = 2), summary)
+    fun plainLikesIncludingEmptyContentAreLikes() {
+        val reactions = actorReactions(listOf(item("a", "+"), item("b", "  ")))
+        assertEquals(mapOf("a" to ActorReaction.Like, "b" to ActorReaction.Like), reactions)
     }
 
     @Test
-    fun aggregatesMixedReactionsWithoutTreatingEmojiAsPlainLikes() {
+    fun keepsEachPersonsEmojiSeparately() {
         val tags = listOf(listOf("emoji", "cat", "https://example.com/cat.png", "30030:author:cats"))
-        val summary = notificationReactions(listOf(
-            event("a", "+"),
-            event("b", " 💜 "),
-            event("c", "💜"),
-            event("d", ":cat:", tags),
-            event("e", ":cat:", tags),
-            event("f", ":cat:", listOf(listOf("emoji", "cat", "https://example.com/other.png"))),
+        val reactions = actorReactions(listOf(
+            item("a", "+"),
+            item("b", " 💜 "),
+            item("c", ":cat:", tags),
         ))
-        assertEquals(6, summary.totalCount)
-        assertEquals(1, summary.likeCount)
-        assertEquals(listOf(UnicodeReaction("💜", 2)), summary.unicodeReactions)
-        assertEquals(listOf(2, 1), summary.customReactions.map { it.count })
-        assertEquals(listOf("https://example.com/cat.png", "https://example.com/other.png"), summary.customReactions.map { it.imageUrl })
+        assertEquals(ActorReaction.Like, reactions["a"])
+        assertEquals(ActorReaction.Text("💜"), reactions["b"])
+        assertEquals(ActorReaction.Custom("cat", "https://example.com/cat.png"), reactions["c"])
     }
 
     @Test
-    fun preservesNegativeAndUnknownReactions() {
-        val summary = notificationReactions(listOf(event("a", "-"), event("b", ":missing:"), event("c", "hello")))
-        assertEquals(0, summary.likeCount)
-        assertEquals(listOf(UnicodeReaction("👎"), UnicodeReaction(":missing:"), UnicodeReaction("hello")), summary.unicodeReactions)
-        assertEquals(3, summary.totalCount)
+    fun negativeAndUnknownReactionsAreShownAsText() {
+        val reactions = actorReactions(listOf(item("a", "-"), item("b", ":missing:"), item("c", "hello")))
+        assertEquals(ActorReaction.Text("👎"), reactions["a"])
+        assertEquals(ActorReaction.Text(":missing:"), reactions["b"])
+        assertEquals(ActorReaction.Text("hello"), reactions["c"])
     }
 
     @Test
-    fun ignoresDuplicateEventsAndOtherEventKinds() {
-        val reaction = event("a", "+")
-        assertEquals(NotificationReactions(totalCount = 1, likeCount = 1),
-            notificationReactions(listOf(reaction, reaction, event("b", "+").copy(kind = 1))))
-        assertEquals(NotificationReactions(), notificationReactions(emptyList()))
+    fun usesTheNewestReactionWhenOnePersonReactedTwice() {
+        // items は新しい順で渡ってくる。
+        val reactions = actorReactions(listOf(item("a", "🔥", id = "2"), item("a", "+", id = "1")))
+        assertEquals(mapOf("a" to ActorReaction.Text("🔥")), reactions)
     }
 
     @Test
-    fun preservesCustomEmojiSetForLongPress() {
-        val reaction = event("a", ":cat:", listOf(listOf("emoji", "cat", "https://example.com/cat.png", "30030:${"a".repeat(64)}:cats")))
-        assertEquals("30030:${"a".repeat(64)}:cats", notificationReactions(listOf(reaction)).customReactions.single().setAddress?.value)
+    fun ignoresItemsWithoutReactionEvents() {
+        val repost = item("b", "").copy(event = null)
+        val note = item("c", "+").let { it.copy(event = it.event!!.copy(kind = 1)) }
+        val reactions = actorReactions(listOf(repost, note))
+        assertNull(reactions["b"])
+        assertNull(reactions["c"])
     }
 
-    private fun event(id: String, content: String, tags: List<List<String>> = emptyList()) = NostrEvent(
-        id = id, pubkey = "actor", createdAt = 1, kind = 7, tags = tags, content = content, sig = "",
+    private fun item(
+        actor: String,
+        content: String,
+        tags: List<List<String>> = emptyList(),
+        id: String = actor,
+    ) = NotificationItem(
+        id = id,
+        type = NotificationType.Like,
+        actorPubkey = actor,
+        createdAt = 1,
+        receivedAt = 1,
+        targetEventId = "t",
+        event = NostrEvent(id = id, pubkey = actor, createdAt = 1, kind = 7, tags = tags, content = content, sig = ""),
     )
 }

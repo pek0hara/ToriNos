@@ -12,7 +12,10 @@ sealed interface NotificationListEntry {
         override val key: String get() = "date:$date"
     }
 
-    /** [items] は新しい順。いいね・リポストは同じ投稿・同じ日ごと、フォローは同じ日ごとにまとめる。 */
+    /**
+     * [items] は新しい順。いいね・リポストは同じ投稿・同じ日ごとに両方を一緒に、フォローは同じ日ごとにまとめる。
+     * [type] は最新の通知の種類。
+     */
     data class Group(
         override val key: String,
         val type: NotificationType,
@@ -20,6 +23,9 @@ sealed interface NotificationListEntry {
     ) : NotificationListEntry {
         val latest: NotificationItem get() = items.first()
         val targetEventId: String? get() = latest.targetEventId
+
+        /** この種類の通知だけ(新しい順)。いいねとリポストが混ざったグループを行ごとに出すのに使う。 */
+        fun itemsOf(type: NotificationType): List<NotificationItem> = items.filter { it.type == type }
     }
 }
 
@@ -33,7 +39,7 @@ fun groupNotifications(
         val date = Instant.fromEpochSeconds(item.receivedAt).toLocalDateTime(timeZone).date
         val key = when (item.type) {
             NotificationType.Like,
-            NotificationType.Repost -> item.targetEventId?.let { "${item.type}:$it:$date" }
+            NotificationType.Repost -> item.targetEventId?.let { "engagement:$it:$date" }
             NotificationType.Follow -> "${item.type}:$date"
             NotificationType.Reply,
             NotificationType.Quote,

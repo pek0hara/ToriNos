@@ -28,17 +28,35 @@ class NotificationGroupingTest {
     }
 
     @Test
-    fun keepsLikesAndRepostsOfSameTargetSeparate() {
+    fun groupsLikesAndRepostsOfSameTargetTogether() {
         val entries = groupNotifications(
             listOf(
                 item("r1", NotificationType.Repost, "a", day1 + 300, target = "t1"),
                 item("l1", NotificationType.Like, "b", day1 + 200, target = "t1"),
+                item("l2", NotificationType.Like, "b", day1 + 150, target = "t2"),
                 item("r0", NotificationType.Repost, "c", day1 + 100, target = "t1"),
             ),
             TimeZone.UTC,
         )
 
-        assertEquals(listOf("date", "r1,r0", "l1"), entries.map { it.describe() })
+        assertEquals(listOf("date", "r1,l1,r0", "l2"), entries.map { it.describe() })
+        val group = entries[1] as NotificationListEntry.Group
+        assertEquals(listOf("l1"), group.itemsOf(NotificationType.Like).map { it.id })
+        assertEquals(listOf("r1", "r0"), group.itemsOf(NotificationType.Repost).map { it.id })
+    }
+
+    @Test
+    fun keepsQuotesOfSameTargetSeparateFromLikesAndReposts() {
+        val entries = groupNotifications(
+            listOf(
+                item("q1", NotificationType.Quote, "a", day1 + 300, target = "t1"),
+                item("l1", NotificationType.Like, "b", day1 + 200, target = "t1"),
+                item("r1", NotificationType.Repost, "c", day1 + 100, target = "t1"),
+            ),
+            TimeZone.UTC,
+        )
+
+        assertEquals(listOf("date", "q1", "l1,r1"), entries.map { it.describe() })
     }
 
     @Test

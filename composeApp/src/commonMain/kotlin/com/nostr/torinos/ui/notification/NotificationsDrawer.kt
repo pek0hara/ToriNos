@@ -8,9 +8,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import com.nostr.torinos.ui.components.ReactorBadge
+import com.nostr.torinos.ui.components.ReactorBadgeEmoji
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
 import com.nostr.torinos.ui.components.QuotedEvent
-import com.nostr.torinos.ui.components.ReactionSummaryRow
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -165,7 +170,7 @@ private fun NotificationsList(
                 items(
                     entries,
                     key = { it.key },
-                    contentType = { if (it is NotificationListEntry.DateHeader) "date" else (it as NotificationListEntry.Group).type },
+                    contentType = { notificationContentType(it) },
                 ) { entry ->
                     when (entry) {
                         is NotificationListEntry.DateHeader -> NotificationDateHeader(entry)
@@ -216,10 +221,10 @@ private fun NotificationGroupRow(
         NotificationType.Like,
         NotificationType.Repost -> EngagementNotification(group, state, onUserClick, onOpenTarget, onRetryTarget)
         NotificationType.Follow -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            NotificationGroupHeader(group, state.profiles, onUserClick)
+            NotificationGroupHeader(group.type, group.items, group.latest.createdAt, state.profiles, onUserClick)
         }
         NotificationType.BadgeAward -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            NotificationGroupHeader(group, state.profiles, onUserClick)
+            NotificationGroupHeader(group.type, group.items, group.latest.createdAt, state.profiles, onUserClick)
             group.latest.event?.let { award ->
                 Spacer(modifier = Modifier.height(6.dp))
                 BadgeAwardNotice(award = award, recipient = ownPubkey, onUserClick = onUserClick)
@@ -300,7 +305,10 @@ private fun ReplyNotification(
     }
 }
 
-/** 同じ投稿・同じ日のいいね(またはリポスト)をまとめ、対象の投稿を NoteCard で出す。 */
+/**
+ * 同じ投稿・同じ日のいいね・リアクションとリポストをまとめ、種類ごとの行の下に対象の投稿を NoteCard で1回だけ出す。
+ * 誰が何を送ったかはいいねの行のアバターに重ねて示すので、カードにはリアクションの集計を出さない。
+ */
 @Composable
 private fun EngagementNotification(
     group: NotificationListEntry.Group,
@@ -311,15 +319,21 @@ private fun EngagementNotification(
 ) {
     val targetState = group.targetEventId?.let { state.targetStates[it] }
     val target = (targetState as? TargetLoadState.Resolved)?.event
-    val reactions = remember(group.type, group.items) {
-        if (group.type == NotificationType.Like) {
-            notificationReactions(group.items.mapNotNull { it.event })
-        } else {
-            NotificationReactions()
-        }
-    }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        NotificationGroupHeader(group, state.profiles, onUserClick)
+        val rows = remember(group.items) {
+            ENGAGEMENT_ROW_ORDER.map { it to group.itemsOf(it) }.filter { it.second.isNotEmpty() }
+        }
+        rows.forEachIndexed { index, (type, items) ->
+            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+            // 時刻はまとまり全体の最新を一番上の行にだけ出す。
+            NotificationGroupHeader(
+                type = type,
+                items = items,
+                time = group.latest.createdAt.takeIf { index == 0 },
+                profiles = state.profiles,
+                onUserClick = onUserClick,
+            )
+        }
         Spacer(modifier = Modifier.height(8.dp))
         if (target != null && target.kind in NOTE_CARD_KINDS) {
             val openThread: (String) -> Unit = { onOpenTarget(NotificationTargetDestination.Thread(it)) }
@@ -338,16 +352,12 @@ private fun EngagementNotification(
                         ),
                         engagement = NoteEngagementPresentation(
                             replyCount = 0,
-                            reactionCount = reactions.totalCount,
-                            likeReactionCount = reactions.likeCount,
-                            customReactions = reactions.customReactions,
-                            unicodeReactions = reactions.unicodeReactions,
+                            reactionCount = 0,
                         ),
                         references = NoteReferencePresentation(
                         ),
                         policy = NoteCardPolicy(
                             showEngagement = false,
-                            showReactions = true,
                         ),
                     ),
                     actions = NoteCardActions(
@@ -366,56 +376,56 @@ private fun EngagementNotification(
                 onRetry = onRetryTarget,
                 onOpenTarget = onOpenTarget,
             )
-            if (reactions.totalCount > 0) {
-                Spacer(modifier = Modifier.height(8.dp))
-                ReactionSummaryRow(
-                    totalReactionCount = reactions.totalCount,
-                    explicitLikeCount = reactions.likeCount,
-                    isLiked = false,
-                    customReactions = reactions.customReactions,
-                    unicodeReactions = reactions.unicodeReactions,
-                    ownEmojiReactionEventIds = emptyMap(),
-                    onLike = null,
-                    onEmojiReact = null,
-                    onEmojiUnreact = null,
-                    onOpenStandardEmojiPicker = {},
-                )
-            }
         }
     }
 }
 
-/** 種類アイコン、まとめた人のアバター列、「Aさん他N人が〜」、最新の時刻。 */
+/**
+ * 種類アイコン、まとめた人のアバター列(リアクションはその人の絵文字付き)、「Aさん他N人が〜」、[time]。
+ * [items] はすべて [type] の通知で新しい順。
+ */
 @Composable
 private fun NotificationGroupHeader(
-    group: NotificationListEntry.Group,
+    type: NotificationType,
+    items: List<NotificationItem>,
+    time: Long?,
     profiles: Map<String, NostrProfile>,
     onUserClick: (String) -> Unit,
 ) {
-    val actors = remember(group.items) { group.items.map { it.actorPubkey }.distinct() }
+    val actors = remember(items) { items.map { it.actorPubkey }.distinct() }
+    val reactions = remember(type, items) {
+        if (type == NotificationType.Like) actorReactions(items) else emptyMap()
+    }
     val first = actors.first()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(modifier = Modifier.padding(top = 5.dp)) {
-            NotificationIcon(icon = notificationIcon(group.type), tint = notificationAccent(group.type))
+            NotificationIcon(icon = notificationIcon(type), tint = notificationAccent(type))
         }
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 actors.take(MAX_HEADER_AVATARS).forEach { pubkey ->
                     val profile = profiles[pubkey]
-                    AvatarCircle(
-                        pubkey = pubkey,
-                        name = profile?.bestName,
-                        pictureUrl = profile?.picture,
-                        size = 28,
-                        modifier = Modifier.clickable { onUserClick(pubkey) },
-                    )
+                    Box(modifier = Modifier.clickable { onUserClick(pubkey) }) {
+                        AvatarCircle(
+                            pubkey = pubkey,
+                            name = profile?.bestName,
+                            pictureUrl = profile?.picture,
+                            size = 28,
+                        )
+                        reactions[pubkey]?.let { reaction ->
+                            ActorReactionBadge(
+                                reaction = reaction,
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
+                            )
+                        }
+                    }
                 }
                 if (actors.size > MAX_HEADER_AVATARS) {
                     Text(
@@ -425,7 +435,7 @@ private fun NotificationGroupHeader(
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                group.latest.createdAt?.let {
+                time?.let {
                     Text(
                         text = formatTimestamp(it, todayTimeOnly = true),
                         style = MaterialTheme.typography.labelSmall,
@@ -448,13 +458,34 @@ private fun NotificationGroupHeader(
                 )
                 Text(
                     text = (if (actors.size > 1) " 他${actors.size - 1}人" else "") +
-                        notificationTitleSuffix(group.type),
+                        if (reactions.values.all { it == ActorReaction.Like }) {
+                            notificationTitleSuffix(type)
+                        } else {
+                            "がリアクション"
+                        },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+/** アバターの右下に重ねる、その人のリアクション。 */
+@Composable
+private fun ActorReactionBadge(reaction: ActorReaction, modifier: Modifier = Modifier) {
+    ReactorBadge(modifier) {
+        when (reaction) {
+            ActorReaction.Like -> ReactorBadgeEmoji("❤️")
+            is ActorReaction.Custom -> CustomEmojiImage(
+                url = reaction.imageUrl,
+                shortcode = reaction.shortcode,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            is ActorReaction.Text -> ReactorBadgeEmoji(reaction.content)
         }
     }
 }
@@ -512,6 +543,15 @@ private fun notificationTitleSuffix(type: NotificationType): String =
         NotificationType.Quote -> "が引用"
     }
 
+private fun notificationContentType(entry: NotificationListEntry): Any = when (entry) {
+    is NotificationListEntry.DateHeader -> "date"
+    // いいね・リポストは最新の種類によらず同じ並びなので、同じ型として使い回す。
+    is NotificationListEntry.Group -> when (entry.type) {
+        NotificationType.Like, NotificationType.Repost -> "engagement"
+        else -> entry.type
+    }
+}
+
 private fun shortPubkey(pubkey: String): String = pubkey.take(8) + "..." + pubkey.takeLast(8)
 
 private fun notificationDateLabel(
@@ -529,4 +569,6 @@ private fun notificationDateLabel(
 // 対象の投稿を NoteCard で出せる kind。記事などは従来の要約表示にする。
 private val NOTE_CARD_KINDS = setOf(1, 42, COMMENT_EVENT_KIND)
 private const val MAX_HEADER_AVATARS = 5
+// いいね・リポストのまとまりで行を並べる順。
+private val ENGAGEMENT_ROW_ORDER = listOf(NotificationType.Like, NotificationType.Repost)
 private val TargetCardShape = RoundedCornerShape(12.dp)
