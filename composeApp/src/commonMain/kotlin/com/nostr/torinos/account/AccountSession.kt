@@ -153,6 +153,8 @@ class AccountSession internal constructor(
         scope = resources.scope,
         readRelays = { relayStore.enabledRelayUrlsSnapshot().toSet() },
         eventStore = com.nostr.torinos.badge.AppBadgeEventStore,
+        knownRelayList = com.nostr.torinos.badge.sharedRelayListLookup,
+        shareRelayList = com.nostr.torinos.badge.sharedRelayListStore,
     )
     internal val badges = com.nostr.torinos.badge.AccountBadgeStore(
         pubkey = pubkey, sessionId = sessionId, signer = signer, scope = resources.scope,

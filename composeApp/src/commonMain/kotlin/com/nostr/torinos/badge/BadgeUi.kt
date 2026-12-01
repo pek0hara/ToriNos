@@ -35,7 +35,8 @@ internal fun BadgeHost(session: AccountSession?, content: @Composable () -> Unit
     // Ingest and recomputation run per received event, so keep them off the main thread.
     val anonymous = remember(session) {
         if (session == null) BadgeRepository(CoroutineScope(SupervisorJob() + Dispatchers.Default),
-            readRelays = { RelayStore.enabledRelayUrlsSnapshot().toSet() }, eventStore = AppBadgeEventStore) else null
+            readRelays = { RelayStore.enabledRelayUrlsSnapshot().toSet() }, eventStore = AppBadgeEventStore,
+            knownRelayList = sharedRelayListLookup, shareRelayList = sharedRelayListStore) else null
     }
     DisposableEffect(anonymous) { onDispose { anonymous?.close() } }
     CompositionLocalProvider(LocalBadgeRepository provides (session?.badgeRepository ?: anonymous), content = content)
@@ -136,6 +137,9 @@ internal fun BadgeDetailDialog(
 ) {
     val issuerFlow = remember(badge.issuer) { com.nostr.torinos.network.ProfileRepository.observe(badge.issuer) }
     val issuer by issuerFlow.collectAsState(initial = null)
+    // 並べて表示するときは削除を確かめないので、詳細を開いたときに確かめる（§15）。
+    val repository = LocalBadgeRepository.current
+    LaunchedEffect(repository, badge.recipient) { repository?.checkDeletions(badge.recipient) }
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {

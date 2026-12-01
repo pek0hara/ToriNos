@@ -39,7 +39,7 @@ class BadgeEventStoreRepositoryTest {
         val repo = repository(store, requests) { data }
 
         val release = repo.acquire(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
 
         assertTrue(requests.any { spec -> spec.filters.any { it.kinds == listOf(10008) } })
         release(); repo.close()
@@ -53,7 +53,8 @@ class BadgeEventStoreRepositoryTest {
         runCurrent()
         assertEquals(1, repo.observe(badgeOwner).value.badges.size)
 
-        repo.refresh(setOf(badgeOwner))
+        // 削除は再読み込み（またはバッジの一覧・詳細を開いたとき）に確かめる（§15）。
+        repo.refresh(setOf(badgeOwner), forceDependencies = true)
 
         assertTrue(repo.observe(badgeOwner).value.badges.isEmpty())
         assertTrue(deletion in store.eventsFor(badgeOwner))

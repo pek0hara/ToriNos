@@ -1,5 +1,6 @@
 package com.nostr.torinos.badge
 
+import com.nostr.torinos.network.RelayListEventCache
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.network.RelayStore
@@ -30,6 +31,13 @@ internal class BadgeRepository(
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** アカウントをまたいで共有するイベント本体(§14)。受信したイベントを渡し、初めて扱う著者を読み込む。 */
     private val eventStore: BadgeEventStore? = null,
+    /**
+     * ほかの画面（プロフィールなど）が取った kind 10002。あればバッジ用に取り直さない（§15）。
+     * アプリでは [RelayListEventCache] を渡す（[sharedRelayListLookup]）。既定は共有しない（テストが互いに影響しないように）。
+     */
+    private val knownRelayList: (String) -> NostrEvent? = { null },
+    /** バッジ用に取った kind 10002 をほかの画面と共有する（§15）。アプリでは [sharedRelayListStore]。 */
+    private val shareRelayList: (NostrEvent) -> Unit = {},
 ) {
     // `lock` is not reentrant on iOS: never call a function that takes it while holding it.
     private val lock = SynchronousLock()
@@ -62,7 +70,8 @@ internal class BadgeRepository(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val worker = scope.launch {
         for (signal in wake) {
-            delay(100)
+            // フィードのカードは少しずつ出てくるので、少し待って出てきた人をまとめて1回で問い合わせる（§15）。
+            delay(BADGE_BATCH_DELAY_MS)
             while (true) {
                 batchPermits.acquire()
                 val (batch, force) = lock.withLock {
@@ -186,6 +195,24 @@ internal class BadgeRepository(
         if (enqueue) wake.trySend(Unit)
     }
 
+    /**
+     * [pubkey]が表示しているバッジが削除されていないかを確かめる。バッジの一覧・詳細を開いたときに呼ぶ（§15）。
+     * 削除が見つかれば取り込んだ時点で表示から外れる。確認の結果は[BADGE_DELETION_CHECK_TTL_MS]まで使い回す。
+     */
+    fun checkDeletions(pubkey: String) {
+        if (!badgeHex(pubkey)) return
+        scope.launch {
+            try {
+                resolveProfiles(setOf(pubkey), relaysFor(setOf(pubkey)), checkDeletions = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 確かめられなかったときは表示をそのままにする（次に開いたときにまた確かめる）。
+            }
+            recompute(setOf(pubkey))
+        }
+    }
+
     fun onForeground() { lock.withLock { consumers.keys.toList() }.forEach { request(it) } }
     fun resolveMore(pubkey: String) {
         lock.withLock { resolutionLimits[pubkey] = (resolutionLimits[pubkey] ?: 100) + 100 }
@@ -254,10 +281,21 @@ internal class BadgeRepository(
 
     private suspend fun discoverRelays(pubkeys: Set<String>, base: Set<String>, interactive: Boolean = false): BadgeFetchResult {
         val now = nowMillis()
-        val missing = lock.withLock { pubkeys.filter { now - (relayMetadataFetchedAt[it] ?: Long.MIN_VALUE / 2) >= 300_000L } }
+        val stale = lock.withLock { pubkeys.filter { now - (relayMetadataFetchedAt[it] ?: Long.MIN_VALUE / 2) >= 300_000L } }
+        if (stale.isEmpty()) return BadgeFetchResult(emptyList(), true)
+        // ほかの画面が取ったリレーリストがあれば、それを使って問い合わせない。
+        val known = stale.mapNotNull { pubkey -> knownRelayList(pubkey)?.takeIf { it.kind == 10002 && it.pubkey == pubkey } }
+        if (known.isNotEmpty()) {
+            ingest(known, share = false)
+            lock.withLock { known.forEach { relayMetadataFetchedAt[it.pubkey] = now } }
+        }
+        val missing = stale - known.mapTo(mutableSetOf()) { it.pubkey }
         if (missing.isEmpty()) return BadgeFetchResult(emptyList(), true)
         val result = queries.fetch(listOf(NostrFilter(authors = missing.sorted(), kinds = listOf(10002))), base, 300_000L,
-            onEvent = { ingest(listOf(it)) }, interactive = interactive)
+            onEvent = { event ->
+                ingest(listOf(event))
+                if (event.kind == 10002) shareRelayList(event)
+            }, interactive = interactive)
         if (result.complete) lock.withLock { missing.forEach { relayMetadataFetchedAt[it] = now } }
         return result
     }
@@ -438,7 +476,8 @@ internal class BadgeRepository(
                     val targets = relaysFor(pubkeys, base = base)
                     val selection = pubkeys.sorted().map { profile(it)?.id.orEmpty() } to targets
                     if (selection != resolved) {
-                        dependenciesComplete = resolveProfiles(pubkeys, targets, forceDependencies)
+                        // 削除の確認は、再読み込み（forceDependencies）のときだけ。並べて表示するだけなら確かめない（§15）。
+                        dependenciesComplete = resolveProfiles(pubkeys, targets, forceDependencies, checkDeletions = forceDependencies)
                         resolved = selection
                     }
                 }
@@ -489,13 +528,22 @@ internal class BadgeRepository(
         }
     }
 
-    internal suspend fun resolveProfiles(pubkeys: Set<String>, relays: Set<String> = readRelays(), force: Boolean = false): Boolean = coroutineScope {
+    /**
+     * [checkDeletions]が false なら削除の確認（kind 5）をしない。フィードやプロフィールで並べて表示するだけのときで、
+     * 削除はバッジの一覧・詳細を開いたとき（[checkDeletions]）や再読み込みのときに確かめる（§15）。
+     */
+    internal suspend fun resolveProfiles(
+        pubkeys: Set<String>,
+        relays: Set<String> = readRelays(),
+        force: Boolean = false,
+        checkDeletions: Boolean = true,
+    ): Boolean = coroutineScope {
         val profiles = pubkeys.mapNotNull(::profile)
         val setAddresses = profiles.flatMap { profile -> BadgeSelection.parse(profile.tags).items.mapNotNull { it.address }
             .filter { it.kind == 30008 && it.pubkey == profile.pubkey }.take(10) }.distinct()
-        val deletion = async { fetchDeletions(profiles, relays, force) }
+        val deletion = async { !checkDeletions || fetchDeletions(profiles, relays, force) }
         val directItems = profiles.flatMap { expand(it) }
-        val direct = async { resolveItems(directItems, relays, force) }
+        val direct = async { resolveItems(directItems, relays, force, checkDeletions) }
         val setResolvers = mutableListOf<Deferred<Boolean>>()
         val resolvedSets = mutableSetOf<String>()
         val sets = queries.fetch(setAddresses.map { address ->
@@ -505,10 +553,12 @@ internal class BadgeRepository(
             if (event.badgeAddress() in setAddresses && resolvedSets.add(event.id)) {
                 val limit = lock.withLock { resolutionLimits[event.pubkey] ?: 100 }
                 val newItems = BadgeSelection.parse(event.tags).items.filter { it.address?.kind == 30009 && it !in directItems }.take(limit)
-                setResolvers += async { resolveItems(newItems, relays, force) }
+                setResolvers += async { resolveItems(newItems, relays, force, checkDeletions) }
             }
         })
-        val setDeletions = async { fetchDeletions(lock.withLock { setAddresses.mapNotNull { byAddress[it] } }, relays, force) }
+        val setDeletions = async {
+            !checkDeletions || fetchDeletions(lock.withLock { setAddresses.mapNotNull { byAddress[it] } }, relays, force)
+        }
         val complete = deletion.await() && sets.complete
         val directComplete = direct.await()
         val setsComplete = setResolvers.map { it.await() }.all { it }
@@ -516,7 +566,12 @@ internal class BadgeRepository(
         complete && directComplete && setsComplete && deletionsComplete
     }
 
-    internal suspend fun resolveItems(items: List<BadgeSelectionItem>, relays: Set<String> = readRelays(), force: Boolean = false): Boolean = coroutineScope {
+    internal suspend fun resolveItems(
+        items: List<BadgeSelectionItem>,
+        relays: Set<String> = readRelays(),
+        force: Boolean = false,
+        checkDeletions: Boolean = true,
+    ): Boolean = coroutineScope {
         val addresses = items.mapNotNull { it.address }.filter { it.kind == 30009 }.distinct()
         val issuers = addresses.map { it.pubkey }.toSet()
         val metadata = async { discoverRelays(issuers, relays) }
@@ -547,13 +602,20 @@ internal class BadgeRepository(
                     add(NostrFilter(kinds = listOf(5), authors = listOf(issuer), aTags = definitions.map { it.value }.sorted()))
                 }
             }
-            val deletion = async { queries.fetch(deletionFilters, target, 30_000L, force, onEvent = { ingest(listOf(it)) }) }
+            val deletion = async {
+                !checkDeletions || queries.fetch(
+                    deletionFilters, target, BADGE_DELETION_CHECK_TTL_MS, force, onEvent = { ingest(listOf(it)) },
+                    emptyTtlMillis = BADGE_DELETION_CHECK_EMPTY_TTL_MS,
+                ).complete
+            }
             val referenceResult = references.await()
             // Also check deletion by ID for the current definition version.
-            val definitionDeletions = async { fetchDeletions(referenceResult.events.filter { it.kind == 30009 }, target, force) }
-            val deletionResult = deletion.await()
+            val definitionDeletions = async {
+                !checkDeletions || fetchDeletions(referenceResult.events.filter { it.kind == 30009 }, target, force)
+            }
+            val deletionsComplete = deletion.await()
             val definitionsDeleted = definitionDeletions.await()
-            referenceResult.complete && deletionResult.complete && definitionsDeleted
+            referenceResult.complete && deletionsComplete && definitionsDeleted
         }
         val first = async { retrieve(targets) }
         val discovery = metadata.await()
@@ -626,7 +688,11 @@ internal class BadgeRepository(
                 if (values.isNotEmpty()) add(NostrFilter(kinds = listOf(5), authors = listOf(author), aTags = values))
             }
         }
-        return queries.fetch(deletionFilters, relays, 30_000L, force, onEvent = { ingest(listOf(it)) }).complete
+        // 削除はめったに起きないので、表示リストと同じくらいの期間使い回す（以前は30秒で毎回問い合わせていた。§15）。
+        return queries.fetch(
+            deletionFilters, relays, BADGE_DELETION_CHECK_TTL_MS, force, onEvent = { ingest(listOf(it)) },
+            emptyTtlMillis = BADGE_DELETION_CHECK_EMPTY_TTL_MS,
+        ).complete
     }
 
     fun close() { worker.cancel(); refreshJob.cancel(); seedJob?.cancel(); wake.close() }
@@ -635,3 +701,14 @@ internal class BadgeRepository(
 /** Only the displayed list; equal lists are not re-emitted, so the first instance is kept. */
 internal fun badgeListOf(state: StateFlow<BadgeProfileState>): Flow<List<BadgeDisplayItem>> =
     state.map { it.badges }.distinctUntilChanged()
+
+/** 取得を待ってまとめる時間（§15。以前は100ms）。 */
+internal const val BADGE_BATCH_DELAY_MS = 500L
+
+/** 削除の確認を使い回す期間。削除が見つかったとき（表示リストのバッジありと同じ）と、見つからなかったとき（バッジなしと同じ）。 */
+internal const val BADGE_DELETION_CHECK_TTL_MS = 1_800_000L
+internal const val BADGE_DELETION_CHECK_EMPTY_TTL_MS = 600_000L
+
+/** アプリで [BadgeRepository] に渡す、ほかの画面と共有するリレーリスト（§15）。 */
+internal val sharedRelayListLookup: (String) -> NostrEvent? = RelayListEventCache::get
+internal val sharedRelayListStore: (NostrEvent) -> Unit = { RelayListEventCache.putEvent(it) }

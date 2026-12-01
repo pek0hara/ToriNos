@@ -96,7 +96,7 @@ class BadgeRepositoryTest {
             validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)), { relays })
         val releaseA = repo.acquire(badgeOwner)
         val releaseB = repo.acquire(badgeOwner)
-        runCurrent(); advanceTimeBy(101); runCurrent()
+        runCurrent(); advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(1, requests.count { it.filters.any { filter -> filter.kinds == listOf(10008) } })
         releaseA(); releaseA(); releaseB()
         repo.close()

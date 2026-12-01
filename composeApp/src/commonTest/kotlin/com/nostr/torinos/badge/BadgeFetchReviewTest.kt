@@ -144,13 +144,13 @@ class BadgeFetchReviewTest {
             }
         }, { setOf(one) }, nowMillis = { testScheduler.currentTime })
         val release = repo.acquire(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(1, selections)
         repo.resolveMore(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(1, selections)
         gate.complete(Unit)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(2, selections)
         release(); repo.close()
     }

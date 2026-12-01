@@ -72,6 +72,8 @@ internal fun BadgeListSheet(pubkey: String, onDismiss: () -> Unit, onUserClick: 
 private fun BadgeViewSheet(pubkey: String, onDismiss: () -> Unit, onUserClick: (String) -> Unit) {
     val profile = rememberBadgeProfile(pubkey)
     val repository = LocalBadgeRepository.current
+    // 並べて表示するときは削除を確かめないので、一覧を開いたときに確かめる（§15）。
+    LaunchedEffect(repository, pubkey) { repository?.checkDeletions(pubkey) }
     var selected by remember(pubkey) { mutableStateOf<BadgeDisplayItem?>(null) }
     val issuers = rememberIssuerProfiles(profile.badges)
     ModalBottomSheet(onDismissRequest = onDismiss) {

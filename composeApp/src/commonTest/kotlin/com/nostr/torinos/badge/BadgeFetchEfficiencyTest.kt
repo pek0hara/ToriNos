@@ -23,7 +23,7 @@ class BadgeFetchEfficiencyTest {
             }, validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)),
                 { relays }, nowMillis = { now })
             val release = repo.acquire(badgeOwner)
-            advanceTimeBy(101); runCurrent()
+            advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
             assertTrue(requests.isNotEmpty())
             val initialRequests = requests.size
             release()
@@ -32,13 +32,13 @@ class BadgeFetchEfficiencyTest {
             val remounted = repo.acquire(badgeOwner)
             repo.onForeground()
             // The periodic check also respects the same cache lifetime.
-            advanceTimeBy(60_101); runCurrent()
+            advanceTimeBy(60_000 + BADGE_BATCH_DELAY_MS + 1); runCurrent()
             assertEquals(initialRequests, requests.size)
             assertEquals(if (events.isEmpty()) 0 else 1, repo.observe(badgeOwner).value.badges.size)
 
             now = ttl
             repo.onForeground()
-            advanceTimeBy(101); runCurrent()
+            advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
             assertTrue(requests.size > initialRequests)
             assertEquals(2, requests.count { spec -> spec.filters.any { it.kinds == listOf(10008) } })
             remounted(); repo.close()
@@ -54,15 +54,15 @@ class BadgeFetchEfficiencyTest {
         }, validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)),
             { relays }, nowMillis = { now })
         val release = repo.acquire(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(1, selections)
         now = 9_999
         repo.onForeground()
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(1, selections)
         now = 10_000
         repo.onForeground()
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(2, selections)
         release(); repo.close()
     }
@@ -176,10 +176,10 @@ class BadgeFetchEfficiencyTest {
             } else badgeResponse(spec, emptyList())
         }, validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)), { relays })
         val release = repo.acquire(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         val releaseAgain = repo.acquire(badgeOwner)
         val releaseSecond = repo.acquire(second)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertTrue(listOf(second) in authors)
         assertEquals(1, authors.count { badgeOwner in it })
         blocked.complete(Unit); runCurrent()
@@ -209,7 +209,7 @@ class BadgeFetchEfficiencyTest {
         val second = async { queries.fetch(filter, relays, 300_000) }
         runCurrent()
         assertEquals(1, opened)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertEquals(first.await(), second.await())
         queries.fetch(filter, relays, 300_000)
         assertEquals(1, opened)
@@ -267,12 +267,12 @@ class BadgeFetchEfficiencyTest {
         val repo = BadgeRepository(backgroundScope, BadgeTransport(open = { requests += it; badgeResponse(it, data) },
             validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)), { relays })
         val release = repo.acquire(badgeOwner)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         val initialDefinitions = requests.count { it.filters.any { it.kinds == listOf(30009) } }
         val initialDeletion = requests.count { it.filters.any { it.kinds == listOf(5) } }
         val initialAwards = requests.count { it.filters.any { it.kinds == listOf(8) } }
         repo.request(badgeOwner, force = true)
-        advanceTimeBy(101); runCurrent()
+        advanceTimeBy(BADGE_BATCH_DELAY_MS + 1); runCurrent()
         assertTrue(requests.count { it.filters.any { it.kinds == listOf(30009) } } > initialDefinitions)
         assertTrue(requests.count { it.filters.any { it.kinds == listOf(5) } } > initialDeletion)
         assertEquals(initialAwards, requests.count { it.filters.any { it.kinds == listOf(8) } })
@@ -316,7 +316,8 @@ class BadgeFetchEfficiencyTest {
                 override suspend fun close() = Unit
             } else badgeResponse(spec, data)
         }, validate = { true }, validationDispatcher = StandardTestDispatcher(testScheduler)), { relays })
-        val fetch = backgroundScope.async { repo.refresh(setOf(badgeOwner)) }
+        // 削除は再読み込みで確かめる（§15）。
+        val fetch = backgroundScope.async { repo.refresh(setOf(badgeOwner), forceDependencies = true) }
         runCurrent()
         assertEquals(1, repo.observe(badgeOwner).value.badges.size)
         advanceTimeBy(1_001); runCurrent()

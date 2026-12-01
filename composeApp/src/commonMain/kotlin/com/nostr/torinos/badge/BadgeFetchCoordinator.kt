@@ -50,6 +50,8 @@ internal class BadgeFetchCoordinator(
         ttlForFilter: (NostrFilter) -> Long = { ttlMillis },
         forceFilter: (NostrFilter) -> Boolean = { force },
         interactive: Boolean = false,
+        /** 何も見つからなかった結果を使い回す期間の上限。見つからないものは後から出てくることがあるので短めにする。 */
+        emptyTtlMillis: Long = 30_000L,
     ): BadgeFetchResult {
         if (filters.isEmpty()) return BadgeFetchResult(emptyList(), true)
         val owned = linkedMapOf<Key, CompletableDeferred<BadgeFetchResult>>()
@@ -58,7 +60,7 @@ internal class BadgeFetchCoordinator(
                 val key = Key(filter, relays.toSet())
                 val ttl = ttlForFilter(filter)
                 filter to (running[key]?.takeUnless { interactive } ?: completed[key]?.takeIf {
-                    !forceFilter(filter) && now() - it.fetchedAt < if (it.result.events.isEmpty()) minOf(ttl, 30_000L) else ttl
+                    !forceFilter(filter) && now() - it.fetchedAt < if (it.result.events.isEmpty()) minOf(ttl, emptyTtlMillis) else ttl
                 }?.let { CompletableDeferred(it.result) } ?: CompletableDeferred<BadgeFetchResult>().also {
                     // An interactive query runs on its own; background callers keep joining their own query.
                     if (!interactive || key !in running) running[key] = it
@@ -110,7 +112,7 @@ internal class BadgeFetchCoordinator(
                     // Another caller owned this query and was cancelled; that must not cancel us.
                     currentCoroutineContext().ensureActive()
                     if (deferred in owned.values) throw e
-                    fetch(listOf(filter), relays, ttlForFilter(filter), forceFilter(filter), onEvent, interactive = interactive)
+                    fetch(listOf(filter), relays, ttlForFilter(filter), forceFilter(filter), onEvent, interactive = interactive, emptyTtlMillis = emptyTtlMillis)
                 }
             }
             val events = results.flatMap { it.events }.distinctBy { it.id }
