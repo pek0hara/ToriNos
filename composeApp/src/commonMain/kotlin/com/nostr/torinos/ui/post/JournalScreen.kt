@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -121,17 +122,156 @@ fun JournalScreen(
         JournalViewModel(targetPubkey, accountSession = accountSession)
     },
 ) {
-    val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
     val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
-    // 種類のフィルターと人の選択は別々に開閉する。人の選択は使うときだけ開けばよいので、初めは閉じておく。
-    var showKindFilter by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(true) }
-    var showMemberBar by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
+    val chrome = rememberJournalChromeState(accountKey, targetPubkey)
+    val isUserJournal = targetPubkey != null
+    val headerContentColor = MaterialTheme.colorScheme.onBackground
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            Column {
+            AppTopBar(
+                title = {
+                    RelaySelector(
+                        relays = relays,
+                        selectedRelayUrl = selectedRelayUrl,
+                        onRelaySelected = RelayStore::setSelectedMemoRelayUrl,
+                        onOpenRelaySettings = onOpenRelaySettings,
+                    )
+                },
+                navigationIcon = {
+                    if (isUserJournal) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "戻る",
+                                tint = headerContentColor,
+                            )
+                        }
+                    } else if (ownPubkey != null) {
+                        IconButton(onClick = { onUserClick(ownPubkey) }) {
+                            AvatarCircle(
+                                pubkey = ownPubkey,
+                                name = ownProfile?.bestName,
+                                pictureUrl = ownProfile?.picture,
+                                size = 34,
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.size(48.dp))
+                    }
+                },
+                actions = {
+                    com.nostr.torinos.ui.article.MatometrStartButton()
+                    // 日の一覧と月の一覧は、カレンダーの日・月の見出し・ジャーナルタブの再タップで切り替える。
+                    JournalHeaderToggle(
+                        icon = Icons.Default.Groups,
+                        visible = chrome.isMemberBarVisible,
+                        openLabel = "表示する人を開く",
+                        closeLabel = "表示する人を閉じる",
+                        inactiveTint = headerContentColor,
+                        onToggle = chrome::toggleMemberBar,
+                    )
+                    JournalHeaderToggle(
+                        icon = Icons.Default.FilterList,
+                        visible = chrome.isKindFilterVisible,
+                        openLabel = "フィルターを開く",
+                        closeLabel = "フィルターを閉じる",
+                        inactiveTint = headerContentColor,
+                        onToggle = chrome::toggleKindFilter,
+                    )
+                },
+            )
+            com.nostr.torinos.ui.article.MatometrSelectionBar()
+            }
+        },
+    ) { padding ->
+        JournalBody(
+            viewModel = viewModel,
+            chrome = chrome,
+            snackbarHostState = snackbarHostState,
+            accountKey = accountKey,
+            targetPubkey = targetPubkey,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            toggleCalendarRequest = toggleCalendarRequest,
+            onFooterHiddenChange = onFooterHiddenChange,
+            onOpenThread = onOpenThread,
+            onReply = onReply,
+            onUserClick = onUserClick,
+            ownPubkey = ownPubkey,
+            onOpenRelaySettings = onOpenRelaySettings,
+        )
+    }
+}
+
+/** 一覧が先頭にあるか。[JournalBody] が中身を差し替え、外側の nested scroll が毎回たずねる。 */
+internal class JournalListAtTop {
+    var provider: () -> Boolean = { true }
+    fun get(): Boolean = provider()
+}
+
+/** 横スワイプで日付・月を移る範囲。 */
+internal enum class JournalSwipeArea {
+    /** カレンダーと一覧の全体。 */
+    Whole,
+
+    /** カレンダーだけ。一覧の上の横スワイプは外側（ドロワーなど）へ渡す。 */
+    Calendar,
+}
+
+/**
+ * ジャーナルの上のバーを除いた中身（カレンダー・種類チップ・人の選択・一覧）。
+ * ジャーナルのタブとプロフィールで使う。[chrome]は上のバーの開閉ボタンと共有する。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun JournalBody(
+    viewModel: JournalViewModel,
+    chrome: JournalChromeState,
+    snackbarHostState: SnackbarHostState,
+    accountKey: String?,
+    targetPubkey: String?,
+    modifier: Modifier = Modifier,
+    toggleCalendarRequest: Int = 0,
+    onFooterHiddenChange: (Boolean) -> Unit = {},
+    onOpenThread: (eventId: String) -> Unit = {},
+    onReply: ((event: NostrEvent, preview: String) -> Unit)? = null,
+    onUserClick: (pubkey: String) -> Unit = {},
+    ownPubkey: String? = null,
+    onOpenRelaySettings: () -> Unit = {},
+    /** false なら人の選択（メンバーバー・追加シート）を出さない。 */
+    showMemberControls: Boolean = true,
+    /** true なら一覧の見出しの右にリレーの切り替えボタンを出す（上のバーにリレーの切り替えがない画面向け）。 */
+    showRelaySelector: Boolean = false,
+    swipeArea: JournalSwipeArea = JournalSwipeArea.Whole,
+    /** 一覧が先頭にあるかを外側（プロフィールのヘッダーを畳む nested scroll）へ渡す。 */
+    listAtTop: JournalListAtTop? = null,
+    /** 一覧が空のときに、空の案内の下へ足す一文。 */
+    emptyHint: String? = null,
+    /** 一覧が空と分かったら月全体のカレンダーを出す（ジャーナルのタブ）。プロフィールでは週のままにする。 */
+    expandCalendarWhenEmpty: Boolean = true,
+    /** true になったらカレンダーを週に畳む（プロフィールのヘッダーを畳み切ったとき）。 */
+    collapseCalendarRequest: Boolean = false,
+    /**
+     * 上へ戻したとき・先頭で引っ張ったときに、スクロールで畳んだカレンダー・チップを広げるか（ジャーナルのタブ）。
+     * false なら、下へ読み進めたときに畳むだけで、スクロールでは戻さない（プロフィール）。
+     * そのときチップは[collapseCalendarRequest]が false に戻ったとき（ヘッダーを広げたとき）に出し直す。
+     */
+    expandOnScroll: Boolean = true,
+) {
+    val isUserJournal = targetPubkey != null
+    val state by viewModel.state.collectAsState()
+    val relays by RelayStore.relays.collectAsState(initial = emptyList())
+    val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
     var selectedKindNames by rememberSaveable(accountKey, targetPubkey) {
         mutableStateOf(emptyList<String>())
     }
-    val isUserJournal = targetPubkey != null
     val availableKinds = remember { availableJournalKinds() }
     var showMemberSheet by remember { mutableStateOf(false) }
     val explicitlySelectedKinds = remember(selectedKindNames, availableKinds) {
@@ -146,11 +286,7 @@ fun JournalScreen(
     LaunchedEffect(isListLoading) {
         if (!isListLoading) pullRefreshRequested = false
     }
-    // 開いたときは選択週だけに畳んでおき、一覧を広く見せる。
-    var calendarCollapsed by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(true) }
-    // スクロールで畳んだか。開いた直後の畳んだ状態ではフッターを隠さず、スクロールで畳んだときだけ一緒に隠す。
-    var collapsedByScroll by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
-    val footerHidden = calendarCollapsed && collapsedByScroll
+    val footerHidden = chrome.footerHidden
     val currentOnFooterHiddenChange by rememberUpdatedState(onFooterHiddenChange)
     LaunchedEffect(footerHidden) { currentOnFooterHiddenChange(footerHidden) }
     DisposableEffect(Unit) { onDispose { currentOnFooterHiddenChange(false) } }
@@ -162,20 +298,17 @@ fun JournalScreen(
     val pendingOpenScroll = remember { booleanArrayOf(false) }
     // 日表示で先頭に見えていた行と、その行の中のずれ。
     var dayViewAnchor by remember(accountKey, targetPubkey) { mutableStateOf<JournalDayViewAnchor?>(null) }
-    // フィルターはスクロールで畳んだときだけカレンダー・フッターと一緒に隠す。開いた直後の畳んだ状態では出しておく。
-    val isKindFilterVisible = showKindFilter && !footerHidden
-    val isMemberBarVisible = showMemberBar && !footerHidden
+    val isKindFilterVisible = chrome.isKindFilterVisible
+    val isMemberBarVisible = showMemberControls && chrome.isMemberBarVisible
     val collapseThresholdPx = with(LocalDensity.current) { JournalCalendarCollapseThreshold.toPx() }
-    val calendarCollapseConnection = remember(journalListState, accountKey, targetPubkey, collapseThresholdPx) {
+    val calendarCollapseConnection = remember(journalListState, chrome, collapseThresholdPx, expandOnScroll) {
         JournalCalendarCollapseConnection(
             listState = journalListState,
             thresholdPx = collapseThresholdPx,
-            isCalendarCollapsed = { calendarCollapsed },
-            isHiddenByScroll = { calendarCollapsed && collapsedByScroll },
-            setCollapsed = {
-                calendarCollapsed = it
-                collapsedByScroll = it
-            },
+            // 戻さないときは「広げられるものはない」として扱う（上へ戻す・先頭で引っ張るが効かない）。
+            isCalendarCollapsed = { expandOnScroll && chrome.calendarCollapsed },
+            isHiddenByScroll = { chrome.footerHidden },
+            setCollapsed = chrome::collapseByScroll,
         )
     }
 
@@ -255,7 +388,14 @@ fun JournalScreen(
     // 取得中も一覧は空なので、取得を終えて空だと分かってから広げる（開いた直後に畳んだ状態を崩さない）。
     val isConfirmedEmpty = visibleEntries.isEmpty() && !isListLoading
     LaunchedEffect(isConfirmedEmpty) {
-        if (isConfirmedEmpty) calendarCollapsed = false
+        if (isConfirmedEmpty && expandCalendarWhenEmpty) chrome.calendarCollapsed = false
+    }
+    LaunchedEffect(collapseCalendarRequest) {
+        if (collapseCalendarRequest) {
+            chrome.calendarCollapsed = true
+        } else if (!expandOnScroll) {
+            chrome.showHiddenByScroll()
+        }
     }
 
     LaunchedEffect(state.engagementError) {
@@ -279,86 +419,16 @@ fun JournalScreen(
         viewModel.setKinds(explicitlySelectedKinds)
     }
 
-    val headerContentColor = MaterialTheme.colorScheme.onBackground
-
-    Scaffold(
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Column {
-            AppTopBar(
-                title = {
-                    RelaySelector(
-                        relays = relays,
-                        selectedRelayUrl = selectedRelayUrl,
-                        onRelaySelected = RelayStore::setSelectedMemoRelayUrl,
-                        onOpenRelaySettings = onOpenRelaySettings,
-                    )
-                },
-                navigationIcon = {
-                    if (isUserJournal) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "戻る",
-                                tint = headerContentColor,
-                            )
-                        }
-                    } else if (ownPubkey != null) {
-                        IconButton(onClick = { onUserClick(ownPubkey) }) {
-                            AvatarCircle(
-                                pubkey = ownPubkey,
-                                name = ownProfile?.bestName,
-                                pictureUrl = ownProfile?.picture,
-                                size = 34,
-                            )
-                        }
-                    } else {
-                        Box(modifier = Modifier.size(48.dp))
-                    }
-                },
-                actions = {
-                    com.nostr.torinos.ui.article.MatometrStartButton()
-                    // 日の一覧と月の一覧は、カレンダーの日・月の見出し・ジャーナルタブの再タップで切り替える。
-                    JournalHeaderToggle(
-                        icon = Icons.Default.Groups,
-                        visible = isMemberBarVisible,
-                        openLabel = "表示する人を開く",
-                        closeLabel = "表示する人を閉じる",
-                        inactiveTint = headerContentColor,
-                        onToggle = {
-                            showMemberBar = !isMemberBarVisible
-                            // スクロールで隠れているときは、隠したのをやめて出す（カレンダーは畳んだまま）。
-                            if (showMemberBar) collapsedByScroll = false
-                        },
-                    )
-                    JournalHeaderToggle(
-                        icon = Icons.Default.FilterList,
-                        visible = isKindFilterVisible,
-                        openLabel = "フィルターを開く",
-                        closeLabel = "フィルターを閉じる",
-                        inactiveTint = headerContentColor,
-                        onToggle = {
-                            showKindFilter = !isKindFilterVisible
-                            if (showKindFilter) collapsedByScroll = false
-                        },
-                    )
-                },
-            )
-            com.nostr.torinos.ui.article.MatometrSelectionBar()
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .journalHorizontalSwipe(
-                    canGoNext = if (state.isDateSelected) state.canGoNextDate else state.canGoNextMonth,
-                    onPrevious = if (state.isDateSelected) viewModel::previousDate else viewModel::previousMonth,
-                    onNext = if (state.isDateSelected) viewModel::nextDate else viewModel::nextMonth,
-                ),
-        ) {
+    val horizontalSwipe = Modifier.journalHorizontalSwipe(
+        canGoNext = if (state.isDateSelected) state.canGoNextDate else state.canGoNextMonth,
+        onPrevious = if (state.isDateSelected) viewModel::previousDate else viewModel::previousMonth,
+        onNext = if (state.isDateSelected) viewModel::nextDate else viewModel::nextMonth,
+    )
+    Column(
+        modifier = modifier.then(if (swipeArea == JournalSwipeArea.Whole) horizontalSwipe else Modifier),
+    ) {
+        // 横スワイプをカレンダーだけで受けるときは、一覧の上の横スワイプを外側（ドロワーなど）へ渡す。
+        Column(modifier = if (swipeArea == JournalSwipeArea.Calendar) horizontalSwipe else Modifier) {
             JournalCalendarHeader(
                 state = state,
                 onPreviousMonth = viewModel::previousMonth,
@@ -368,143 +438,164 @@ fun JournalScreen(
             // 日を選んでいないときもカレンダーは出したままにし、押した日の一覧へ切り替えられるようにする。
             JournalCalendarGrid(
                 state = state,
-                collapsed = calendarCollapsed,
+                collapsed = chrome.calendarCollapsed,
                 onSelectDate = viewModel::toggleDate,
-                onExpand = { calendarCollapsed = false },
+                onExpand = { chrome.calendarCollapsed = false },
             )
-            AnimatedVisibility(
-                visible = isKindFilterVisible,
-                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-            ) {
-                JournalFilterHeader(
-                    kinds = JournalActivityKind.entries.filter { it in availableKinds },
-                    selectedKinds = explicitlySelectedKinds,
-                    defaultKinds = defaultJournalKinds(),
-                    counts = state.kindCounts,
-                    onToggle = { kind ->
-                        val nextKinds = if (kind in explicitlySelectedKinds) {
-                            explicitlySelectedKinds - kind
-                        } else {
-                            explicitlySelectedKinds + kind
-                        }
-                        selectedKindNames = nextKinds.sortedBy { it.ordinal }.map { it.name }
-                    },
-                )
-            }
-            AnimatedVisibility(
-                visible = isMemberBarVisible,
-                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-            ) {
-                // 先頭（自分、または開いた人）は外せない。他人のジャーナルで足した人は保存しない。
-                JournalMemberBar(
-                    members = state.members,
-                    selectedMembers = state.selectedMembers,
-                    profiles = state.profiles,
-                    removablePubkey = { it != state.members.firstOrNull() },
-                    canAdd = state.canAddMember,
-                    onToggle = viewModel::toggleMemberSelection,
-                    onRemove = viewModel::removeMember,
-                    onAdd = { showMemberSheet = true },
-                )
-            }
-            HorizontalDivider()
-            val scope = rememberCoroutineScope()
-            JournalSelectionHeading(
-                state = state,
-                isPullRefreshing = isPullRefreshing,
-                canScrollUp = journalListState.canScrollBackward,
-                canScrollDown = journalListState.canScrollForward,
-                onGoToToday = viewModel::goToToday,
-                onScrollToTop = { scope.launch { journalListState.scrollToItem(0) } },
-                onScrollToBottom = {
-                    scope.launch { journalListState.scrollToItem(visibleEntries.lastIndex.coerceAtLeast(0)) }
+        }
+        AnimatedVisibility(
+            visible = isKindFilterVisible,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            JournalFilterHeader(
+                kinds = JournalActivityKind.entries.filter { it in availableKinds },
+                selectedKinds = explicitlySelectedKinds,
+                defaultKinds = defaultJournalKinds(),
+                counts = state.kindCounts,
+                onToggle = { kind ->
+                    val nextKinds = if (kind in explicitlySelectedKinds) {
+                        explicitlySelectedKinds - kind
+                    } else {
+                        explicitlySelectedKinds + kind
+                    }
+                    selectedKindNames = nextKinds.sortedBy { it.ordinal }.map { it.name }
                 },
             )
-            val journalContent: @Composable BoxScope.() -> Unit = {
-                when (
-                    journalListContent(
-                        isLoading = state.isLoading,
-                        isBackfilling = state.isBackfilling,
-                        isDateSelected = state.isDateSelected,
-                        hasEntries = visibleEntries.isNotEmpty(),
-                        hasError = state.error != null,
-                        isPullRefreshing = isPullRefreshing,
+        }
+        AnimatedVisibility(
+            visible = isMemberBarVisible,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            // 先頭（自分、または開いた人）は外せない。他人のジャーナルで足した人は保存しない。
+            JournalMemberBar(
+                members = state.members,
+                selectedMembers = state.selectedMembers,
+                profiles = state.profiles,
+                removablePubkey = { it != state.members.firstOrNull() },
+                canAdd = state.canAddMember,
+                onToggle = viewModel::toggleMemberSelection,
+                onRemove = viewModel::removeMember,
+                onAdd = { showMemberSheet = true },
+            )
+        }
+        HorizontalDivider()
+        val scope = rememberCoroutineScope()
+        JournalSelectionHeading(
+            state = state,
+            isPullRefreshing = isPullRefreshing,
+            canScrollUp = journalListState.canScrollBackward,
+            canScrollDown = journalListState.canScrollForward,
+            onGoToToday = viewModel::goToToday,
+            onScrollToTop = { scope.launch { journalListState.scrollToItem(0) } },
+            onScrollToBottom = {
+                scope.launch { journalListState.scrollToItem(visibleEntries.lastIndex.coerceAtLeast(0)) }
+            },
+            trailing = if (showRelaySelector) {
+                {
+                    RelayMenuButton(
+                        relays = relays,
+                        selectedRelayUrl = selectedRelayUrl,
+                        onRelaySelected = RelayStore::setSelectedMemoRelayUrl,
+                        onOpenRelaySettings = onOpenRelaySettings,
+                        menuDescription = "ジャーナルを取るリレー",
                     )
-                ) {
-                    // 行は投稿カードと同じなので、フィードと同じスケルトンにする。
-                    JournalListContent.Loading -> NoteSkeletonList(
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    JournalListContent.Error -> JournalMessage(
-                        text = state.error.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    JournalListContent.Empty -> JournalMessage(
-                        text = when {
-                            JournalActivityKind.ReceivedLike in state.kinds -> "被いいねされた投稿はありません"
-                            state.isDateSelected -> "この日の投稿はありません"
-                            else -> "この月の投稿はありません"
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    JournalListContent.Entries -> {
-                        if (pendingOpenScroll[0] && !state.isDateSelected) {
-                            state.monthOpenScrollIndex()?.let { index ->
-                                journalListState.requestScrollToItem(index)
-                                pendingOpenScroll[0] = false
-                            }
+                }
+            } else {
+                null
+            },
+        )
+        val listContent = journalListContent(
+            isLoading = state.isLoading,
+            isBackfilling = state.isBackfilling,
+            isDateSelected = state.isDateSelected,
+            hasEntries = visibleEntries.isNotEmpty(),
+            hasError = state.error != null,
+            isPullRefreshing = isPullRefreshing,
+        )
+        // 一覧以外（スケルトン・空・エラー）は動かないので先頭とみなす。一覧の状態は前の位置を残していることがある。
+        if (listAtTop != null) {
+            val currentListContent by rememberUpdatedState(listContent)
+            SideEffect {
+                listAtTop.provider = {
+                    currentListContent != JournalListContent.Entries || !journalListState.canScrollBackward
+                }
+            }
+        }
+        val journalContent: @Composable BoxScope.() -> Unit = {
+            when (listContent) {
+                // 行は投稿カードと同じなので、フィードと同じスケルトンにする。
+                JournalListContent.Loading -> NoteSkeletonList(
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.fillMaxSize(),
+                )
+                JournalListContent.Error -> JournalMessage(
+                    text = state.error.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                JournalListContent.Empty -> JournalMessage(
+                    text = when {
+                        JournalActivityKind.ReceivedLike in state.kinds -> "被いいねされた投稿はありません"
+                        state.isDateSelected -> "この日の投稿はありません"
+                        else -> "この月の投稿はありません"
+                    } + emptyHint?.let { "\n$it" }.orEmpty(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                JournalListContent.Entries -> {
+                    if (pendingOpenScroll[0] && !state.isDateSelected) {
+                        state.monthOpenScrollIndex()?.let { index ->
+                            journalListState.requestScrollToItem(index)
+                            pendingOpenScroll[0] = false
                         }
-                        LazyColumn(
-                            state = journalListState,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(
-                                items = visibleEntries,
-                                key = { entry -> JournalNoteKeyPrefix + entry.event.id },
-                                contentType = { "note" },
-                            ) { entry ->
-                                JournalEntryRow(
-                                    entry = entry,
-                                    state = state,
-                                    viewModel = viewModel,
-                                    ownPubkey = ownPubkey,
-                                    onOpenThread = onOpenThread,
-                                    onReply = onReply,
-                                    onUserClick = onUserClick,
-                                )
-                                HorizontalDivider()
-                            }
+                    }
+                    LazyColumn(
+                        state = journalListState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(
+                            items = visibleEntries,
+                            key = { entry -> JournalNoteKeyPrefix + entry.event.id },
+                            contentType = { "note" },
+                        ) { entry ->
+                            JournalEntryRow(
+                                entry = entry,
+                                state = state,
+                                viewModel = viewModel,
+                                ownPubkey = ownPubkey,
+                                onOpenThread = onOpenThread,
+                                onReply = onReply,
+                                onUserClick = onUserClick,
+                            )
+                            HorizontalDivider()
                         }
                     }
                 }
             }
-            // ブラウザではプルで更新が動かないため、Web 版では付けない。
-            // 折りたたみはプルで更新より外側で受け、畳まれている間の引っ張りは展開に使う。
-            val contentModifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(calendarCollapseConnection)
-            if (isWebPlatform) {
-                Box(modifier = contentModifier, content = journalContent)
-            } else {
-                PullToRefreshBox(
-                    isRefreshing = isPullRefreshing,
-                    onRefresh = {
-                        if (!state.isLoading) {
-                            pullRefreshRequested = true
-                            viewModel.refresh()
-                        }
-                    },
-                    modifier = contentModifier,
-                    content = journalContent,
-                )
-            }
+        }
+        // ブラウザではプルで更新が動かないため、Web 版では付けない。
+        // 折りたたみはプルで更新より外側で受け、畳まれている間の引っ張りは展開に使う。
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(calendarCollapseConnection)
+        if (isWebPlatform) {
+            Box(modifier = contentModifier, content = journalContent)
+        } else {
+            PullToRefreshBox(
+                isRefreshing = isPullRefreshing,
+                onRefresh = {
+                    if (!state.isLoading) {
+                        pullRefreshRequested = true
+                        viewModel.refresh()
+                    }
+                },
+                modifier = contentModifier,
+                content = journalContent,
+            )
         }
     }
 
-    if (showMemberSheet) {
+    if (showMemberControls && showMemberSheet) {
         JournalMemberSheet(
             candidates = state.memberCandidates,
             members = state.members,
@@ -633,6 +724,8 @@ private fun JournalSelectionHeading(
     onGoToToday: () -> Unit,
     onScrollToTop: () -> Unit,
     onScrollToBottom: () -> Unit,
+    /** 見出しの右端（上下の移動ボタンの前）に置くもの。 */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     // 月一覧では真上に月の見出しがあるため、ここでは繰り返さない。
     val title = if (state.isDateSelected) journalDayTitle(state.selectedDate) else "この月"
@@ -669,6 +762,7 @@ private fun JournalSelectionHeading(
                 Text("今日")
             }
         }
+        trailing?.invoke()
         // 1画面に収まるときは出さない。端にいる側は押しても動かないため薄くする。
         if (canScrollUp || canScrollDown) {
             JournalJumpButton(

@@ -66,6 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.sample
@@ -104,6 +105,11 @@ internal class JournalController(
     private val memberStorage: JournalMemberStorage = JournalMemberStorage.Local,
     private val interactionSource: JournalInteractionSource = NostrJournalInteractionSource(),
     initialDateSelected: Boolean = false,
+    /**
+     * 開いた月（今月）を取り終えて空だったら、一度だけ、最後に書いた月へ移る（プロフィール用）。
+     * 月初に開くたびに空の月が出ないようにする。取り終えなかったときは空と決めつけず、移らない。
+     */
+    private val openLatestActiveMonthWhenEmpty: Boolean = false,
 ) {
     private val isSelf = targetPubkey == null
     private val ownPubkey = accountSession?.signer?.pubkey
@@ -139,6 +145,8 @@ internal class JournalController(
     private var visibleNoteIds: Set<String> = emptySet()
     private val loadedEngagementNoteIds = mutableSetOf<String>()
     private val watchedPubkeys = mutableSetOf<String>()
+    /** ほかのリレーへ問い合わせ中の参照先。同じものを重ねて聞かない。 */
+    private val referencesFetchingElsewhere = mutableSetOf<String>()
     private var nextEngagementOperationId = 0L
 
     private data class LoadToken(val generation: Long, val month: LocalDate)
@@ -149,6 +157,7 @@ internal class JournalController(
     private fun log(message: () -> String) = journalTraceLog { "$logTag ${message()}" }
 
     init {
+        if (openLatestActiveMonthWhenEmpty) launcher.launch { openLatestActiveMonthIfEmpty() }
         val own = ownPubkey
         if (!hasLoadedMembers && own != null) {
             launcher.launch {
@@ -174,6 +183,40 @@ internal class JournalController(
     }
 
     fun consumeEngagementError() = update { it.copy(engagementError = null) }
+
+    private suspend fun openLatestActiveMonthIfEmpty() {
+        val today = clock.today()
+        val thisMonth = today.monthStart()
+        // 今月の最初の読み込みが落ち着くのを待つ。その前に別の月へ移ったら何もしない。
+        // 落ち着いた時点で取り終えていなければ移らない（後で取り直しが終わったときに急に飛ばない）。
+        val opened = store.state.first { state ->
+            state.selectedMonth != thisMonth || state.isDateSelected ||
+                (hasConfiguredRelayUrl && !state.isLoading && !state.isBackfilling)
+        }
+        if (opened.selectedMonth != thisMonth || opened.isDateSelected || opened.visibleEntries.isNotEmpty()) return
+        if (!opened.coverage.hasLoadedMonth(thisMonth, opened.kinds, today, opened.fetchMembers)) return
+        val members = opened.fetchMembers
+        val request = JournalFetchPlanner.latestBefore(
+            kinds = opened.kinds,
+            members = members,
+            relayUrl = relayUrl,
+            until = clock.startOfDay(thisMonth) - 1,
+        ) ?: return
+        val generation = monthGeneration
+        val result = eventSource.fetch(request)
+        val classifyMembers = JournalMembers(members)
+        val latest = result.events
+            .filter { event ->
+                JournalActivityClassifier.classify(event, classifyMembers).values.any { roles -> roles.any { it in opened.kinds } }
+            }
+            .maxByOrNull { it.createdAt }
+            ?: return
+        // 探している間に利用者が月や日を動かしたら、そちらを優先する。
+        if (generation != monthGeneration || store.value.selectedMonth != thisMonth) return
+        val date = clock.dateOf(latest.createdAt)
+        log { "openLatestActiveMonth empty=$thisMonth -> $date" }
+        loadMonth(date.monthStart(), selectedDate = date)
+    }
 
     /** 画面で明示的に選んだ種類。空なら既定の種類を表示する。 */
     fun setKinds(selected: Set<JournalActivityKind>) {
@@ -986,7 +1029,7 @@ internal class JournalController(
         if (inTimeline.isNotEmpty()) {
             update { it.copy(referencedEvents = it.referencedEvents + inTimeline.associateBy(NostrEvent::id)) }
         }
-        val missing = ids - inTimeline.mapTo(mutableSetOf(), NostrEvent::id)
+        val missing = ids - inTimeline.mapTo(mutableSetOf(), NostrEvent::id) - referencesFetchingElsewhere
         val fetched = mutableListOf<NostrEvent>()
         if (missing.isNotEmpty()) {
             try {
@@ -999,6 +1042,7 @@ internal class JournalController(
             if (fetched.isNotEmpty()) {
                 update { it.copy(referencedEvents = it.referencedEvents + fetched.associateBy(NostrEvent::id)) }
             }
+            fetchReferencesElsewhere(missing - fetched.mapTo(mutableSetOf(), NostrEvent::id))
         }
         if (ids.isNotEmpty()) {
             log {
@@ -1007,6 +1051,35 @@ internal class JournalController(
             }
         }
         watchProfiles(events.mapTo(mutableSetOf()) { it.pubkey } + (inTimeline + fetched).map { it.pubkey })
+    }
+
+    /**
+     * 選択中のリレーになかった参照先を、ほかのリレーへ裏で問い合わせる。一覧を出すのは待たせない
+     * （遅いリレーの答えを待って月の一覧が数秒出ないことがあった）。届いたものから行のプレビューを埋める。
+     * 月を移っても続ける（参照先は中身が変わらないので、戻ったときにも使える）。
+     */
+    private fun fetchReferencesElsewhere(ids: Set<String>) {
+        val asking = ids - referencesFetchingElsewhere
+        if (asking.isEmpty()) return
+        referencesFetchingElsewhere += asking
+        val relay = relayUrl
+        launcher.launch {
+            val found = mutableListOf<NostrEvent>()
+            try {
+                referenceSource.fetchElsewhere(asking, relay) { event ->
+                    found += event
+                    update { it.copy(referencedEvents = it.referencedEvents + (event.id to event)) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // 見つからなかったものは行の側で「読み込み中」のまま。
+            } finally {
+                referencesFetchingElsewhere -= asking
+            }
+            log { "references elsewhere asked=${asking.size} found=${found.size}" }
+            if (found.isNotEmpty()) watchProfiles(found.mapTo(mutableSetOf()) { it.pubkey })
+        }
     }
 
     /** 監視中の人のプロフィールがそろうのを[REVEAL_PROFILE_WAIT_MS]まで待つ。取得はその後も続く。 */

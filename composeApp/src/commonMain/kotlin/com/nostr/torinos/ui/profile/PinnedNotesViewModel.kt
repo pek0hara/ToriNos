@@ -2,7 +2,6 @@ package com.nostr.torinos.ui.profile
 
 import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.model.NostrEvent
-import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.EventByIdFetcher
 import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.network.TargetEventFetcher
@@ -15,12 +14,6 @@ import com.nostr.torinos.pin.pinnedNotesForDisplay
 import com.nostr.torinos.pin.resolvePinnedNotes
 import com.nostr.torinos.pin.streamNewestPinList
 import com.nostr.torinos.ui.SafeViewModel
-import com.nostr.torinos.ui.search.RepositorySearchGateway
-import com.nostr.torinos.ui.search.SearchConfig
-import com.nostr.torinos.ui.search.SearchEngagement
-import com.nostr.torinos.ui.search.SearchResultEnricher
-import androidx.lifecycle.viewModelScope
-import kotlin.time.Clock
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -36,17 +29,15 @@ import kotlinx.coroutines.flow.map
 internal data class PinnedNotesUiState(
     /** 表示順（最後に固定したものが先）。 */
     val events: List<NostrEvent> = emptyList(),
-    val profiles: Map<String, NostrProfile> = emptyMap(),
-    val engagements: Map<String, SearchEngagement> = emptyMap(),
     /** 出せないと分かった固定（自分のプロフィールで解除を出す）。 */
     val unusableIds: List<String> = emptyList(),
 )
 
 /**
- * プロフィールの「投稿」タブの先頭に出す固定した投稿（docs/pinned-notes-design.md「プロフィール」）。
+ * プロフィールのヘッダーに出す固定した投稿（docs/pinned-notes-design.md「プロフィール」、docs/profile-journal-design.md D5）。
  *
  * 自分のプロフィールは [com.nostr.torinos.pin.PinnedNotesStore] の値を、ほかの人はその人の kind 10001 を使う。
- * 投稿本体は id でまとめて取り、返信数・リアクションは検索結果と同じ仕組みで取る。
+ * 投稿本体は id でまとめて取る。ヘッダーでは本文のプレビューだけを出すので、返信数・リアクション・作者のプロフィールは取らない。
  */
 internal class PinnedNotesViewModel(
     private val pubkey: String,
@@ -69,17 +60,6 @@ internal class PinnedNotesViewModel(
     private var listFromRelay = false
     private var serial = 0
 
-    private val enricher = SearchResultEnricher(
-        scope = viewModelScope,
-        gateway = RepositorySearchGateway,
-        config = SearchConfig(),
-        nowEpochSeconds = { Clock.System.now().epochSeconds },
-        nextSubscriptionId = { "pin-${pubkey.take(8)}-${++serial}" },
-        onChanged = ::publish,
-        sessionId = accountSession?.sessionId,
-        ownPubkey = accountSession?.pubkey,
-    )
-
     /** 取得中に届いた投稿。受け取りは別スレッドから来るので、画面のスレッドで1件ずつ取り込む。 */
     private val arrivals = Channel<Arrival>(Channel.UNLIMITED)
 
@@ -98,11 +78,9 @@ internal class PinnedNotesViewModel(
                 cached.events.forEach { event ->
                     if (event.pubkey != pubkey || event.kind != 1 || event.id in found) return@forEach
                     found[event.id] = event
-                    enricher.onPostAdded(event)
                 }
                 // リストはリレーから取れていなければキャッシュの版を使う。自分のリストはストアが端末に持っている。
                 if (!isOwn && !listFromRelay) applyList(cached.ids)
-                enricher.resume()
                 publish()
             }
             for (arrival in arrivals) accept(arrival)
@@ -131,10 +109,6 @@ internal class PinnedNotesViewModel(
         if (!isOwn || ids.isEmpty()) return
         launch { store.change(PinChange.Unpin(ids)) }
     }
-
-    fun onVisible() = enricher.resume()
-
-    fun onHidden() = enricher.stop()
 
     private fun pinnedIds(): Flow<List<String>> {
         val store = accountSession?.pinnedNotes
@@ -167,11 +141,6 @@ internal class PinnedNotesViewModel(
             is Arrival.Note -> arrival.event
         }
         if (event.id !in found) found[event.id] = event
-        if (event.pubkey == pubkey && event.kind == 1) {
-            // キャッシュから出した投稿も、ここで返信数・リアクションを取り始める（重ねて頼んでも1回だけ）。
-            enricher.onPostAdded(event)
-            enricher.resume()
-        }
         publish()
         saveCache()
     }
@@ -187,14 +156,7 @@ internal class PinnedNotesViewModel(
         val resolution = resolvePinnedNotes(displayIds, found, confirmedMissing, pubkey)
         _state.value = PinnedNotesUiState(
             events = resolution.events,
-            profiles = enricher.currentProfiles,
-            engagements = enricher.engagementSnapshot(),
             unusableIds = if (isOwn) resolution.unusableIds else emptyList(),
         )
-    }
-
-    override fun onCleared() {
-        enricher.stop()
-        super.onCleared()
     }
 }

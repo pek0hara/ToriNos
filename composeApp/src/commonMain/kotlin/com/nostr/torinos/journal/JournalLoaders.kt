@@ -126,12 +126,19 @@ internal class NostrJournalEngagementSource(
 }
 
 /** 行の表示に必要な参照先（返信の親・引用・アクティビティの対象）をIDで取得する。 */
-internal fun interface JournalReferenceSource {
+internal interface JournalReferenceSource {
+    /** [relayUrl]だけに問い合わせる（null なら有効な全リレー）。 */
     suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit)
+
+    /**
+     * [relayUrl]になかったものを、ほかの有効なリレーに問い合わせる。[relayUrl]が null なら[fetch]が全リレーに聞いているので何もしない。
+     * 遅いリレーの答えまで待つことがあるので、一覧を出すのは待たせない（呼ぶ側で裏で動かす）。
+     */
+    suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) = Unit
 }
 
 /**
- * 参照先はまず指定のリレーに問い合わせ、見つからなかったIDだけをほかの有効なリレーへ問い合わせる。
+ * 参照先はまず指定のリレーに問い合わせ（[fetch]）、見つからなかったIDだけをほかの有効なリレーへ問い合わせる（[fetchElsewhere]）。
  * ジャーナルの参照先はほとんどが指定のリレーにあるため、最初から全リレーへ送ると大半が無駄になる。
  * 指定がなければ有効な全リレーへ1回で問い合わせる。
  */
@@ -143,19 +150,14 @@ internal class NostrJournalReferenceSource(
 ) : JournalReferenceSource {
     override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
         if (ids.isEmpty()) return
-        if (relayUrl == null) {
-            fetchChunked(ids, RelayTarget.AllEnabled, onEvent)
-            return
-        }
-        val remaining = ids.toMutableSet()
-        fetchChunked(ids, RelayTarget.Single(relayUrl)) { event ->
-            remaining -= event.id
-            onEvent(event)
-        }
-        if (remaining.isEmpty()) return
+        fetchChunked(ids, relayUrl?.let(RelayTarget::Single) ?: RelayTarget.AllEnabled, onEvent)
+    }
+
+    override suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
+        if (ids.isEmpty() || relayUrl == null) return
         val others = enabledRelayUrls().filterTo(linkedSetOf()) { it != relayUrl }
         if (others.isEmpty()) return
-        fetchChunked(remaining, RelayTarget.Explicit(others), onEvent)
+        fetchChunked(ids, RelayTarget.Explicit(others), onEvent)
     }
 
     private suspend fun fetchChunked(ids: Set<String>, target: RelayTarget, onEvent: (NostrEvent) -> Unit) {

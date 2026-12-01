@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,7 +60,6 @@ fun RelaySelector(
     showSelectedRelayUrl: Boolean = true,
     menuDescription: String? = null,
 ) {
-    val relayConnectionStates by NostrRepository.relayConnectionStates.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     val providedRelayName = selectedRelayName?.trim()?.takeIf(String::isNotEmpty)
     var fetchedRelayName by remember(selectedRelayUrl) { mutableStateOf<String?>(null) }
@@ -70,17 +71,6 @@ fun RelaySelector(
             ?.takeIf(String::isNotEmpty)
     }
 
-    // 開いたときに一覧のリレー名を引く(キャッシュがあればすぐ返る)。
-    var menuRelayInfo by remember { mutableStateOf<Map<String, RelayInformation>>(emptyMap()) }
-    LaunchedEffect(expanded, relays) {
-        if (!expanded) return@LaunchedEffect
-        relays.distinct().filter { it !in menuRelayInfo }.forEach { url ->
-            launch {
-                RelayInformationRepository.fetch(url).getOrNull()
-                    ?.let { menuRelayInfo = menuRelayInfo + (url to it) }
-            }
-        }
-    }
 
     Box(modifier = modifier) {
         Row(
@@ -124,55 +114,125 @@ fun RelaySelector(
             }
         }
 
-        HeaderDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            menuDescription?.let {
-                Text(
-                    it,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (relays.isEmpty()) {
-                Text(
-                    "リレーがありません",
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            relays.distinct().forEach { url ->
-                val state = relayConnectionStates[url] ?: RelayConnectionState.Disconnected
-                val host = url.relayDisplayName()
-                // チャットの切り替えと同じ形: リレー名(NIP-11)と、違えばホストの2行。
-                val information = menuRelayInfo[url]
-                val name = information?.name?.trim()?.takeIf(String::isNotEmpty) ?: host
-                HeaderDropdownMenuItem(
-                    label = name,
-                    supportingText = host.takeIf { it != name },
-                    selected = url == selectedRelayUrl,
-                    leadingIcon = { RelayMenuIcon(name, relayIconUrl(url, information?.icon), state) },
-                    onClick = {
-                        expanded = false
-                        onRelaySelected(url)
-                    },
-                )
-            }
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.outlineVariant,
+        RelaySelectorMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            relays = relays,
+            selectedRelayUrl = selectedRelayUrl,
+            onRelaySelected = onRelaySelected,
+            onOpenRelaySettings = onOpenRelaySettings,
+            menuDescription = menuDescription,
+        )
+    }
+}
+
+
+/**
+ * リレーを選ぶボタン（アイコンだけ）。押すと [RelaySelector] と同じ一覧とリレー設定を出す。
+ * リレー名を常に出すほどの場所がないところ（プロフィールのジャーナル）で使う。
+ */
+@Composable
+fun RelayMenuButton(
+    relays: List<String>,
+    selectedRelayUrl: String?,
+    onRelaySelected: (String) -> Unit,
+    onOpenRelaySettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    menuDescription: String? = null,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                Icons.Outlined.Dns,
+                contentDescription = "リレーを切り替え（いま: ${selectedRelayUrl?.relayDisplayName() ?: "未選択"}）",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
+        }
+        RelaySelectorMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            relays = relays,
+            selectedRelayUrl = selectedRelayUrl,
+            onRelaySelected = onRelaySelected,
+            onOpenRelaySettings = onOpenRelaySettings,
+            menuDescription = menuDescription,
+        )
+    }
+}
+
+/** リレーの一覧（選んでいるものに印）と「リレー設定」のプルダウン。 */
+@Composable
+private fun RelaySelectorMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    relays: List<String>,
+    selectedRelayUrl: String?,
+    onRelaySelected: (String) -> Unit,
+    onOpenRelaySettings: () -> Unit,
+    menuDescription: String?,
+) {
+    val relayConnectionStates by NostrRepository.relayConnectionStates.collectAsState()
+    // 開いたときに一覧のリレー名を引く(キャッシュがあればすぐ返る)。
+    var menuRelayInfo by remember { mutableStateOf<Map<String, RelayInformation>>(emptyMap()) }
+    LaunchedEffect(expanded, relays) {
+        if (!expanded) return@LaunchedEffect
+        relays.distinct().filter { it !in menuRelayInfo }.forEach { url ->
+            launch {
+                RelayInformationRepository.fetch(url).getOrNull()
+                    ?.let { menuRelayInfo = menuRelayInfo + (url to it) }
+            }
+        }
+    }
+    HeaderDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        menuDescription?.let {
+            Text(
+                it,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (relays.isEmpty()) {
+            Text(
+                "リレーがありません",
+                modifier = Modifier.padding(16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        relays.distinct().forEach { url ->
+            val state = relayConnectionStates[url] ?: RelayConnectionState.Disconnected
+            val host = url.relayDisplayName()
+            // チャットの切り替えと同じ形: リレー名(NIP-11)と、違えばホストの2行。
+            val information = menuRelayInfo[url]
+            val name = information?.name?.trim()?.takeIf(String::isNotEmpty) ?: host
             HeaderDropdownMenuItem(
-                label = "リレー設定",
-                leadingIcon = {
-                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                },
+                label = name,
+                supportingText = host.takeIf { it != name },
+                selected = url == selectedRelayUrl,
+                leadingIcon = { RelayMenuIcon(name, relayIconUrl(url, information?.icon), state) },
                 onClick = {
-                    expanded = false
-                    onOpenRelaySettings()
+                    onDismiss()
+                    onRelaySelected(url)
                 },
             )
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+        HeaderDropdownMenuItem(
+            label = "リレー設定",
+            leadingIcon = {
+                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+            },
+            onClick = {
+                onDismiss()
+                onOpenRelaySettings()
+            },
+        )
     }
 }
 

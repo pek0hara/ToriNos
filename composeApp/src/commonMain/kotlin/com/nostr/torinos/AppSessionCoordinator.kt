@@ -174,7 +174,6 @@ import kotlin.time.Clock
 /** Buzz コミュニティ内の検索（docs/buzz-search-design.md）。 */
 @Serializable data class BuzzSearchRoute(val relayUrl: String)
 @Serializable data class ProfileRoute(val pubkey: String)
-@Serializable data class UserJournalRoute(val pubkey: String)
 @Serializable data class ArticleRoute(val pubkey: String, val identifier: String)
 @Serializable data class ArticleDraftRoute(val draftId: String)
 @Serializable data class ArticleEditorRoute(val pubkey: String, val identifier: String)
@@ -1040,11 +1039,8 @@ internal fun AppSessionCoordinator(
                                     onOpenReplies = { eventId ->
                                         drawerCoordinator.openThread(drawerDestination, eventId)
                                     },
-                                    onOpenLikes = { eventId ->
-                                        drawerCoordinator.openThread(drawerDestination, eventId, "likes")
-                                    },
-                                    onOpenReposts = { eventId ->
-                                        drawerCoordinator.openThread(drawerDestination, eventId, "reposts")
+                                    onOpenRelaySettings = {
+                                        closeProfileDrawerAndThen { requestRelaySettings() }
                                     },
                                     longBackgroundResetRequest = feedLongBackgroundResetRequest,
                                 )
@@ -1069,19 +1065,11 @@ internal fun AppSessionCoordinator(
                                     onOpenReplies = { eventId ->
                                         drawerCoordinator.openThread(drawerDestination, eventId)
                                     },
-                                    onOpenLikes = { eventId ->
-                                        drawerCoordinator.openThread(drawerDestination, eventId, "likes")
-                                    },
-                                    onOpenReposts = { eventId ->
-                                        drawerCoordinator.openThread(drawerDestination, eventId, "reposts")
-                                    },
-                                    onOpenJournal = {
-                                        closeProfileDrawerAndThen {
-                                            nav.navigate(UserJournalRoute(drawerDestination.pubkey))
-                                        }
-                                    },
                                     onOpenStatusList = {
                                         closeProfileDrawerAndThen { nav.navigate(StatusPageRoute) { launchSingleTop = true } }
+                                    },
+                                    onOpenRelaySettings = {
+                                        closeProfileDrawerAndThen { requestRelaySettings() }
                                     },
                                     longBackgroundResetRequest = feedLongBackgroundResetRequest,
                                 )
@@ -2016,12 +2004,7 @@ internal fun AppSessionCoordinator(
                             onOpenReplies = { eventId ->
                                 nav.navigate(ThreadRoute(eventId))
                             },
-                            onOpenLikes = { eventId ->
-                                nav.navigate(ThreadRoute(eventId, "likes"))
-                            },
-                            onOpenReposts = { eventId ->
-                                nav.navigate(ThreadRoute(eventId, "reposts"))
-                            },
+                            onOpenRelaySettings = { requestRelaySettings() },
                             longBackgroundResetRequest = feedLongBackgroundResetRequest,
                         )
                     }
@@ -2119,36 +2102,9 @@ internal fun AppSessionCoordinator(
                             onOpenReplies = { eventId ->
                                 nav.navigate(ThreadRoute(eventId))
                             },
-                            onOpenLikes = { eventId ->
-                                nav.navigate(ThreadRoute(eventId, "likes"))
-                            },
-                            onOpenReposts = { eventId ->
-                                nav.navigate(ThreadRoute(eventId, "reposts"))
-                            },
                             onOpenStatusList = { nav.navigate(StatusPageRoute) { launchSingleTop = true } },
-                            onOpenJournal = if (!isOwnRouteProfile) {
-                                {
-                                    nav.navigate(UserJournalRoute(route.pubkey))
-                                }
-                            } else null,
+                            onOpenRelaySettings = { requestRelaySettings() },
                             longBackgroundResetRequest = feedLongBackgroundResetRequest,
-                        )
-                    }
-                    composable<UserJournalRoute> { backStack ->
-                        val route = backStack.toRoute<UserJournalRoute>()
-                        JournalScreen(
-                            onBack = dropUnlessResumed { nav.popBackStack() },
-                            onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
-                            onReply = { event, preview ->
-                                openReplyComposer(event, preview, NoteContext.Timeline)
-                            },
-                            onUserClick = ::openProfileDrawer,
-                            ownPubkey = ownPubkey,
-                            ownProfile = ownProfile,
-                            onOpenRelaySettings = {
-                                requestRelaySettings()
-                            },
-                            targetPubkey = route.pubkey,
                         )
                     }
                 }

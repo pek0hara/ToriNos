@@ -126,6 +126,29 @@ internal object JournalFetchPlanner {
         return subList(first, last + 1).toList()
     }
 
+    /** [latestBefore]で一度に取る件数。新しい順に、選んだ種類に当たるものを探す。 */
+    const val LATEST_LIMIT = 20
+
+    /**
+     * [until]より前で一番新しい、メンバーが書いたイベントを探す（プロフィールで今月が空のときに開く月を決める）。
+     * もらったいいねは書いた人が違うので探さない。書いた種類がなければ null。
+     */
+    fun latestBefore(
+        kinds: Set<JournalActivityKind>,
+        members: Set<String>,
+        relayUrl: String?,
+        until: Long,
+        limit: Int = LATEST_LIMIT,
+    ): JournalFetchRequest? = authored(
+        dates = emptyList(),
+        kinds = kinds - JournalActivityKind.ReceivedLike,
+        members = members,
+        relayUrl = relayUrl,
+        since = 0L,
+        until = until,
+        limit = limit,
+    )
+
     /** 月単位でもらったいいねを取るなら、選択日の初回取得からは外す。 */
     fun willFetchMonthReceivedLikes(
         month: LocalDate,

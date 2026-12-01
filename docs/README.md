@@ -31,6 +31,7 @@
 - [`status-tab-refactor-design.md`](./status-tab-refactor-design.md) — ステータスタブの購読ライフサイクル、置換イベント集約、投稿処理を整理する段階的リファクタ設計
 - [`article-tab-refactor-design.md`](./article-tab-refactor-design.md) — 記事タブの一覧ViewModel統合、置換イベント集約、取得・削除処理、Markdown解析を整理する段階的リファクタ設計
 - [`journal-refactor-design.md`](./journal-refactor-design.md) — ジャーナルの仕様整理、下書き一覧の分離、種類判定の統一、取得計画・日付索引・エンゲージメント集約を整理する段階的リファクタ設計
+- [`profile-journal-design.md`](./profile-journal-design.md) — プロフィールの投稿一覧をジャーナルに置き換える。ヘッダーは連続で畳み、固定した投稿をヘッダーに出す。`JournalBody` の切り出しとドロワーのスワイプとの分担（実装済み）
 - [`custom-emoji-refactor-design.md`](./custom-emoji-refactor-design.md) — カスタム絵文字の同一性・タグ解析の統一、アカウント所有の状態とkind 10030同期の競合解決、公開セット取得と表示を整理する段階的リファクタ設計
 - [`inline-media-player-design.md`](./inline-media-player-design.md) — 投稿カード内の動画・音声プレイヤーの判定、遅延生成、単一インスタンス管理とプラットフォーム実装
 - [`profile-cache-design.md`](./profile-cache-design.md) — kind 0プロフィールの取得、キャッシュ、更新方針

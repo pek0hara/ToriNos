@@ -23,20 +23,36 @@ class JournalReferenceSourceTest {
     }
 
     @Test
-    fun asksTheOtherRelaysOnlyForWhatTheSelectedRelayLacks() = runTest {
+    fun fetchAsksOnlyTheSelectedRelayEvenWhenItLacksSome() = runTest {
+        // ほかのリレーへの問い合わせは fetchElsewhere に分け、一覧を出すのを待たせない。
         val relays = FakeRelays(selected to setOf(hexId(1)), other to setOf(hexId(2)))
         val received = mutableListOf<String>()
 
         relays.source().fetch(setOf(hexId(1), hexId(2)), selected) { received += it.id }
 
-        assertEquals<List<Request>>(
-            listOf(
-                RelayTarget.Single(selected) to setOf(hexId(1), hexId(2)),
-                RelayTarget.Explicit(setOf(other, another)) to setOf(hexId(2)),
-            ),
-            relays.requests,
-        )
-        assertEquals(setOf(hexId(1), hexId(2)), received.toSet())
+        assertEquals(listOf<Request>(RelayTarget.Single(selected) to setOf(hexId(1), hexId(2))), relays.requests)
+        assertEquals(setOf(hexId(1)), received.toSet())
+    }
+
+    @Test
+    fun fetchElsewhereAsksTheOtherEnabledRelays() = runTest {
+        val relays = FakeRelays(selected to setOf(hexId(1)), other to setOf(hexId(2)))
+        val received = mutableListOf<String>()
+
+        relays.source().fetchElsewhere(setOf(hexId(2)), selected) { received += it.id }
+
+        assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(other, another)) to setOf(hexId(2))), relays.requests)
+        assertEquals(setOf(hexId(2)), received.toSet())
+    }
+
+    @Test
+    fun fetchElsewhereDoesNothingWithoutASelectedRelay() = runTest {
+        // 選んだリレーがなければ fetch がもう全リレーに聞いている。
+        val relays = FakeRelays(other to setOf(hexId(1)))
+
+        relays.source().fetchElsewhere(setOf(hexId(1)), relayUrl = null) {}
+
+        assertTrue(relays.requests.isEmpty())
     }
 
     @Test
@@ -52,9 +68,9 @@ class JournalReferenceSourceTest {
     fun doesNotFallBackWhenTheSelectedRelayIsTheOnlyOne() = runTest {
         val relays = FakeRelays(enabled = listOf(selected))
 
-        relays.source().fetch(setOf(hexId(1)), selected) {}
+        relays.source().fetchElsewhere(setOf(hexId(1)), selected) {}
 
-        assertEquals(listOf<Request>(RelayTarget.Single(selected) to setOf(hexId(1))), relays.requests)
+        assertTrue(relays.requests.isEmpty())
     }
 
     @Test

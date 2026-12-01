@@ -621,6 +621,46 @@ class JournalControllerTest {
     }
 
     @Test
+    fun monthListDoesNotWaitForReferencesFromOtherRelays() = runTest {
+        // 選択中のリレーにない参照先は、ほかのリレーへの問い合わせを裏で続け、一覧はすぐ出す。
+        val relay = FakeRelay(
+            reply("here", parentId = hexId(20), createdAt = epochOf(sep3)),
+            reply("away", parentId = hexId(21), createdAt = epochOf(sep2)),
+        )
+        val references = FakeReferences(post(hexId(20), pubkey = OTHER)).apply {
+            elsewhere[hexId(21)] = post(hexId(21), pubkey = OTHER)
+            elsewhereGate = CompletableDeferred()
+        }
+        val controller = controller(relay, references = references, isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertFalse(controller.state.value.isBackfilling)
+        assertEquals(setOf("here", "away"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+        assertEquals(setOf(hexId(20)), controller.state.value.referencedEvents.keys)
+        assertEquals(listOf(setOf(hexId(21))), references.elsewhereRequests)
+
+        references.elsewhereGate?.complete(Unit)
+        settle()
+        assertEquals(setOf(hexId(20), hexId(21)), controller.state.value.referencedEvents.keys)
+    }
+
+    @Test
+    fun referencesBeingFetchedElsewhereAreNotAskedAgain() = runTest {
+        val relay = FakeRelay(reply("away", parentId = hexId(21), createdAt = epochOf(sep2)))
+        val references = FakeReferences().apply { elsewhereGate = CompletableDeferred() }
+        val controller = controller(relay, references = references, isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        controller.previousMonth()
+        settle()
+        controller.nextMonth()
+        settle()
+
+        assertEquals(listOf(setOf(hexId(21))), references.elsewhereRequests)
+    }
+
+    @Test
     fun referencesAlreadyInTheJournalAreNotFetched() = runTest {
         val parent = post(hexId(30), createdAt = epochOf(sep1))
         val relay = FakeRelay(
@@ -1037,6 +1077,79 @@ class JournalControllerTest {
     }
 
     /** `advanceUntilIdle`は前景の処理がなくなると止まり`backgroundScope`を進めないため、現在時刻の処理をすべて実行する。 */
+    // ---- プロフィール: 今月が空なら最後に投稿があった月から開く（docs/profile-journal-design.md）
+
+    private val aug20 = LocalDate(2026, 8, 20)
+
+    @Test
+    fun emptyCurrentMonthOpensTheMonthOfTheLatestPost() = runTest {
+        val relay = FakeRelay(post("old", createdAt = epochOf(aug20), pubkey = OTHER))
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER, openLatestActiveMonthWhenEmpty = true)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals(LocalDate(2026, 8, 1), controller.state.value.selectedMonth)
+        assertEquals(aug20, controller.state.value.selectedDate)
+        assertEquals(listOf("old"), controller.state.value.visibleEntries.map { it.event.id })
+    }
+
+    @Test
+    fun currentMonthWithPostsStaysOpen() = runTest {
+        val relay = FakeRelay(
+            post("old", createdAt = epochOf(aug20), pubkey = OTHER),
+            post("new", createdAt = epochOf(sep3), pubkey = OTHER),
+        )
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER, openLatestActiveMonthWhenEmpty = true)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals(sep1, controller.state.value.selectedMonth)
+    }
+
+    @Test
+    fun emptyMonthThatDidNotFinishLoadingIsNotSkipped() = runTest {
+        // 取り終えなかったら「今月は空」と決めつけない。
+        val relay = FakeRelay(post("old", createdAt = epochOf(aug20), pubkey = OTHER)).apply { complete = false }
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER, openLatestActiveMonthWhenEmpty = true)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals(sep1, controller.state.value.selectedMonth)
+    }
+
+    @Test
+    fun withoutOlderPostsTheCurrentMonthStaysOpen() = runTest {
+        val relay = FakeRelay()
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER, openLatestActiveMonthWhenEmpty = true)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals(sep1, controller.state.value.selectedMonth)
+    }
+
+    @Test
+    fun journalTabDoesNotJumpToAnEarlierMonth() = runTest {
+        val relay = FakeRelay(post("old", createdAt = epochOf(aug20), pubkey = OTHER))
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals(sep1, controller.state.value.selectedMonth)
+    }
+
+    @Test
+    fun onlyTheFirstOpeningJumps() = runTest {
+        // 飛んだ後に今月へ戻したら、もう飛ばない。
+        val relay = FakeRelay(post("old", createdAt = epochOf(aug20), pubkey = OTHER))
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER, openLatestActiveMonthWhenEmpty = true)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        controller.nextMonth()
+        settle()
+
+        assertEquals(sep1, controller.state.value.selectedMonth)
+    }
+
     private fun TestScope.settle() = testScheduler.runCurrent()
 
     private fun TestScope.controller(
@@ -1048,7 +1161,10 @@ class JournalControllerTest {
         references: JournalReferenceSource = NoReferences,
         profiles: JournalProfileSource = NoProfiles,
         isDateSelected: Boolean = true,
+        targetPubkey: String? = null,
+        openLatestActiveMonthWhenEmpty: Boolean = false,
     ) = JournalController(
+        targetPubkey = targetPubkey,
         accountSession = session(),
         scope = backgroundScope,
         clock = clock,
@@ -1060,6 +1176,7 @@ class JournalControllerTest {
         interactionSource = interactions,
         // 既存のテストは日ごとの表示で確かめる。
         initialDateSelected = isDateSelected,
+        openLatestActiveMonthWhenEmpty = openLatestActiveMonthWhenEmpty,
     )
 
     /** プロフィールが届かない（監視は続く）取得元。 */
@@ -1178,14 +1295,26 @@ class JournalControllerTest {
         override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) = Unit
     }
 
-    /** [known]だけを返す参照先の取得元。呼ばれた ID と指定のリレーを記録する。 */
+    /**
+     * [known]だけを返す参照先の取得元。呼ばれた ID と指定のリレーを記録する。
+     * [elsewhere]はほかのリレーにだけあるもので、[elsewhereGate]が開くまで返さない。
+     */
     private class FakeReferences(vararg known: NostrEvent) : JournalReferenceSource {
         private val byId = known.associateBy { it.id }
         val requests = mutableListOf<Pair<Set<String>, String?>>()
+        val elsewhere = mutableMapOf<String, NostrEvent>()
+        val elsewhereRequests = mutableListOf<Set<String>>()
+        var elsewhereGate: CompletableDeferred<Unit>? = null
 
         override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
             requests += ids to relayUrl
             ids.mapNotNull(byId::get).forEach(onEvent)
+        }
+
+        override suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
+            elsewhereRequests += ids
+            elsewhereGate?.await()
+            ids.mapNotNull(elsewhere::get).forEach(onEvent)
         }
     }
 

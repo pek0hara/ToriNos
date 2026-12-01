@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,60 +97,18 @@ internal fun calculateProfileCollapseProgress(
 }
 
 @Composable
-internal fun ProfileTimelineWithCollapsingHeader(
-    listState: LazyListState,
-    pubkey: String,
-    profile: NostrProfile?,
-    onBack: (() -> Unit)?,
-    onOpenSettings: (() -> Unit)? = null,
-    bannerHeightPx: Int,
-    content: @Composable () -> Unit,
-) {
-    var compactHeaderHeightPx by remember { mutableStateOf(0) }
-    val collapseProgress: State<Float> = remember(listState, bannerHeightPx, compactHeaderHeightPx) {
-        derivedStateOf {
-            calculateProfileCollapseProgress(
-                firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
-                bannerHeightPx = bannerHeightPx,
-                compactHeaderHeightPx = compactHeaderHeightPx,
-            )
-        }
-    }
-
-    val selection = com.nostr.torinos.account.LocalAccountSession.current?.matometrSelection?.state?.collectAsState()?.value
-    if (selection?.active == true) {
-        Column(Modifier.fillMaxSize()) {
-            CompactProfileHeader(pubkey, profile, onBack, onOpenSettings, remember { mutableStateOf(1f) })
-            com.nostr.torinos.ui.article.MatometrSelectionBar()
-            Box(Modifier.weight(1f)) { content() }
-        }
-        return
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
-        content()
-        CompactProfileHeader(
-            pubkey = pubkey,
-            profile = profile,
-            onBack = onBack,
-            onOpenSettings = onOpenSettings,
-            collapseProgress = collapseProgress,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .onSizeChanged { compactHeaderHeightPx = it.height },
-        )
-    }
-}
-
-@Composable
-private fun CompactProfileHeader(
+internal fun CompactProfileHeader(
     pubkey: String,
     profile: NostrProfile?,
     onBack: (() -> Unit)?,
     onOpenSettings: (() -> Unit)?,
     collapseProgress: State<Float>,
     modifier: Modifier = Modifier,
+    /** 名前の部分を押したとき（畳んだヘッダーを広げる）。見えている間だけ受ける。 */
+    onClick: (() -> Unit)? = null,
 ) {
+    // スクロール中に毎コマ作り直さないよう、押せるかどうかが変わったときだけ読む。
+    val canExpandByClick by remember(collapseProgress) { derivedStateOf { collapseProgress.value >= 0.5f } }
     Box(modifier = modifier.fillMaxWidth()) {
         Surface(
             modifier = Modifier
@@ -186,6 +143,13 @@ private fun CompactProfileHeader(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .then(
+                        if (onClick != null && canExpandByClick) {
+                            Modifier.clickable(onClickLabel = "プロフィールを広げる", onClick = onClick)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .graphicsLayer { alpha = collapseProgress.value },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -262,8 +226,6 @@ internal fun ProfileHeader(
     onEditGeneralStatus: (() -> Unit)? = null,
     /** 他人のステータス行を押したときに、全員のステータスを並べた画面を開く。自分の行は編集になる。 */
     onOpenStatusList: (() -> Unit)? = null,
-    /** 他人のジャーナルを開く。自分のプロフィールの「プロフィールを編集」と同じ位置に小さく置く。 */
-    onOpenJournal: (() -> Unit)? = null,
     showBackButton: Boolean = true,
     onBannerHeightChanged: (Int) -> Unit = {},
 ) {
@@ -531,11 +493,6 @@ internal fun ProfileHeader(
                 }
             }
             // 自己紹介が空のときの入口は「プロフィールを編集」に任せる（同じ役割のリンクが並ばないように）。
-            // 他人のジャーナルへのリンク。自己紹介に「もっと見る」が出るときはその右に並べ、出ないときは下に1行で置く。
-            val journalLink: (@Composable () -> Unit)? = onOpenJournal?.takeIf { !isOwnProfile }?.let { open ->
-                { ProfileJournalLink(onClick = open) }
-            }
-            var aboutShowsToggle by remember(pubkey) { mutableStateOf(false) }
             val about = profile?.about?.takeIf { it.isNotBlank() }
             if (about != null) {
                 ProfileAboutText(
@@ -545,8 +502,6 @@ internal fun ProfileHeader(
                     isOwnProfile = isOwnProfile,
                     onUserClick = onUserClick,
                     onEditAbout = onEditAbout,
-                    toggleRowTrailing = journalLink,
-                    onToggleShownChange = { aboutShowsToggle = it },
                 )
             }
             val visibleStatus = generalStatus?.takeIf { it.content.isNotBlank() }
@@ -566,11 +521,6 @@ internal fun ProfileHeader(
                     TextButton(onClick = onEditProfile) {
                         Text("プロフィールを編集", style = MaterialTheme.typography.bodySmall)
                     }
-                }
-            }
-            if (journalLink != null && !(about != null && aboutShowsToggle)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    journalLink()
                 }
             }
         }
@@ -692,14 +642,10 @@ private fun ProfileAboutText(
     isOwnProfile: Boolean,
     onUserClick: (String) -> Unit,
     onEditAbout: (() -> Unit)?,
-    /** 「もっと見る / 閉じる」と同じ行の右端に置くもの。その行が出ないときは置かない（呼び出し側で別に置く）。 */
-    toggleRowTrailing: (@Composable () -> Unit)? = null,
-    onToggleShownChange: (Boolean) -> Unit = {},
 ) {
     var expanded by remember(about) { mutableStateOf(false) }
     var hasOverflow by remember(about) { mutableStateOf(false) }
     val showsToggle = hasOverflow || expanded
-    LaunchedEffect(showsToggle) { onToggleShownChange(showsToggle) }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -739,26 +685,8 @@ private fun ProfileAboutText(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                if (toggleRowTrailing != null) {
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
-                    toggleRowTrailing()
-                }
             }
         }
-    }
-}
-
-/** 他人のジャーナルを開くリンク。自分のプロフィールの「プロフィールを編集」と同じ大きさにそろえる。 */
-@Composable
-private fun ProfileJournalLink(onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Icon(
-            Icons.Default.Today,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-        )
-        androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(4.dp))
-        Text("ジャーナルを見る", style = MaterialTheme.typography.bodySmall)
     }
 }
 

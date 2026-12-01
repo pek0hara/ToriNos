@@ -13,8 +13,15 @@ import kotlinx.datetime.LocalDate
 class JournalViewModel(
     targetPubkey: String? = null,
     accountSession: AccountSession? = null,
+    /** プロフィール用。今月が空なら最後に書いた月から開く。 */
+    openLatestActiveMonthWhenEmpty: Boolean = false,
 ) : SafeViewModel() {
-    private val controller = JournalController(targetPubkey, accountSession, viewModelScope)
+    private val controller = JournalController(
+        targetPubkey,
+        accountSession,
+        viewModelScope,
+        openLatestActiveMonthWhenEmpty = openLatestActiveMonthWhenEmpty,
+    )
     val state: StateFlow<JournalState> = controller.state
 
     fun consumeEngagementError() = controller.consumeEngagementError()
