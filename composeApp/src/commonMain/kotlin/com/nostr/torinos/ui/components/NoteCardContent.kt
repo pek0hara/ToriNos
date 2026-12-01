@@ -84,6 +84,7 @@ internal fun NoteCardContent(
     val profile = model.author.profile
     val repostedByPubkey = model.author.repostedByPubkey
     val repostedByProfile = model.author.repostedByProfile
+    val newestReactor = model.author.reactedBy.firstOrNull().takeIf { repostedByPubkey == null }
     val profiles = model.profiles
     val replyCount = model.engagement.replyCount
     val replies = model.engagement.replies
@@ -324,7 +325,7 @@ internal fun NoteCardContent(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    val nameRowHeight = if (repostedByPubkey != null || pinned) 24.dp else 42.dp
+                    val nameRowHeight = if (repostedByPubkey != null || newestReactor != null || pinned) 24.dp else 42.dp
                     if (pinned) PinnedNoteLabel()
                     if (repostedByPubkey != null) {
                         Row(
@@ -344,6 +345,30 @@ internal fun NoteCardContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 customEmojis = repostedByProfile?.customEmojis.orEmpty(),
+                                enableWebLinks = false,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    // 反応タブ：リポストと同じ置き場所・同じ形で、いちばん新しく反応した人を出す。
+                    if (newestReactor != null) {
+                        val reactorProfile = profiles[newestReactor.pubkey]
+                        Row(
+                            modifier = Modifier
+                                .clickable { onUserClick(newestReactor.pubkey) },
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            newestReactor.reaction?.let { ReactionAttributionIcon(it) }
+                            LinkedText(
+                                // いちばん新しい反応が自分なら「あなた」（F11）。
+                                text = (if (newestReactor.pubkey == model.author.ownPubkey) "あなた"
+                                    else reactorProfile?.bestName ?: shortNotePubkey(newestReactor.pubkey)) +
+                                    com.nostr.torinos.ui.feed.reactionHeaderSuffix(model.author.reactedBy),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                customEmojis = reactorProfile?.customEmojis.orEmpty(),
                                 enableWebLinks = false,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

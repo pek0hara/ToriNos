@@ -68,6 +68,9 @@ internal class FeedProjectionPipeline(
             current.repostedByPubkeys.forEach { (eventId, pubkey) ->
                 if (eventId in visibleEventIds) add(pubkey)
             }
+            current.reactedBy.forEach { (eventId, reactors) ->
+                if (eventId in visibleEventIds) reactors.firstOrNull()?.let { add(it.pubkey) }
+            }
             ownPubkeySnapshot?.let(::add)
         }
         val profiles = current.profiles.filterKeys { it in retainedPubkeys } +
@@ -77,6 +80,6 @@ internal class FeedProjectionPipeline(
         return assembleFeedState(
             current, window, profiles, parsedContents, quotedEvents,
             current.repostedByPubkeys.filterKeys(isKept),
-        )
+        ).copy(reactedBy = current.reactedBy.filterKeys(isKept))
     }
 }

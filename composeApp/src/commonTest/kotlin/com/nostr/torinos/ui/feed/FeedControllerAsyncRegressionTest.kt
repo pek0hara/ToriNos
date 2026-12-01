@@ -8,6 +8,7 @@ import com.nostr.torinos.model.COMMENT_EVENT_KIND
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.network.RelayLimits
 import com.nostr.torinos.network.RelayOutcome
 import com.nostr.torinos.network.RelayTarget
@@ -2830,6 +2831,256 @@ class FeedControllerAsyncRegressionTest {
         controller.close()
     }
 
+    // --- 反応タブ（docs/reaction-feed-design.md 第2版） ---
+
+    private fun kotlinx.coroutines.test.TestScope.reactionController(gateway: FakeGateway, session: AccountSession? = ownSession()) = FeedController(
+        accountSession = session,
+        authorPubkeys = listOf(FOLLOW_A, FOLLOW_B),
+        reactionTimeline = true,
+        computeDispatcher = Dispatchers.Unconfined,
+        scope = backgroundScope,
+        subscriptions = gateway,
+        engagementStore = EngagementStore(),
+    )
+
+    private fun reactionTo(id: String, target: String, createdAt: Long, pubkey: String = FOLLOW_A, content: String = "+",
+        extraTags: List<List<String>> = emptyList()) =
+        NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 7,
+            tags = listOf(listOf("e", target), listOf("p", "author")) + extraTags, content = content, sig = "signature")
+
+    private fun textNote(id: String, createdAt: Long = 10, pubkey: String = "author") =
+        NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 1, tags = emptyList(), content = id, sig = "signature")
+
+    private fun NostrFilter.isTargetRequest(id: String) = ids?.contains(id) == true
+
+    private suspend fun kotlinx.coroutines.test.TestScope.settleTimeline() {
+        advanceTimeBy(200)
+        runCurrent()
+    }
+
+    @Test
+    fun reactionTimelineAsksOnlyForFollowsReactions() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+
+        val historyFilters = gateway.feedFetchSessions.first().filters
+        assertTrue(historyFilters.isNotEmpty())
+        assertTrue(historyFilters.all { it.kinds == listOf(7) && it.authors == listOf(FOLLOW_A, FOLLOW_B) })
+        assertTrue(gateway.liveSessions.first().filters.all { it.kinds == listOf(7) })
+        controller.close()
+    }
+
+    @Test
+    fun aReactionFetchesItsTargetAndShowsItAtTheReactionTime() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+
+        gateway.liveSessions.first().event(reactionTo("r1", TARGET_1, 500, content = "🎉"))
+        runCurrent()
+        assertTrue(gateway.subscribedFilters.any { it.isTargetRequest(TARGET_1) && it.kinds == listOf(1) })
+
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1, createdAt = 10))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(listOf(FeedReactor(FOLLOW_A, ReactionOption.Unicode("🎉"))), controller.state.value.reactedBy[TARGET_1])
+        controller.close()
+    }
+
+    @Test
+    fun moreReactionsToAKnownNoteAddReactorsWithoutRefetching() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 500))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        settleTimeline()
+        val requestsBefore = gateway.subscribedFilters.count { it.isTargetRequest(TARGET_1) }
+
+        live.event(reactionTo("r2", TARGET_1, 600, pubkey = FOLLOW_B))
+        settleTimeline()
+
+        assertEquals(requestsBefore, gateway.subscribedFilters.count { it.isTargetRequest(TARGET_1) })
+        assertEquals(listOf(FOLLOW_B, FOLLOW_A), controller.state.value.reactedBy[TARGET_1]?.map { it.pubkey })
+        assertEquals(listOf(TARGET_1), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun aShownNoteMovesToTheTopOnANewReactionAndCountsAsNew() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100))
+        live.event(reactionTo("r2", TARGET_2, 200))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+        assertEquals(listOf(TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+
+        controller.setAtTop(false)
+        live.event(reactionTo("r3", TARGET_1, 300, pubkey = FOLLOW_B))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_1, TARGET_2), controller.state.value.events.map { it.id })
+        assertEquals(1, controller.state.value.newPostCount)
+        controller.close()
+    }
+
+    @Test
+    fun ownNotesAreNotShownInTheReactionTimeline() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        gateway.liveSessions.first().event(reactionTo("r1", TARGET_1, 500))
+        runCurrent()
+
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1, pubkey = OWN_PUBKEY))
+        settleTimeline()
+
+        assertTrue(controller.state.value.events.isEmpty())
+        controller.close()
+    }
+
+    @Test
+    fun groupReactionsAndReactionsToOtherKindsAreIgnored() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+
+        live.event(reactionTo("r1", TARGET_1, 500, extraTags = listOf(listOf("h", "group"))))
+        live.event(reactionTo("r2", TARGET_2, 500, extraTags = listOf(listOf("k", "30023"))))
+        settleTimeline()
+
+        assertTrue(gateway.subscribedFilters.none { it.isTargetRequest(TARGET_1) || it.isTargetRequest(TARGET_2) })
+        assertTrue(controller.state.value.reactedBy.isEmpty())
+        controller.close()
+    }
+
+    @Test
+    fun reactionsAlsoReachTheEngagementStore() = runTest {
+        val gateway = FakeGateway()
+        val store = EngagementStore()
+        val controller = FeedController(
+            accountSession = ownSession(),
+            authorPubkeys = listOf(FOLLOW_A),
+            reactionTimeline = true,
+            computeDispatcher = Dispatchers.Unconfined,
+            scope = backgroundScope,
+            subscriptions = gateway,
+            engagementStore = store,
+        )
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        gateway.liveSessions.first().event(reactionTo("r1", TARGET_1, 500))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        settleTimeline()
+
+        assertEquals(1, controller.state.value.reactionCounts[TARGET_1])
+        controller.close()
+    }
+
+    @Test
+    fun ownReactionToAShownNoteDoesNotMoveIt() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100))
+        live.event(reactionTo("r2", TARGET_2, 200))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+        assertEquals(listOf(TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+
+        live.event(reactionTo("mine", TARGET_1, 300, pubkey = OWN_PUBKEY))
+        settleTimeline()
+
+        // 押した直後にカードが飛ばない（F10）。見出しには自分が先頭に出る（F11）。
+        assertEquals(listOf(TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(0, controller.state.value.newPostCount)
+        assertEquals(OWN_PUBKEY, controller.state.value.reactedBy[TARGET_1]?.first()?.pubkey)
+        controller.close()
+    }
+
+    @Test
+    fun aNoteOnlyIReactedToIsShownAtMyReactionTime() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100))
+        live.event(reactionTo("mine", TARGET_2, 200, pubkey = OWN_PUBKEY))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(listOf(OWN_PUBKEY), controller.state.value.reactedBy[TARGET_2]?.map { it.pubkey })
+        controller.close()
+    }
+
+    @Test
+    fun reactionTimelineAsksForMyReactionsToo() = runTest {
+        val gateway = FakeGateway()
+        val controller = FeedController(
+            accountSession = ownSession(),
+            authorPubkeys = listOf(FOLLOW_A, OWN_PUBKEY),
+            reactionTimeline = true,
+            computeDispatcher = Dispatchers.Unconfined,
+            scope = backgroundScope,
+            subscriptions = gateway,
+            engagementStore = EngagementStore(),
+        )
+        runCurrent()
+
+        assertTrue(gateway.feedFetchSessions.first().filters.all { OWN_PUBKEY in it.authors.orEmpty() })
+        controller.close()
+    }
+
+    @Test
+    fun targetsOfAHistoryPageAreRequestedTogether() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        val page = gateway.feedFetchSessions.first()
+        val targets = (1..5).map { "c".repeat(63) + it }
+        targets.forEachIndexed { index, target -> page.event(reactionTo("r$index", target, 1_000L - index)) }
+        page.complete((page.target as? RelayTarget.Single)?.url ?: "relay")
+        runCurrent()
+
+        // 反応1件ごとに問い合わせ直すと、答えを待つ間に細切れの再送が続く（実機で28回、2026-12-02）。
+        val requests = gateway.subscribedFilters.filter { it.kinds == listOf(1) && it.ids != null }
+        assertEquals(1, requests.size)
+        assertEquals(targets.toSet(), requests.single().ids!!.toSet())
+        controller.close()
+    }
+
     private class FakeGateway(initialRelayUrls: Set<String> = setOf("relay")) : FeedSubscriptionGateway {
         val relayUrls = MutableStateFlow(initialRelayUrls)
         var targetRelayUrlsOverride: Set<String>? = null
@@ -2857,7 +3108,20 @@ class FeedControllerAsyncRegressionTest {
 
         override val readableRelayUrls: Flow<Set<String>> = relayUrls
 
-        override fun events(subscriptionId: String): Flow<NostrEvent> = emptyFlow()
+        /** 購読 ID ごとに流すイベント（リポスト先・反応先の取得など）。 */
+        val subscriptionEvents = mutableMapOf<String, MutableSharedFlow<NostrEvent>>()
+        val subscribedIds = mutableListOf<String>()
+
+        override fun events(subscriptionId: String): Flow<NostrEvent> =
+            subscriptionEvents.getOrPut(subscriptionId) { MutableSharedFlow(extraBufferCapacity = 256) }
+
+        /** [filter] を受けた購読へ [event] を流す。 */
+        fun deliverTo(filterPredicate: (NostrFilter) -> Boolean, event: NostrEvent) {
+            val index = subscribedFilters.indexOfLast(filterPredicate)
+            check(index >= 0) { "matching subscription not found" }
+            val id = subscribedIds[index]
+            assertTrue((events(id) as MutableSharedFlow<NostrEvent>).tryEmit(event))
+        }
 
         override suspend fun targetRelayUrls(target: RelayTarget): Set<String> {
             val availableRelays = targetRelayUrlsOverride ?: relayUrls.value
@@ -2892,6 +3156,7 @@ class FeedControllerAsyncRegressionTest {
             target: RelayTarget,
         ): Set<String> {
             subscribedFilters += filter
+            subscribedIds += subscriptionId
             return emptySet()
         }
 
@@ -3007,6 +3272,10 @@ class FeedControllerAsyncRegressionTest {
 
     private companion object {
         const val OWN_PUBKEY = "me"
+        val FOLLOW_A = "1".repeat(64)
+        val FOLLOW_B = "2".repeat(64)
+        val TARGET_1 = "a".repeat(64)
+        val TARGET_2 = "b".repeat(64)
         const val OWN_SESSION_ID = "my-session"
         /** FeedController.ENGAGEMENT_HISTORY_PAGE_THRESHOLD と同じ値。 */
         const val ENGAGEMENT_PAGE_THRESHOLD = 100

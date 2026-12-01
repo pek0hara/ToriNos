@@ -7,6 +7,11 @@ internal data class NoteAuthorPresentation(
     val repostedByPubkey: String? = null,
     val repostedByProfile: NostrProfile? = null,
     val ownPubkey: String? = null,
+    /**
+     * 反応タブで、この投稿に反応したフォロー中の人（新しい順）。名前の上の1行に、リポストと同じ形で
+     * 「〇〇 他N人がリアクション」と出す（docs/reaction-feed-design.md 第2版 F6）。リポストがあればそちらを出す。
+     */
+    val reactedBy: List<com.nostr.torinos.ui.feed.FeedReactor> = emptyList(),
 )
 
 internal data class NoteEngagementPresentation(

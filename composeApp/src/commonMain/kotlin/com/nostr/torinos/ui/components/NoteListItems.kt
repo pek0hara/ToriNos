@@ -132,6 +132,7 @@ internal fun LazyListScope.noteListItems(
                 ).value
                 Column(modifier = Modifier.alpha(contentAlpha)) {
                     val repostedByPubkey = state.repostedByPubkeys[event.id]
+                    val reactedByForEvent = state.reactedBy[event.id].orEmpty()
                     val repliesForEvent = state.replies[event.id].orEmpty()
                     val repostPubkeysForEvent = state.repostPubkeys[event.id].orEmpty()
                     val quoteRepostEventsForEvent = state.quoteRepostEvents[event.id].orEmpty()
@@ -149,6 +150,7 @@ internal fun LazyListScope.noteListItems(
                         event.content,
                         event.pubkey,
                         repostedByPubkey,
+                        reactedByForEvent.firstOrNull()?.pubkey,
                         replyParentForEvent?.event?.id,
                         replyParentForEvent?.event?.content,
                         quotedEventsForEvent.map { it.event.id to it.event.content },
@@ -160,6 +162,7 @@ internal fun LazyListScope.noteListItems(
                         buildSet {
                             add(event.pubkey)
                             repostedByPubkey?.let(::add)
+                            reactedByForEvent.firstOrNull()?.let { add(it.pubkey) }
                             replyParentForEvent?.event?.let { parentEvent ->
                                 add(parentEvent.pubkey)
                                 extractNpubReferences(parentEvent.content).forEach { add(it.pubkey) }
@@ -203,6 +206,7 @@ internal fun LazyListScope.noteListItems(
                                 repostedByPubkey = repostedByPubkey,
                                 repostedByProfile = repostedByPubkey?.let { state.profiles[it] },
                                 ownPubkey = ownPubkey,
+                                reactedBy = reactedByForEvent,
                             ),
                             engagement = NoteEngagementPresentation(
                                 replyCount = state.replyCounts[event.id] ?: 0,

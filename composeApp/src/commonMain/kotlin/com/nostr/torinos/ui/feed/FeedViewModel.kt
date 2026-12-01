@@ -32,6 +32,8 @@ class FeedViewModel(
     feedEventKinds: Set<Int> = setOf(1),
     /** 起動からの表示時間を計るときの名前。ホームのフィードだけに付ける。 */
     startupTraceName: String? = null,
+    /** 反応タブ（docs/reaction-feed-design.md 第2版）。 */
+    reactionTimeline: Boolean = false,
 ) : SafeViewModel() {
     enum class InitialFeedState {
         Loading,
@@ -59,6 +61,8 @@ class FeedViewModel(
         val quoteRepostEvents: Map<String, List<NostrEvent>> = emptyMap(),
         val quotedEvents: Map<String, NostrEvent> = emptyMap(),
         val repostedByPubkeys: Map<String, String> = emptyMap(),
+        /** 反応タブで、投稿ごとの反応した人（新しい順）。docs/reaction-feed-design.md 第2版 F6。 */
+        val reactedBy: Map<String, List<FeedReactor>> = emptyMap(),
         val likedReactions: Map<String, String> = emptyMap(),
         val ownEmojiReactionEventIds: Map<String, Map<String, String>> = emptyMap(),
         val repostedEvents: Map<String, String> = emptyMap(),
@@ -101,6 +105,7 @@ class FeedViewModel(
         scope = viewModelScope,
         feedEventKinds = feedEventKinds,
         startupTraceName = startupTraceName,
+        reactionTimeline = reactionTimeline,
     )
     val state: StateFlow<UiState> = controller.state
 

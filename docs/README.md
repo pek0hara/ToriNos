@@ -45,6 +45,7 @@
 
 ## 将来計画
 
+- [`reaction-feed-design.md`](./reaction-feed-design.md) — フィードの「反応」タブ。フォロー中の人の kind 7 をフィードと同じ取得（`FeedController` の反応のモード）で取り、反応先を最後に反応した時刻で並べる。カードの上に反応した人の見出し（第2版を実装・単体テスト済み、実機の計測中）
 - [`buzz-huddle-design.md`](./buzz-huddle-design.md) — Buzz のハドル（音声通話）。親チャンネルの開始・終了イベント、音声用 WebSocket（Opus・protocol v2）、Android・iOS の音声処理、抜けるときの判定（Web は対象外、未着手）
 - [`push-notification-durable-object-design.md`](./push-notification-durable-object-design.md) — Yabume共有購読とDurable Objectを使うプッシュ通知基盤の現行設計
 - [`zap-feature-design.md`](./zap-feature-design.md) — ポストカードの⚡ボタンからのZap送信（NIP-57）、請求書の検証、レシートの検証と合計表示、NWC（NIP-47）の段階計画（未着手）

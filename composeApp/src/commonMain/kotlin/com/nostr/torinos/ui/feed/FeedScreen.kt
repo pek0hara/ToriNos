@@ -145,6 +145,7 @@ fun FeedScreen(
         mutableStateOf(FollowingFeedMode.Following)
     }
     var handledScrollToTopRequest by remember { mutableStateOf(scrollToTopRequest) }
+    val reactionListState = rememberSaveable(accountResetKey, saver = LazyListState.Saver) { LazyListState() }
     val isLoggedOutMainFeed = authorPubkey == null && isAccountLoaded && ownPubkey == null
     val visibleFeedTabs = if (isLoggedOutMainFeed) listOf(FeedTab.Global) else FeedTab.entries
     val savedVisibleFeedTab = if (feedTab in visibleFeedTabs) feedTab else FeedTab.Global
@@ -204,12 +205,15 @@ fun FeedScreen(
             authorPubkey != null -> Unit
             scrollToTopTargetTab == FeedTab.Following -> followingListState?.animateScrollToItem(0)
             scrollToTopTargetTab == FeedTab.Global -> globalListState?.animateScrollToItem(0)
+            scrollToTopTargetTab == FeedTab.Reactions -> reactionListState.animateScrollToItem(0)
         }
     }
 
     val selectedFeedRelayUrl = when {
         authorPubkey != null -> effectiveGlobalRelayUrl
         visibleFeedTab == FeedTab.Following -> null
+        // 反応タブはリレーを選ばない（読み込み用のリレー全部から取る）。
+        visibleFeedTab == FeedTab.Reactions -> null
         else -> effectiveGlobalRelayUrl
     }
     val canSelectAllRelays = authorPubkey == null && visibleFeedTab == FeedTab.Following
@@ -223,8 +227,11 @@ fun FeedScreen(
     }
     val topBarTitle = when {
         authorPubkey != null -> selectedRelayName ?: selectedFeedRelayUrl?.relayDisplayName() ?: "—"
+        // ヘッダーには、そのタブで切り替えられるもの（いま見ているもの）を出す。
+        // フォローはリレーを絞れないので、リレーではなくフォロー／ミュートフィードを出す。
         visibleFeedTab == FeedTab.Following && followingFeedMode == FollowingFeedMode.Muted -> "ミュートフィード"
-        selectedFeedRelayUrl == null && canSelectAllRelays -> "すべてのリレー"
+        visibleFeedTab == FeedTab.Following -> "フォロー"
+        visibleFeedTab == FeedTab.Reactions -> "反応"
         else -> selectedRelayName ?: selectedFeedRelayUrl?.relayDisplayName() ?: "—"
     }
     val feedBackgroundColor = MaterialTheme.colorScheme.background
@@ -232,6 +239,7 @@ fun FeedScreen(
     val activeListState = when {
         authorPubkey != null -> null
         visibleFeedTab == FeedTab.Following -> followingListState
+        visibleFeedTab == FeedTab.Reactions -> reactionListState
         else -> globalListState
     }
     val density = LocalDensity.current
@@ -383,7 +391,7 @@ fun FeedScreen(
                 ) {
                 AppTopBar(
                     title = {
-                        if (canSelectAllRelays) {
+                        if (canSelectAllRelays || (authorPubkey == null && visibleFeedTab == FeedTab.Reactions)) {
                             Box {
                                 HeaderSelectorButton(onClickLabel = "フィードメニュー", onClick = { showRelayMenu = true }) {
                                     Column(modifier = Modifier.weight(1f, fill = false)) {
@@ -397,7 +405,10 @@ fun FeedScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (followingFeedMode == FollowingFeedMode.Following) {
+                                        // 読み込み用のリレー全部から取るタブ（フォロー・反応）は、その数を添える。
+                                        val showsRelayCount = visibleFeedTab == FeedTab.Reactions ||
+                                            followingFeedMode == FollowingFeedMode.Following
+                                        if (showsRelayCount) {
                                             Text(
                                                 text = "${relays.size}リレー",
                                                 style = MaterialTheme.typography.labelSmall,
@@ -418,28 +429,31 @@ fun FeedScreen(
                                     expanded = showRelayMenu,
                                     onDismissRequest = { showRelayMenu = false },
                                 ) {
-                                    HeaderDropdownMenuItem(
-                                        label = "すべてのリレー",
-                                        selected = followingFeedMode == FollowingFeedMode.Following && selectedFeedRelayUrl == null,
-                                        onClick = {
-                                            followingFeedMode = FollowingFeedMode.Following
-                                            RelayStore.setSelectedFollowingRelayUrl(null)
-                                            showRelayMenu = false
-                                        },
-                                    )
-                                    HeaderDropdownMenuItem(
-                                        label = "ミュートフィード",
-                                        selected = followingFeedMode == FollowingFeedMode.Muted,
-                                        onClick = {
-                                            followingFeedMode = FollowingFeedMode.Muted
-                                            RelayStore.setSelectedFollowingRelayUrl(null)
-                                            showRelayMenu = false
-                                        },
-                                    )
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                    )
+                                    // フォローのタブだけ、フォロー／ミュートフィードを切り替えられる。
+                                    if (canSelectAllRelays) {
+                                        HeaderDropdownMenuItem(
+                                            label = "フォロー",
+                                            selected = followingFeedMode == FollowingFeedMode.Following,
+                                            onClick = {
+                                                followingFeedMode = FollowingFeedMode.Following
+                                                RelayStore.setSelectedFollowingRelayUrl(null)
+                                                showRelayMenu = false
+                                            },
+                                        )
+                                        HeaderDropdownMenuItem(
+                                            label = "ミュートフィード",
+                                            selected = followingFeedMode == FollowingFeedMode.Muted,
+                                            onClick = {
+                                                followingFeedMode = FollowingFeedMode.Muted
+                                                RelayStore.setSelectedFollowingRelayUrl(null)
+                                                showRelayMenu = false
+                                            },
+                                        )
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
+                                    }
                                     HeaderDropdownMenuItem(
                                         label = "リレー設定",
                                         leadingIcon = {
@@ -625,6 +639,40 @@ fun FeedScreen(
                             longBackgroundResetRequest = longBackgroundResetRequest,
                         )
                     }
+
+                    FeedTab.Reactions -> {
+                        if (accountSession == null || ownPubkey == null || !isFollowListLoaded) {
+                            NoteSkeletonList(
+                                contentPadding = timelineContentPadding,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            FeedTimelinePane(
+                                viewModelKey = "reaction-${FeedTab.Reactions.name}-$ownPubkey",
+                                authorPubkey = null,
+                                // 自分の反応も並びに入れる（F9）。表示済みの投稿は自分の反応では動かさない（F10）。
+                                authorPubkeys = (followedPubkeys + ownPubkey).distinct().sorted(),
+                                relayUrl = null,
+                                includeRepostsInFeed = false,
+                                hashtag = null,
+                                reactionTimeline = true,
+                                startupTraceName = "Reactions",
+                                ownPubkey = ownPubkey,
+                                onUserClick = onUserClick,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = timelineContentPadding,
+                                topOverlayVisibility = chromeVisibility,
+                                onReply = onReply,
+                                onOpenReplies = onOpenReplies,
+                                onOpenLikes = onOpenLikes,
+                                onOpenReposts = onOpenReposts,
+                                onHashtagClick = { tag -> onOpenSearch("#$tag") },
+                                listState = reactionListState,
+                                isActive = subscriptionFeedTab == FeedTab.Reactions,
+                                longBackgroundResetRequest = longBackgroundResetRequest,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -664,6 +712,8 @@ private fun FeedTimelinePane(
     filterMutedUsers: Boolean = true,
     /** 起動からの表示時間を計るときの名前。ホームのフィードだけに付ける。 */
     startupTraceName: String? = null,
+    /** 反応タブ（docs/reaction-feed-design.md 第2版）。 */
+    reactionTimeline: Boolean = false,
     ownPubkey: String?,
     onUserClick: (String) -> Unit,
     modifier: Modifier,
@@ -694,6 +744,7 @@ private fun FeedTimelinePane(
             hashtag = hashtag,
             filterMutedUsers = filterMutedUsers,
             startupTraceName = startupTraceName,
+            reactionTimeline = reactionTimeline,
         )
     }
     if (startupTraceName != null) {
@@ -794,6 +845,8 @@ data class ShowPostRequest(val sequence: Int, val eventId: String)
 enum class FeedTab(val label: String) {
     Following("フォロー"),
     Global("グローバル"),
+    /** フォロー中の人が反応した投稿（docs/reaction-feed-design.md）。ログイン中だけ出す。 */
+    Reactions("反応"),
 }
 
 private enum class FollowingFeedMode {
