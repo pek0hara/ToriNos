@@ -150,57 +150,19 @@ internal fun EngagementDetailsPanel(
                 )
             }
             ExpandedEngagement.Reactions -> {
-                val eventsByKey = reactionEvents.groupBy { reactionGroupKey(it) }
-                val emojiCount = customReactions.sumOf { it.count } + unicodeReactions.sumOf { it.count }
-                val resolvedLikeCount = likeReactionCount
-                    ?: (reactionCount - emojiCount).coerceAtLeast(0)
-                val groups = buildList {
-                    if (resolvedLikeCount > 0) {
-                        add(
-                            ReactionPreviewGroup(
-                                emoji = "❤️",
-                                count = resolvedLikeCount,
-                                pubkeys = eventsByKey[LikeReactionGroupKey].orEmpty().map { it.pubkey },
-                            ),
-                        )
-                    }
-                    customReactions.forEach { reaction ->
-                        val key = ReactionOption.Custom(reaction.shortcode, reaction.imageUrl).key
-                        val sourceReaction = eventsByKey[key]
-                            .orEmpty()
-                            .asSequence()
-                            .mapNotNull { it.toCustomReaction() }
-                            .firstOrNull()
-                            ?: reaction
-                        add(
-                            ReactionPreviewGroup(
-                                imageUrl = sourceReaction.imageUrl,
-                                shortcode = sourceReaction.shortcode,
-                                count = reaction.count,
-                                pubkeys = eventsByKey[key].orEmpty().map { it.pubkey },
-                            ),
-                        )
-                    }
-                    unicodeReactions.forEach { reaction ->
-                        val key = ReactionOption.Unicode(reaction.content).key
-                        add(
-                            ReactionPreviewGroup(
-                                emoji = reaction.content,
-                                count = reaction.count,
-                                pubkeys = eventsByKey[key].orEmpty().map { it.pubkey },
-                            ),
-                        )
-                    }
+                // 通知の見出しと同じく、アイコンの右下にその人のリアクションを重ねて、新しい順に並べる。
+                val entries = remember(reactionEvents) { reactorBadgeEntries(reactionEvents) }
+                if (entries.isEmpty()) {
+                    EngagementPlaceholder("リアクションを読み込むには「すべて見る」をタップ")
+                } else {
+                    ReactorBadgeGrid(
+                        entries = entries.take(MaxBadgeUsers),
+                        profiles = profiles,
+                        onUserClick = onUserClick,
+                    )
                 }
-                val allReactionsShown = resolvedLikeCount + emojiCount == reactionCount &&
-                    groups.all { engagementUsersAreFullyShown(it.count, it.pubkeys) }
-                ReactionPreviewStrip(
-                    groups = groups,
-                    profiles = profiles,
-                    onUserClick = onUserClick,
-                )
                 EngagementFooter(
-                    visible = onOpenLikes != null && !allReactionsShown,
+                    visible = onOpenLikes != null && (entries.size < reactionCount || entries.size > MaxBadgeUsers),
                     label = "リアクションをすべて見る ($reactionCount)",
                     onClick = onOpenLikes,
                 )
@@ -210,69 +172,63 @@ internal fun EngagementDetailsPanel(
     }
 }
 
-internal data class ReactionPreviewGroup(
-    val emoji: String? = null,
-    val imageUrl: String? = null,
-    val shortcode: String? = null,
-    val count: Int,
-    val pubkeys: List<String>,
+/** リアクションの詳細に並べる1人分。同じ人が違う絵文字を付けていれば、それぞれ1つ。 */
+internal data class ReactorBadgeEntry(
+    val pubkey: String,
+    val reaction: ReactionOption,
 )
 
+/**
+ * リアクションの詳細に並べる人とリアクション。新しい順。同じ人の同じリアクションは1つにまとめる。
+ * いいね（`+`・空）は `+`（ハート）、`-` はそのまま（👎 で出す）。
+ */
+internal fun reactorBadgeEntries(reactionEvents: List<NostrEvent>): List<ReactorBadgeEntry> =
+    reactionEvents
+        .distinctBy { it.id }
+        .sortedWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id })
+        .mapNotNull { event ->
+            val reaction = when {
+                event.isLikeReaction() -> ReactionOption.Unicode("+")
+                event.content.trim() == "-" -> ReactionOption.Unicode("-")
+                else -> event.toReactionOption()
+            } ?: return@mapNotNull null
+            ReactorBadgeEntry(event.pubkey, reaction)
+        }
+        .distinctBy { it.pubkey to it.reaction.key }
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun ReactionPreviewStrip(
-    groups: List<ReactionPreviewGroup>,
+private fun ReactorBadgeGrid(
+    entries: List<ReactorBadgeEntry>,
     profiles: Map<String, NostrProfile>,
     onUserClick: (String) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .heightIn(min = 30.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // 横スクロールにするとタブの左右の切り替えと取り合うので、折り返して並べる。
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        groups.forEachIndexed { index, group ->
-            if (index > 0) Spacer(modifier = Modifier.width(12.dp))
-            Box(modifier = Modifier.widthIn(min = 28.dp, max = 160.dp).heightIn(min = 30.dp), contentAlignment = Alignment.Center) {
-                if (group.imageUrl != null && group.shortcode != null) {
-                    CustomReactionLink(
-                        reaction = CustomReaction(
-                            shortcode = group.shortcode,
-                            imageUrl = group.imageUrl,
-                        ),
-                        containerSize = 28.dp,
-                        imageSize = 20.dp,
-                    )
-                } else {
-                    val content = group.emoji.orEmpty()
-                    Text(
-                        text = content,
-                        fontSize = if (content.isUnicodeEmojiReactionContent()) 18.sp else 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy((-6).dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                group.pubkeys.distinct().take(MaxPreviewUsers).forEach { pubkey ->
-                    val userProfile = profiles[pubkey]
-                    AvatarCircle(
-                        pubkey = pubkey,
-                        name = userProfile?.bestName,
-                        pictureUrl = userProfile?.picture,
-                        size = 24,
-                        modifier = Modifier
-                            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                            .clickable { onUserClick(pubkey) },
-                    )
-                }
+        entries.forEach { entry ->
+            val userProfile = profiles[entry.pubkey]
+            Box(modifier = Modifier.clickable { onUserClick(entry.pubkey) }) {
+                AvatarCircle(
+                    pubkey = entry.pubkey,
+                    name = userProfile?.bestName,
+                    pictureUrl = userProfile?.picture,
+                    size = 28,
+                )
+                ReactorBadge(
+                    reaction = entry.reaction,
+                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
+                )
             }
         }
     }
 }
+
+/** リアクションの詳細に並べる人数の上限。ほかは「すべて見る」で開く。 */
+private const val MaxBadgeUsers = 24
 
 @Composable
 internal fun EngagementUserGroup(
@@ -368,6 +324,7 @@ internal fun engagementUsersAreFullyShown(count: Int, pubkeys: List<String>): Bo
 internal const val LikeReactionGroupKey = "like"
 internal const val MaxPreviewUsers = 5
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ReactionSummaryRow(
     totalReactionCount: Int,
@@ -417,18 +374,13 @@ internal fun ReactionSummaryRow(
         )
     }
 
-    // 行を表示幅以上にして、余裕があれば trailing を右端に、あふれたら並びの最後に続ける。
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-    Row(
-        modifier = Modifier
-            .horizontalScroll(rememberScrollState())
-            .widthIn(min = maxWidth),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-    Row(
+    // あふれたら折り返す（横スクロールはタブの左右の切り替えと取り合う）。trailing は残りの幅を取って右寄せにし、
+    // 入らなければ次の行の右端に出る。
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (likeCount > 0) Box {
             ReactionChip(
@@ -550,9 +502,9 @@ internal fun ReactionSummaryRow(
                 }
             }
         }
-    }
-        if (trailing != null) Box(Modifier.padding(start = 8.dp)) { trailing() }
-    }
+        if (trailing != null) {
+            Box(Modifier.weight(1f).padding(start = 2.dp), contentAlignment = Alignment.CenterEnd) { trailing() }
+        }
     }
 }
 
