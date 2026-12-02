@@ -136,3 +136,12 @@ internal inline fun articleDraftTraceLog(message: () -> String) {
         platformLog("[ArticleDraft] +${StartupTrace.elapsedMillis()}ms ${message()}")
     }
 }
+
+/** trueにするとトピック（チャンネル）の履歴の取り直し（取り終えなかったリレー・結果・諦め）をログ出力する。動作確認用。 */
+internal const val isChannelTraceEnabled = false
+
+internal inline fun channelTraceLog(message: () -> String) {
+    if (isChannelTraceEnabled) {
+        platformLog("[Channel] +${StartupTrace.elapsedMillis()}ms ${message()}")
+    }
+}

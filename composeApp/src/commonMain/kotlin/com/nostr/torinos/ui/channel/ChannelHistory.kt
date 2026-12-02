@@ -34,8 +34,25 @@ data class ChannelHistoryState(
 
 internal data class ChannelHistoryPage(
     val events: List<NostrEvent>,
+    /** どれかのリレーが取り終えた。取れた分で確定してよい（フィードと同じ）。 */
     val complete: Boolean,
     val fetchResult: com.nostr.torinos.network.FiniteFetchResult? = null,
+    /** 取り終えなかったリレーのうち、間を空けて取り直すもの。認証必須などは含めない。 */
+    val retryRelays: Set<String> = emptySet(),
+)
+
+/**
+ * 1回の取得結果をページにする。取れないリレーが1つあるだけで未完了にすると、毎回エラーの帯が出て
+ * 古い投稿の読み込みも止まるため、どれかのリレーが取り終えたら完了にする（docs/channel-history-relay-failure-design.md）。
+ */
+internal fun channelHistoryPage(
+    result: com.nostr.torinos.network.FiniteFetchResult,
+    events: List<NostrEvent>,
+): ChannelHistoryPage = ChannelHistoryPage(
+    events = events,
+    complete = result.anyAnswered,
+    fetchResult = result,
+    retryRelays = com.nostr.torinos.network.RelayFetchSummary(result.relays.mapValues { it.value.outcome }).retryable,
 )
 
 /** 本文の公開はページの終了時だけ行う。付随情報の更新はこの状態を変更しない。 */

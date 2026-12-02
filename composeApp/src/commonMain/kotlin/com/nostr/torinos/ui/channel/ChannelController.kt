@@ -1,6 +1,8 @@
 package com.nostr.torinos.ui.channel
 
 import com.nostr.torinos.network.collectRecovering
+import com.nostr.torinos.journal.JournalRelayRetries
+import com.nostr.torinos.util.channelTraceLog
 
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.ui.post.resolveDraftEmojis
@@ -184,20 +186,40 @@ internal class ChannelController(
     private val history = ChannelHistory(
         scope = scope,
         channelId = channelId,
-        fetch = ::fetchHistoryPage,
+        fetch = { filter -> fetchHistoryPage(filter).also { page -> retryUnfinishedRelays(filter, page.retryRelays) } },
         lookup = { id ->
             fetchHistoryPage(NostrFilter(ids = listOf(id), kinds = listOf(42), limit = 1))
                 .events.firstOrNull()
         },
     )
 
-    private suspend fun fetchHistoryPage(filter: NostrFilter): ChannelHistoryPage {
+    // 取り終えなかったリレーの取り直し。フィードの履歴と同じ間隔で、3回目の失敗で諦める。
+    private val historyRetries = JournalRelayRetries(
+        launch = { block -> launch { block() } },
+        log = { message -> channelTraceLog { "history ${message()} channel=${channelId.take(8)}" } },
+    )
+
+    /** [filter]のページを取り終えなかったリレーにだけ尋ね直し、届いた投稿を足す。 */
+    private fun retryUnfinishedRelays(filter: NostrFilter, relays: Set<String>) {
+        if (relays.isEmpty()) return
+        channelTraceLog { "history retry channel=${channelId.take(8)} relays=$relays" }
+        relays.forEach { relay ->
+            historyRetries.schedule(relay) { url ->
+                val page = fetchHistoryPage(filter, RelayTarget.Explicit(setOf(url)))
+                channelTraceLog { "history retried $url events=${page.events.size} complete=${page.complete}" }
+                history.supplement(page.events)
+                page.complete
+            }
+        }
+    }
+
+    private suspend fun fetchHistoryPage(filter: NostrFilter, target: RelayTarget = readTarget): ChannelHistoryPage {
         val events = mutableListOf<NostrEvent>()
         val result = fetchChannelPage(
             SubscriptionSpec(
                 id = "$histSubId-${requestSequence++}",
                 filters = listOf(filter),
-                target = readTarget,
+                target = target,
                 behavior = SubscriptionBehavior.Fetch(10_000),
             ),
             // 応答しない推奨リレーが1件あってもページ全体を未完了にしない。
@@ -208,7 +230,7 @@ internal class ChannelController(
         val retainedEvents = events.filterNot { it.id in locallyDeletedMessageIds }.distinctBy { it.id }
         retainedEvents.maxWithOrNull(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id })
             ?.let { recordLatestMessage(it) }
-        return ChannelHistoryPage(retainedEvents, result.allAnswered, result)
+        return channelHistoryPage(result, retainedEvents)
     }
 
     private suspend fun recordLatestMessage(event: NostrEvent) {
@@ -1226,6 +1248,8 @@ internal class ChannelController(
         val transition = ChannelRelayPlanner.transition(previous, next)
         logRelayContext("transition gen=$generation added=${transition.addedRelays.size}")
         relayTransitionJob?.cancel()
+        // 古い集合のリレーに尋ね続けない。新しい集合で取ったページが、必要なら取り直しを始め直す。
+        historyRetries.cancelAll()
         isRelayTransitioning = transition.needsWarmUp
         syncReadyState()
         relayTransitionJob = launch {
@@ -1335,6 +1359,7 @@ internal class ChannelController(
 
     fun close() {
         relayTransitionJob?.cancel()
+        historyRetries.cancelAll()
         pictureUploads.cancel()
         flushReadingPosition()
         jobs.forEach { it.cancel() }
