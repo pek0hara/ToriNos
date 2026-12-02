@@ -10,6 +10,9 @@ import com.nostr.torinos.model.matches
 import com.nostr.torinos.network.*
 import com.nostr.torinos.ui.article.buildArticleTags
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -21,12 +24,21 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlin.time.Clock
+import kotlin.time.TimeSource
+import com.nostr.torinos.util.articleDraftTraceLog
 
 internal interface ArticleDraftTransport {
     val loadIssues: List<ArticleDraftLoadIssue> get() = emptyList()
     /** Relays that did not finish the last load; drafts stored only there may be missing or stale. */
     val incompleteRelays: List<String> get() = emptyList()
+    /** The part of [incompleteRelays] worth asking again (not those that refused, such as for authentication). */
+    val retryableRelays: List<String> get() = emptyList()
     suspend fun load(): List<ArticleDraft>
+    /**
+     * Asks only [relays] again. The result still holds every draft known from earlier loads, so it replaces the
+     * list like [load] does, and the relays that finish leave [incompleteRelays].
+     */
+    suspend fun loadFrom(relays: Set<String>): List<ArticleDraft> = load()
     /** Like [load], but reports the drafts known so far each time a relay finishes, starting with the first. */
     suspend fun loadProgressively(onProgress: suspend (List<ArticleDraft>) -> Unit): List<ArticleDraft> = load()
     /** `d` of the account's published articles, so drafts without their base version still show as updates. */
@@ -55,29 +67,44 @@ internal class ArticleDraftRepository(
     private val ensureActive: () -> Unit = {},
     private val openSession: suspend (SubscriptionSpec) -> SubscriptionSession = NostrRepository::openSubscription,
     private val send: suspend (NostrEvent, Collection<String>) -> RelayPublishResult = { event, urls ->
-        NostrRepository.publishToRelaysWithResult(event, urls, awaitAcceptance = true)
+        // Like reactions: done once one relay accepts, while the rest finish in the repository's scope.
+        NostrRepository.publishToRelaysUntilFirstSuccess(event, urls, awaitAcceptance = true)
     },
     private val validate: (NostrEvent) -> Boolean = ::isValidEvent,
     private val nowSeconds: () -> Long = { Clock.System.now().epochSeconds },
+    /** Like the feed history: once a relay finishes, the others get this long before they are not waited for. */
+    private val settleMillis: Long = ARTICLE_DRAFT_SETTLE_MS,
 ) : ArticleDraftTransport {
     override var loadIssues: List<ArticleDraftLoadIssue> = emptyList()
         private set
     override var incompleteRelays: List<String> = emptyList()
         private set
+    override var retryableRelays: List<String> = emptyList()
+        private set
+    // Decrypting is the costly part (a round trip per draft with a remote signer), and a retry re-reads every draft.
+    private val decoded = mutableMapOf<String, ArticleDraft?>()
     private val latestEvents = mutableMapOf<String, NostrEvent>()
     private val lastAttemptedAt = mutableMapOf<String, Long>()
     override suspend fun load(): List<ArticleDraft> = loadProgressively {}
-    override suspend fun loadProgressively(onProgress: suspend (List<ArticleDraft>) -> Unit): List<ArticleDraft> {
+    override suspend fun loadProgressively(onProgress: suspend (List<ArticleDraft>) -> Unit): List<ArticleDraft> =
+        loadFromRelays(null, onProgress)
+    override suspend fun loadFrom(relays: Set<String>): List<ArticleDraft> = loadFromRelays(relays) {}
+    private suspend fun loadFromRelays(only: Set<String>?, onProgress: suspend (List<ArticleDraft>) -> Unit): List<ArticleDraft> = coroutineScope {
         ensureActive()
-        val relays = readRelays()
+        val relays = only ?: readRelays()
         check(relays.isNotEmpty()) { "記事下書きを取得するリレーがありません" }
         val filter = NostrFilter(kinds = listOf(ARTICLE_DRAFT_KIND), authors = listOf(signer.pubkey),
             parentKindTags = listOf(NIP23_ARTICLE_KIND.toString()), limit = 1000)
-        val session = openSession(SubscriptionSpec("article-drafts-${articleLocalId()}", listOf(filter),
+        val started = TimeSource.Monotonic.markNow()
+        val subscriptionId = "article-drafts-${articleLocalId()}"
+        articleDraftTraceLog { "load start sub=$subscriptionId relays=${only?.joinToString() ?: relays.size} signer=${signer.method}" }
+        val session = openSession(SubscriptionSpec(subscriptionId, listOf(filter),
             RelayTarget.Explicit(relays), SubscriptionBehavior.Fetch(10_000), deduplicateEvents = false))
+        articleDraftTraceLog { "load opened sub=$subscriptionId in ${started.elapsedNow().inWholeMilliseconds}ms" }
         val events = mutableListOf<NostrEvent>()
-        // Decrypting is the costly part, and each relay that finishes re-reads the drafts so far.
-        val decoded = mutableMapOf<String, ArticleDraft?>()
+        val eventsPerRelay = mutableMapOf<String, Int>()
+        var decodeMillis = 0L
+        var decodeCount = 0
         fun snapshot(): Pair<Map<String, NostrEvent>, List<NostrEvent>> {
             // Include our accepted writes, so a relay's delayed indexing cannot revert a just-saved draft.
             val latest = (events + latestEvents.values).groupBy { it.tags.tagValue("d") }.mapNotNull { (id, versions) ->
@@ -85,16 +112,53 @@ internal class ArticleDraftRepository(
             }.toMap()
             return latest to latest.values.filter { it.content.isNotEmpty() }
         }
-        suspend fun decode(event: NostrEvent) = decoded.getOrPut(event.id) { decodeArticleDraft(event, signer) }
+        suspend fun decode(event: NostrEvent) = decoded.getOrPut(event.id) {
+            val mark = TimeSource.Monotonic.markNow()
+            decodeArticleDraft(event, signer).also { draft ->
+                val ms = mark.elapsedNow().inWholeMilliseconds
+                decodeMillis += ms
+                decodeCount++
+                articleDraftTraceLog { "decode d=${event.tags.tagValue("d")} id=${event.id.take(8)} bytes=${event.content.length} " +
+                    "${ms}ms ok=${draft != null}" }
+            }
+        }
         var outcomes: Map<String, RelayOutcome>? = null
+        var settleJob: Job? = null
         try {
             session.signals.untilFetchCompleted().collect { signal -> when (signal) {
-                is SubscriptionSignal.Event -> if (filter.matches(signal.event) && validate(signal.event)) events += signal.event
-                is SubscriptionSignal.Eose -> { ensureActive(); onProgress(snapshot().second.mapNotNull { decode(it) }) }
-                is SubscriptionSignal.FetchCompleted -> outcomes = signal.outcomes
+                is SubscriptionSignal.Event -> if (filter.matches(signal.event) && validate(signal.event)) {
+                    events += signal.event
+                    eventsPerRelay[signal.relayUrl] = (eventsPerRelay[signal.relayUrl] ?: 0) + 1
+                }
+                is SubscriptionSignal.Eose -> {
+                    ensureActive()
+                    // Relays still loading a second after the first one finished are not waited for; they are retried.
+                    if (settleJob == null) settleJob = launch {
+                        delay(settleMillis)
+                        articleDraftTraceLog { "load settle at ${started.elapsedNow().inWholeMilliseconds}ms" }
+                        session.finishPendingRelays()
+                    }
+                    articleDraftTraceLog { "load eose ${signal.relayUrl} at ${started.elapsedNow().inWholeMilliseconds}ms " +
+                        "events=${eventsPerRelay[signal.relayUrl] ?: 0}" }
+                    val mark = TimeSource.Monotonic.markNow()
+                    val partial = snapshot().second.mapNotNull { decode(it) }
+                    val decodedAt = mark.elapsedNow().inWholeMilliseconds
+                    onProgress(partial)
+                    articleDraftTraceLog { "load progress drafts=${partial.size} decode=${decodedAt}ms " +
+                        "apply=${mark.elapsedNow().inWholeMilliseconds - decodedAt}ms" }
+                }
+                is SubscriptionSignal.Closed -> articleDraftTraceLog { "load closed ${signal.relayUrl} " +
+                    "at ${started.elapsedNow().inWholeMilliseconds}ms reason=${signal.reason}" }
+                is SubscriptionSignal.FetchCompleted -> {
+                    outcomes = signal.outcomes
+                    articleDraftTraceLog { "load completed at ${started.elapsedNow().inWholeMilliseconds}ms " +
+                        signal.outcomes.entries.joinToString { (url, outcome) -> "$url=$outcome" } }
+                }
                 else -> Unit
             } }
-        } finally { withContext(NonCancellable) { session.close() } }
+        } finally { settleJob?.cancel(); withContext(NonCancellable) { session.close() } }
+        articleDraftTraceLog { "load done total=${started.elapsedNow().inWholeMilliseconds}ms events=${events.size} " +
+            "decoded=$decodeCount decodeTotal=${decodeMillis}ms" }
         ensureActive()
         // One unreachable relay must not hide every draft; only a fetch with no completed relay is a failure.
         val completed = outcomes.orEmpty().filterValues { it == RelayOutcome.Eose }.keys
@@ -109,24 +173,39 @@ internal class ArticleDraftRepository(
         }
         latestEvents.putAll(latest)
         loadIssues = issues
-        incompleteRelays = outcomes.orEmpty().keys.filterNot { it in completed }.sorted()
-        return drafts
+        val summary = RelayFetchSummary(outcomes.orEmpty())
+        val earlierIncomplete = if (only == null) emptyList() else incompleteRelays.filterNot { it in relays }
+        val earlierRetryable = if (only == null) emptyList() else retryableRelays.filterNot { it in relays }
+        incompleteRelays = (earlierIncomplete + summary.failed.keys).distinct().sorted()
+        retryableRelays = (earlierRetryable + summary.retryable).distinct().sorted()
+        drafts
     }
-    override suspend fun loadPublishedIdentifiers(): Set<String> {
+    override suspend fun loadPublishedIdentifiers(): Set<String> = coroutineScope {
         ensureActive()
         val relays = readRelays()
-        if (relays.isEmpty()) return emptySet()
+        if (relays.isEmpty()) return@coroutineScope emptySet()
         val filter = NostrFilter(kinds = listOf(NIP23_ARTICLE_KIND), authors = listOf(signer.pubkey), limit = 1000)
         val session = openSession(SubscriptionSpec("article-published-${articleLocalId()}", listOf(filter),
             RelayTarget.Explicit(relays), SubscriptionBehavior.Fetch(10_000)))
         val identifiers = mutableSetOf<String>()
+        val started = TimeSource.Monotonic.markNow()
+        var settleJob: Job? = null
         try {
             session.signals.untilFetchCompleted().collect { signal ->
                 if (signal is SubscriptionSignal.Event && filter.matches(signal.event) && validate(signal.event))
                     signal.event.tags.tagValue("d")?.let(identifiers::add)
+                // Only marks drafts as updates, so like the draft list it does not wait for a silent relay.
+                if (signal is SubscriptionSignal.Eose && settleJob == null) settleJob = launch {
+                    delay(settleMillis)
+                    session.finishPendingRelays()
+                }
+                if (signal is SubscriptionSignal.FetchCompleted) articleDraftTraceLog {
+                    "published completed at ${started.elapsedNow().inWholeMilliseconds}ms count=${identifiers.size} " +
+                        signal.outcomes.entries.joinToString { (url, outcome) -> "$url=$outcome" }
+                }
             }
-        } finally { withContext(NonCancellable) { session.close() } }
-        return identifiers
+        } finally { settleJob?.cancel(); withContext(NonCancellable) { session.close() } }
+        identifiers
     }
     override suspend fun save(draft: ArticleDraft) {
         require(draft.ownerPubkey == signer.pubkey)
@@ -138,7 +217,11 @@ internal class ArticleDraftRepository(
             torinos = metadata, torinosContentLayout = serialized.layout)
         val plaintext = articleJson.encodeToString(payload)
         check(plaintext.encodeToByteArray().size <= 65_535) { "下書きの保存データが暗号化上限を超えています。本文・説明・設定を短くしてください" }
-        write(draft, signer.encryptToSelf(plaintext))
+        val mark = TimeSource.Monotonic.markNow()
+        val encrypted = signer.encryptToSelf(plaintext)
+        articleDraftTraceLog { "save encrypt draft=${draft.draftId} plain=${plaintext.length} " +
+            "${mark.elapsedNow().inWholeMilliseconds}ms signer=${signer.method}" }
+        write(draft, encrypted)
     }
     override suspend fun delete(draft: ArticleDraft) { write(draft, "") }
     private suspend fun write(draft: ArticleDraft, content: String) {
@@ -148,12 +231,20 @@ internal class ArticleDraftRepository(
         val identifier = draft.relayDraftIdentifier ?: "article-${draft.draftId}"
         val minimum = maxOf(latestEvents[identifier]?.createdAt ?: 0, lastAttemptedAt[identifier] ?: 0) + 1
         check(minimum <= nowSeconds() + 5) { "下書きの時刻を確認してから再試行してください" }
+        val waitMark = TimeSource.Monotonic.markNow()
         withTimeout(6_000) { while (nowSeconds() < minimum) delay(100) }
+        val waited = waitMark.elapsedNow().inWholeMilliseconds
         ensureActive()
+        val signMark = TimeSource.Monotonic.markNow()
         val event = signer.sign(content, ARTICLE_DRAFT_KIND, listOf(listOf("d", identifier),
             listOf("k", NIP23_ARTICLE_KIND.toString()), listOf("client", "ToriNos")), nowSeconds())
+        val signed = signMark.elapsedNow().inWholeMilliseconds
         lastAttemptedAt[identifier] = event.createdAt
+        val sendMark = TimeSource.Monotonic.markNow()
         val result = send(event, urls)
+        articleDraftTraceLog { "write ${if (content.isEmpty()) "delete" else "save"} d=$identifier timestampWait=${waited}ms " +
+            "sign=${signed}ms send=${sendMark.elapsedNow().inWholeMilliseconds}ms relays=${urls.size} " +
+            "ok=${result.succeededRelays.size} failed=${result.failedRelays.entries.joinToString { (url, reason) -> "$url($reason)" }}" }
         ensureActive()
         check(result.succeededRelays.isNotEmpty()) { "記事下書きをリレーに保存できませんでした。入力を保持しています" }
         latestEvents[identifier] = event
@@ -188,6 +279,8 @@ internal suspend fun decodeArticleDraft(event: NostrEvent, signer: AccountSigner
 }
 private fun List<List<String>>.tagValue(name: String) = firstOrNull { it.firstOrNull() == name }?.getOrNull(1)
 internal const val ARTICLE_DRAFT_KIND = 31234
+/** Same as the feed history (`HISTORY_RELAY_SETTLE_DELAY_MS`) and the journal. */
+internal const val ARTICLE_DRAFT_SETTLE_MS = 1_000L
 /** Ends with [SubscriptionSignal.FetchCompleted] instead of waiting for the session to close its stream. */
 private fun Flow<SubscriptionSignal>.untilFetchCompleted() = transformWhile { signal ->
     emit(signal)

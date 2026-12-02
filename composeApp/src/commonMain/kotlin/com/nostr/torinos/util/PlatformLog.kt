@@ -123,3 +123,16 @@ internal inline fun timelineTraceLog(message: () -> String) {
         platformLog("[Timeline] +${StartupTrace.elapsedMillis()}ms ${message()}")
     }
 }
+
+/**
+ * trueにすると記事下書きの読み込み・保存・削除を、プロセス起動からの経過ミリ秒つきでログ出力する。
+ * リレーごとのEOSE・時間切れ、復号・署名・暗号化・送信の所要時間、ストアのロック待ちを出す。もたつきの調査用。
+ * 鍵・本文・暗号文は出さない。
+ */
+internal const val isArticleDraftTraceEnabled = false
+
+internal inline fun articleDraftTraceLog(message: () -> String) {
+    if (isArticleDraftTraceEnabled) {
+        platformLog("[ArticleDraft] +${StartupTrace.elapsedMillis()}ms ${message()}")
+    }
+}

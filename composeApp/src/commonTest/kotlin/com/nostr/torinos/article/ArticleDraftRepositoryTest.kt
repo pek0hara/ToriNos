@@ -5,6 +5,7 @@ import com.nostr.torinos.crypto.Nip44
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.network.*
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlin.test.*
@@ -281,5 +282,102 @@ class ArticleDraftRepositoryTest {
             validate = { true })
         assertEquals(listOf("届いた"), repository.load().map { it.title })
         assertEquals(setOf("published"), repository.loadPublishedIdentifiers())
+    }
+    @Test fun slowRelaysAreNotWaitedForMoreThanOneSecondAfterTheFirstEose() = runTest {
+        val signer = Signer(owner)
+        val slow = "wss://slow.example"
+        val down = "wss://down.example"
+        val session = ScriptedSession { testScheduler.currentTime }
+        session.send(SubscriptionSignal.Event(relay, draftEvent(signer, "a", "届いた", 100), false))
+        session.send(SubscriptionSignal.Eose(relay))
+        session.onFinish = mapOf(relay to RelayOutcome.Eose, slow to RelayOutcome.TimedOut,
+            down to RelayOutcome.Closed("auth-required: x", RetryDisposition.RetryAfterAuth))
+        val repository = ArticleDraftRepository(signer, { setOf(relay, slow, down) }, { listOf(relay) },
+            openSession = { session }, validate = { true })
+        assertEquals(listOf("届いた"), repository.load().map { it.title })
+        assertEquals(1_000L, session.finishedAt)
+        assertEquals(listOf(down, slow).sorted(), repository.incompleteRelays)
+        // Only relays that may answer later are retried; one that wants authentication would refuse again.
+        assertEquals(listOf(slow), repository.retryableRelays)
+    }
+    @Test fun relaysThatAllFinishAreNotCutShortAndNoEoseMeansNoCut() = runTest {
+        val signer = Signer(owner)
+        val session = ScriptedSession { testScheduler.currentTime }
+        session.send(SubscriptionSignal.Eose(relay))
+        session.complete(mapOf(relay to RelayOutcome.Eose))
+        val repository = ArticleDraftRepository(signer, { setOf(relay) }, { listOf(relay) },
+            openSession = { session }, validate = { true })
+        repository.load()
+        assertNull(session.finishedAt)
+        val silent = ScriptedSession { testScheduler.currentTime }
+        silent.complete(mapOf(relay to RelayOutcome.TimedOut), timedOut = true)
+        assertFailsWith<IllegalStateException> {
+            ArticleDraftRepository(signer, { setOf(relay) }, { listOf(relay) }, openSession = { silent }, validate = { true }).load()
+        }
+        assertNull(silent.finishedAt)
+    }
+    @Test fun retryingOneRelayAddsItsDraftsKeepsTheOthersAndDoesNotDecryptThemAgain() = runTest {
+        var decrypts = 0
+        val signer = object : Signer(owner) {
+            override suspend fun nip44Decrypt(content: String, peerPubkey: String): String {
+                decrypts++
+                return super.nip44Decrypt(content, peerPubkey)
+            }
+        }
+        val slow = "wss://slow.example"
+        val first = draftEvent(signer, "a", "最初の読み込み", 100)
+        val late = draftEvent(signer, "b", "取り直しで届いた", 100)
+        val targets = mutableListOf<RelayTarget>()
+        val repository = ArticleDraftRepository(signer, { setOf(relay, slow) }, { listOf(relay) },
+            openSession = { spec ->
+                targets += spec.target
+                if (targets.size == 1) session(listOf(SubscriptionSignal.Event(relay, first, false), SubscriptionSignal.Eose(relay),
+                    SubscriptionSignal.FetchCompleted(mapOf(relay to RelayOutcome.Eose, slow to RelayOutcome.TimedOut), true)))
+                else session(listOf(SubscriptionSignal.Event(slow, late, false), SubscriptionSignal.Eose(slow),
+                    SubscriptionSignal.FetchCompleted(mapOf(slow to RelayOutcome.Eose), false)))
+            }, validate = { true })
+        repository.load()
+        assertEquals(listOf(slow), repository.retryableRelays)
+        decrypts = 0
+        val retried = repository.loadFrom(setOf(slow))
+        assertEquals(RelayTarget.Explicit(setOf(slow)), targets.last())
+        assertEquals(listOf("取り直しで届いた", "最初の読み込み").sorted(), retried.map { it.title }.sorted())
+        assertEquals(1, decrypts)
+        assertTrue(repository.incompleteRelays.isEmpty())
+        assertTrue(repository.retryableRelays.isEmpty())
+    }
+    @Test fun publishedIdentifiersDoNotWaitForASilentRelayEither() = runTest {
+        val signer = Signer(owner)
+        val silent = "wss://silent.example"
+        val session = ScriptedSession { testScheduler.currentTime }
+        session.send(SubscriptionSignal.Event(relay, NostrEvent("ab".repeat(32), owner, 100, 30023,
+            listOf(listOf("d", "published")), "本文", "sig"), false))
+        session.send(SubscriptionSignal.Eose(relay))
+        session.onFinish = mapOf(relay to RelayOutcome.Eose, silent to RelayOutcome.TimedOut)
+        val repository = ArticleDraftRepository(signer, { setOf(relay, silent) }, { listOf(relay) },
+            openSession = { session }, validate = { true })
+        assertEquals(setOf("published"), repository.loadPublishedIdentifiers())
+        assertEquals(1_000L, session.finishedAt)
+    }
+    private suspend fun draftEvent(signer: AccountSigner, d: String, title: String, createdAt: Long): NostrEvent {
+        val payload = ArticleDraftPayload(owner, createdAt, tags = listOf(listOf("d", "article-$d"), listOf("title", title)), content = "本文")
+        return signer.sign(signer.encryptToSelf(articleJson.encodeToString(payload)), 31234,
+            listOf(listOf("d", d), listOf("k", "30023")), createdAt)
+    }
+    /** 信号を順に流す。[finishPendingRelays]が呼ばれたら[onFinish]で完了する（`NostrRepository`と同じ）。 */
+    private class ScriptedSession(private val now: () -> Long) : SubscriptionSession {
+        private val channel = kotlinx.coroutines.channels.Channel<SubscriptionSignal>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        var onFinish: Map<String, RelayOutcome> = emptyMap()
+        var finishedAt: Long? = null
+        override val id = "scripted"
+        override val signals = channel.receiveAsFlow()
+        fun send(signal: SubscriptionSignal) { channel.trySend(signal) }
+        fun complete(outcomes: Map<String, RelayOutcome>, timedOut: Boolean = false) {
+            channel.trySend(SubscriptionSignal.FetchCompleted(outcomes, timedOut))
+            channel.close()
+        }
+        override suspend fun finishPendingRelays() { finishedAt = now(); complete(onFinish, timedOut = true) }
+        override suspend fun update(filters: List<com.nostr.torinos.model.NostrFilter>, target: RelayTarget) = Unit
+        override suspend fun close() { channel.close() }
     }
 }

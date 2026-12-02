@@ -143,6 +143,8 @@ class ArticleEditorViewModel(
         launch {
             try {
                 val session = accountSession ?: error("記事の作成にはログインしてください")
+                val openMark = kotlin.time.TimeSource.Monotonic.markNow()
+                com.nostr.torinos.util.articleDraftTraceLog { "editor open start draftId=$draftId edit=$editIdentifier" }
                 // An update already being written resumes from its draft instead of starting a second one.
                 val resumed = if (draftId == null && editPubkey == session.pubkey && editIdentifier != null)
                     store.read(session.pubkey).drafts.values.filter { it.articleIdentifier == editIdentifier }.maxByOrNull { it.updatedAt }
@@ -169,6 +171,8 @@ class ArticleEditorViewModel(
                 expectedRevision = draft.revision.takeIf { it > 0 }
                 baseline = draft
                 applyDraft(draft)
+                com.nostr.torinos.util.articleDraftTraceLog { "editor open loaded ${openMark.elapsedNow().inWholeMilliseconds}ms " +
+                    "body=${draft.bodyMarkdown.length} refs=${draft.references.size}" }
                 if (draft.revision > 0) { savedGeneration = editGeneration; lastSaved = draft.saveComparable() }
                 val data = store.read(session.pubkey)
                 _state.update { it.copy(publishAttempt = data.attempts.values.filter { a -> a.draft.draftId == draft.draftId && a.supersededBy == null }.maxByOrNull { a -> a.event.createdAt }) }
@@ -241,7 +245,9 @@ class ArticleEditorViewModel(
                     saveState = if (generation == editGeneration) ArticleSaveState.Saved else ArticleSaveState.Unsaved) }
                 return@withLock draft.copy(revision = 0)
             }
+            val saveMark = kotlin.time.TimeSource.Monotonic.markNow()
             val saved = store.save(draft, expectedRevision)
+            com.nostr.torinos.util.articleDraftTraceLog { "editor save ${saveMark.elapsedNow().inWholeMilliseconds}ms rev=${saved.revision}" }
             expectedRevision = saved.revision
             savedGeneration = generation
             lastSaved = saved.saveComparable()

@@ -1,11 +1,16 @@
 package com.nostr.torinos.article
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import com.nostr.torinos.journal.JournalRelayRetries
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
+import com.nostr.torinos.util.articleDraftTraceLog
+import kotlin.time.TimeSource
 
 @Serializable internal data class ArticleStoreData(
     val schemaVersion: Int = 1,
@@ -43,6 +48,8 @@ internal class ArticleDraftStore(
     private val transport: ArticleDraftTransport? = null,
 ) {
     private val mutex = Mutex()
+    /** Retries of the relays the last load did not finish. A new load replaces them. */
+    private var retries: JournalRelayRetries? = null
     private fun decode(raw: String?, owner: String): ArticleStoreData {
         if (raw == null) return ArticleStoreData()
         val root = try { articleJson.parseToJsonElement(raw).jsonObject.toMutableMap() }
@@ -66,19 +73,40 @@ internal class ArticleDraftStore(
         return try { articleJson.decodeFromJsonElement<ArticleStoreData>(JsonObject(root)) }
             catch (e: Exception) { throw ArticleStoreCorrupt() }
     }
-    suspend fun read(owner: String): ArticleStoreData = mutex.withLock { decode(storage.read(owner), owner) }
+    suspend fun read(owner: String): ArticleStoreData {
+        val mark = TimeSource.Monotonic.markNow()
+        return mutex.withLock {
+            val waited = mark.elapsedNow().inWholeMilliseconds
+            val raw = storage.read(owner)
+            decode(raw, owner).also { data ->
+                val total = mark.elapsedNow().inWholeMilliseconds
+                if (total >= 50) articleDraftTraceLog { "store read lockWait=${waited}ms decode=${total - waited}ms " +
+                    "bytes=${raw?.length ?: 0} drafts=${data.drafts.size}" }
+            }
+        }
+    }
     /**
      * Reloads drafts from the relays. [onProgress] gets the list each time a relay finishes; until the load
      * completes, drafts already in memory stay listed. The lock is held only to apply results, so the
      * editor can open and save while a slow relay is still being waited for.
+     *
+     * Like the feed, relays that did not finish are asked again in [retryScope] (2 s, then 4 s, giving up after
+     * the third failure), and what they return is applied and reported through [onProgress] as well. Without a
+     * scope nothing is retried. All calls are expected on one thread, as [JournalRelayRetries] requires.
      */
-    suspend fun refreshDrafts(owner: String, onProgress: suspend (ArticleStoreData) -> Unit = {}) {
+    suspend fun refreshDrafts(owner: String, retryScope: CoroutineScope? = null, onProgress: suspend (ArticleStoreData) -> Unit = {}) {
         val relay = transport ?: return
+        retries?.cancelAll()
+        retries = null
         var applied = read(owner).drafts
         // A draft saved or deleted here during the load is newer than anything the load started from.
         fun localChanges(current: Map<String, ArticleDraft>) =
             (current.keys + applied.keys).filter { current[it] != applied[it] }.associateWith { current[it] }
-        suspend fun apply(drafts: List<ArticleDraft>, final: Boolean): ArticleStoreData = mutex.withLock {
+        val mark = TimeSource.Monotonic.markNow()
+        suspend fun apply(drafts: List<ArticleDraft>, final: Boolean): ArticleStoreData {
+            val lockMark = TimeSource.Monotonic.markNow()
+            return mutex.withLock {
+            val waited = lockMark.elapsedNow().inWholeMilliseconds
             check(drafts.all { it.ownerPubkey == owner })
             val raw = storage.read(owner)
             val current = decode(raw, owner)
@@ -91,18 +119,42 @@ internal class ArticleDraftStore(
             }
             if (!storage.compareAndSet(owner, raw, articleJson.encodeToString(refreshed))) throw ArticleStoreConflict()
             applied = merged
+            articleDraftTraceLog { "store apply final=$final drafts=${merged.size} lockWait=${waited}ms " +
+                "work=${lockMark.elapsedNow().inWholeMilliseconds - waited}ms" }
             refreshed
+            }
         }
-        val drafts = relay.loadProgressively { partial -> onProgress(apply(partial, final = false)) }
+        val drafts = relay.loadProgressively { partial ->
+            val data = apply(partial, final = false)
+            val uiMark = TimeSource.Monotonic.markNow()
+            onProgress(data)
+            articleDraftTraceLog { "store onProgress ui=${uiMark.elapsedNow().inWholeMilliseconds}ms" }
+        }
         apply(drafts, final = true)
+        articleDraftTraceLog { "store refreshDrafts total=${mark.elapsedNow().inWholeMilliseconds}ms retry=${relay.retryableRelays}" }
+        if (retryScope == null || relay.retryableRelays.isEmpty()) return
+        val scheduled = JournalRelayRetries(launch = { block -> retryScope.launch { block() } },
+            log = { message -> articleDraftTraceLog(message) })
+        retries = scheduled
+        relay.retryableRelays.forEach { url ->
+            scheduled.schedule(url) { retried ->
+                val result = relay.loadFrom(setOf(retried))
+                onProgress(apply(result, final = true))
+                retried !in relay.incompleteRelays
+            }
+        }
     }
     suspend fun loadPublishedIdentifiers(): Set<String> = transport?.loadPublishedIdentifiers().orEmpty()
     suspend fun loadDraft(owner: String, id: String): ArticleDraft? {
         read(owner).drafts[id]?.let { return it }
+        articleDraftTraceLog { "store loadDraft miss id=$id, refreshing from relays" }
         refreshDrafts(owner)
         return read(owner).drafts[id]
     }
-    suspend fun transaction(owner: String, transform: (ArticleStoreData) -> ArticleStoreData): ArticleStoreData = mutex.withLock {
+    suspend fun transaction(owner: String, transform: (ArticleStoreData) -> ArticleStoreData): ArticleStoreData {
+        val mark = TimeSource.Monotonic.markNow()
+        return mutex.withLock {
+        val waited = mark.elapsedNow().inWholeMilliseconds
         require(owner.isNotEmpty())
         val raw = storage.read(owner)
         val before = decode(raw, owner)
@@ -110,14 +162,20 @@ internal class ArticleDraftStore(
         check(after.drafts.values.all { it.ownerPubkey == owner })
         check(after.attempts.values.all { it.draft.ownerPubkey == owner && it.event.pubkey == owner })
         val encoded = articleJson.encodeToString(after)
+        val local = mark.elapsedNow().inWholeMilliseconds - waited
+        var saves = 0
+        var deletes = 0
         // Only article drafts leave the device, through their own encrypted relay records.
         // Publish attempts, editor archives, composer handoffs, and locks stay in session memory.
         transport?.let { relay ->
-            after.drafts.forEach { (id, draft) -> if (before.drafts[id] != draft) relay.save(draft) }
-            before.drafts.forEach { (id, draft) -> if (id !in after.drafts) relay.delete(draft) }
+            after.drafts.forEach { (id, draft) -> if (before.drafts[id] != draft) { saves++; relay.save(draft) } }
+            before.drafts.forEach { (id, draft) -> if (id !in after.drafts) { deletes++; relay.delete(draft) } }
         }
         if (!storage.compareAndSet(owner, raw, encoded)) throw ArticleStoreConflict()
+        articleDraftTraceLog { "store transaction lockWait=${waited}ms local=${local}ms bytes=${encoded.length} " +
+            "relaySaves=$saves relayDeletes=$deletes total=${mark.elapsedNow().inWholeMilliseconds}ms" }
         after
+        }
     }
     suspend fun save(draft: ArticleDraft, expectedRevision: Long?): ArticleDraft {
         var saved = draft.copy(revision = (expectedRevision ?: 0) + 1)

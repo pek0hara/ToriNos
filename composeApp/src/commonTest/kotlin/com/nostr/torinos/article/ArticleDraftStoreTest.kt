@@ -132,4 +132,68 @@ class ArticleDraftStoreTest {
         assertEquals(edited, store.read("a").drafts[loaded.draftId])
         assertEquals(created, store.read("a").drafts[created.draftId])
     }
+    /** The first load misses [slow]; asking [slow] again finds [late]. */
+    private class RetryingTransport(val known: ArticleDraft, val late: ArticleDraft, val slow: String) : ArticleDraftTransport {
+        val retriedAt = mutableListOf<Pair<Set<String>, Long>>()
+        var now: () -> Long = { 0 }
+        var failRetries = 0
+        override var incompleteRelays = emptyList<String>()
+        override var retryableRelays = emptyList<String>()
+        override suspend fun load(): List<ArticleDraft> {
+            incompleteRelays = listOf(slow); retryableRelays = listOf(slow)
+            return listOf(known)
+        }
+        override suspend fun loadFrom(relays: Set<String>): List<ArticleDraft> {
+            retriedAt += relays to now()
+            if (failRetries-- > 0) error("still unreachable")
+            incompleteRelays = emptyList(); retryableRelays = emptyList()
+            return listOf(known, late)
+        }
+        override suspend fun save(draft: ArticleDraft) = Unit
+        override suspend fun delete(draft: ArticleDraft) = Unit
+    }
+    @Test fun relaysThatDidNotFinishAreRetriedInTheBackgroundAndTheirDraftsAdded() = runTest {
+        val known = ArticleDraft(ownerPubkey = "a", title = "最初の読み込み", revision = 1)
+        val late = ArticleDraft(ownerPubkey = "a", title = "取り直しで届いた", revision = 1)
+        val transport = RetryingTransport(known, late, "wss://slow.example").apply { now = { testScheduler.currentTime }; failRetries = 1 }
+        val store = ArticleDraftStore(transport = transport)
+        val progress = mutableListOf<Set<String>>()
+        store.refreshDrafts("a", retryScope = backgroundScope) { data -> progress += data.drafts.values.map { it.title }.toSet() }
+        assertEquals(listOf("最初の読み込み"), store.read("a").drafts.values.map { it.title })
+        assertEquals(listOf("wss://slow.example"), store.read("a").incompleteDraftRelays)
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+        // Same waits as the feed history: 2 s, then 4 s after a failed retry.
+        assertEquals(listOf(setOf("wss://slow.example") to 2_000L, setOf("wss://slow.example") to 6_000L), transport.retriedAt)
+        assertEquals(setOf("最初の読み込み", "取り直しで届いた"), store.read("a").drafts.values.map { it.title }.toSet())
+        assertTrue(store.read("a").incompleteDraftRelays.isEmpty())
+        assertEquals(setOf("最初の読み込み", "取り直しで届いた"), progress.last())
+    }
+    @Test fun withoutARetryScopeOrRetryableRelaysNothingIsRetried() = runTest {
+        val known = ArticleDraft(ownerPubkey = "a", title = "最初の読み込み", revision = 1)
+        val transport = RetryingTransport(known, known, "wss://slow.example")
+        ArticleDraftStore(transport = transport).refreshDrafts("a")
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertTrue(transport.retriedAt.isEmpty())
+        val stopped = object : ArticleDraftTransport by transport {
+            override val retryableRelays get() = emptyList<String>()
+        }
+        ArticleDraftStore(transport = stopped).refreshDrafts("a", retryScope = backgroundScope)
+        testScheduler.advanceTimeBy(60_000)
+        testScheduler.runCurrent()
+        assertTrue(transport.retriedAt.isEmpty())
+    }
+    @Test fun aNewLoadCancelsTheRetriesOfThePreviousOne() = runTest {
+        val known = ArticleDraft(ownerPubkey = "a", title = "最初の読み込み", revision = 1)
+        val transport = RetryingTransport(known, known, "wss://slow.example").apply { now = { testScheduler.currentTime } }
+        val store = ArticleDraftStore(transport = transport)
+        store.refreshDrafts("a", retryScope = backgroundScope)
+        testScheduler.advanceTimeBy(1_000)
+        store.refreshDrafts("a", retryScope = backgroundScope)
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+        // Only the second load's retry runs, 2 s after it.
+        assertEquals(listOf(setOf("wss://slow.example") to 3_000L), transport.retriedAt)
+    }
 }

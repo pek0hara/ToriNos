@@ -28,6 +28,8 @@ import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.time.TimeSource
+import com.nostr.torinos.util.articleDraftTraceLog
 
 internal data class ArticleDraftSummary(
     val id: String, val title: String, val preview: String, val updatedAt: Long, val revision: Long,
@@ -108,7 +110,10 @@ internal fun formatDraftUpdatedAt(
     var drafts by remember { mutableStateOf<List<ArticleDraft>>(emptyList()) }
     var publishedIdentifiers by remember { mutableStateOf<Set<String>>(emptySet()) }
     val summaries = remember(drafts, publishedIdentifiers) {
-        drafts.sortedByDescending { it.updatedAt }.map { it.toSummary(publishedIdentifiers) }
+        val mark = TimeSource.Monotonic.markNow()
+        drafts.sortedByDescending { it.updatedAt }.map { it.toSummary(publishedIdentifiers) }.also {
+            articleDraftTraceLog { "list summaries=${it.size} ${mark.elapsedNow().inWholeMilliseconds}ms" }
+        }
     }
     var error by remember { mutableStateOf<String?>(null) }
     var deletion by remember { mutableStateOf<ArticleDraftSummary?>(null) }
@@ -121,21 +126,36 @@ internal fun formatDraftUpdatedAt(
     val scope = rememberCoroutineScope()
     fun show(data: ArticleStoreData) { drafts = data.drafts.values.toList(); loading = false }
     suspend fun reload() {
+        val mark = TimeSource.Monotonic.markNow()
+        articleDraftTraceLog { "list reload start" }
         try {
             refreshing = true
             error = null
-            store.refreshDrafts(owner) { show(it) }
+            store.refreshDrafts(owner, retryScope = scope) { data ->
+                show(data)
+                // Retries after the load report here too; they clear the warning for the relays they reach.
+                if (!refreshing) { issues = data.relayDraftIssues; incompleteRelays = data.incompleteDraftRelays }
+            }
             val data = store.read(owner)
             issues = data.relayDraftIssues
             incompleteRelays = data.incompleteDraftRelays
             show(data)
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message } finally { loading = false; refreshing = false }
+        catch (e: Exception) { error = e.message } finally {
+            loading = false; refreshing = false
+            articleDraftTraceLog { "list reload end ${mark.elapsedNow().inWholeMilliseconds}ms error=$error" }
+        }
     }
     LaunchedEffect(owner) {
         // Drafts already read in this session show at once; the relays are asked again behind them.
         runCatching { store.read(owner) }.getOrNull()?.takeIf { it.drafts.isNotEmpty() }?.let(::show)
-        launch { runCatching { store.loadPublishedIdentifiers() }.getOrNull()?.let { publishedIdentifiers = it } }
+        launch {
+            val mark = TimeSource.Monotonic.markNow()
+            runCatching { store.loadPublishedIdentifiers() }
+                .onFailure { if (it is CancellationException) throw it; articleDraftTraceLog { "list publishedIdentifiers failed: $it" } }
+                .getOrNull()?.let { publishedIdentifiers = it }
+            articleDraftTraceLog { "list publishedIdentifiers ${mark.elapsedNow().inWholeMilliseconds}ms count=${publishedIdentifiers.size}" }
+        }
         reload()
     }
     Scaffold(topBar = { AppTopBar(title = if (loading || error != null) "記事下書き" else "記事下書き（${summaries.size}件）", actions = { TextButton(onClick = { scope.launch { reload() } }, enabled = !refreshing) { Text("再取得") } }, navigationIcon = { TextButton(onClick = onBack) { Text("戻る") } }) }) { padding ->
@@ -148,9 +168,11 @@ internal fun formatDraftUpdatedAt(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            // Like the feed, a relay that does not answer is not an error; the drafts from the others are shown as they are.
             if (!loading && !refreshing && error == null && incompleteRelays.isNotEmpty()) item {
-                Text("取得できなかったリレーがあります。一部の下書きが欠けているか古い可能性があります: ${incompleteRelays.joinToString("、") { it.removePrefix("wss://") }}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text("取得できていないリレー: ${incompleteRelays.joinToString("、") { it.removePrefix("wss://") }}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             items(issues, key = { "issue-${it.eventId}" }) { issue ->
                 Text("${issue.message}（下書きID: ${issue.identifier}）", style = MaterialTheme.typography.bodySmall,
@@ -174,7 +196,14 @@ internal fun formatDraftUpdatedAt(
             }
         },
         confirmButton = { TextButton(onClick = { deleting = true; scope.launch {
-            try { store.delete(owner, d.id, d.revision); deletion = null; reload() }
+            val mark = TimeSource.Monotonic.markNow()
+            articleDraftTraceLog { "list delete start id=${d.id}" }
+            try {
+                store.delete(owner, d.id, d.revision)
+                articleDraftTraceLog { "list delete stored ${mark.elapsedNow().inWholeMilliseconds}ms" }
+                // The store already dropped the draft; asking every relay again would wait out an unreachable one.
+                deletion = null; show(store.read(owner))
+            }
             catch (e: Exception) { error = e.message; deletion = null }
             finally { deleting = false }
         } }, enabled = !deleting, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("削除") } },
