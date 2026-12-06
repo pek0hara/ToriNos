@@ -95,6 +95,8 @@ internal fun PostSearchResults(
     onOpenLikes: (eventId: String) -> Unit,
     onOpenReposts: (eventId: String) -> Unit,
     modifier: Modifier = Modifier,
+    cardActions: com.nostr.torinos.ui.timeline.CardEngagementActions? = null,
+    onReply: ((event: com.nostr.torinos.model.NostrEvent, preview: String) -> Unit)? = null,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         when (val body = postResultsBody(state.page, state.events.isNotEmpty())) {
@@ -114,36 +116,17 @@ internal fun PostSearchResults(
             )
             is PostResultsBody.Results -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 items(state.events, key = { it.id }) { event ->
-                    val engagement = state.engagements[event.id] ?: EMPTY_ENGAGEMENT
-                    NoteCardHost(
-                        model = NoteCardModel(
-                            event = event,
-                            profiles = state.profiles,
-                            author = NoteAuthorPresentation(
-                                profile = state.profiles[event.pubkey],
-                            ),
-                            engagement = NoteEngagementPresentation(
-                                replyCount = engagement.replyCount,
-                                reactionCount = engagement.reactionCount,
-                                likeReactionCount = engagement.likeReactionCount,
-                                customReactions = engagement.customReactions,
-                                unicodeReactions = engagement.unicodeReactions,
-                                reactionEvents = engagement.reactionEvents,
-                                repostCount = engagement.repostCount,
-                                repostPubkeys = engagement.repostPubkeys,
-                            ),
-                            references = NoteReferencePresentation(
-                            ),
-                            policy = NoteCardPolicy(
-                            ),
-                        ),
-                        actions = NoteCardActions(
-                            onUserClick = onUserClick,
-                            onNoteClick = onOpenThread,
-                            onOpenReplies = { onOpenReplies(event.id) },
-                            onOpenLikes = { onOpenLikes(event.id) },
-                            onOpenReposts = { onOpenReposts(event.id) },
-                        ),
+                    // フィードと同じく、いいね・絵文字・リポスト・返信ができる（ブックマークの一覧と共通）。
+                    com.nostr.torinos.ui.timeline.EngagedNoteCard(
+                        event = event,
+                        engagement = state.engagements[event.id],
+                        profiles = state.profiles,
+                        actions = cardActions,
+                        onUserClick = onUserClick,
+                        onOpenThread = onOpenThread,
+                        onOpenLikes = onOpenLikes,
+                        onOpenReposts = onOpenReposts,
+                        onReply = onReply,
                     )
                     HorizontalDivider()
                 }

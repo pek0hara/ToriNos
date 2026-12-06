@@ -25,6 +25,11 @@ internal data class SearchEngagement(
     val reactionEvents: List<NostrEvent> = emptyList(),
     val repostCount: Int = 0,
     val repostPubkeys: List<String> = emptyList(),
+    /** 返信（古い順）。カードの返信数の展開に使う。 */
+    val replies: List<NostrEvent> = emptyList(),
+    val quoteRepostEvents: List<NostrEvent> = emptyList(),
+    /** 自分のいいね・絵文字・リポストと送信中の操作を含む状態。操作できるカード（ブックマークの一覧）で使う。 */
+    val state: NoteEngagementState = NoteEngagementState(),
 )
 
 /** 取得方式は検索固有、集計規則とイベントは共通ストアを使う。 */
@@ -79,6 +84,9 @@ internal class SearchEngagementView(
             reactionEvents = projected.events.reactions.values.sortedWith(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }),
             repostCount = state.repostCount,
             repostPubkeys = (projected.events.reposts.values + projected.events.quotes.values).map { it.pubkey }.distinct(),
+            replies = projected.events.replies.values.sortedWith(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }),
+            quoteRepostEvents = projected.events.quotes.values.sortedWith(compareBy<NostrEvent> { it.createdAt }.thenBy { it.id }),
+            state = state,
         )
     }
 

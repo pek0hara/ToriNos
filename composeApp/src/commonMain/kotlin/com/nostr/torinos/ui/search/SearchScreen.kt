@@ -68,6 +68,8 @@ fun SearchScreen(
     onOpenReplies: (eventId: String) -> Unit = {},
     onOpenLikes: (eventId: String) -> Unit = {},
     onOpenReposts: (eventId: String) -> Unit = {},
+    /** 返信の入力欄を開く。null なら返信ボタンを出さない。 */
+    onReply: ((event: com.nostr.torinos.model.NostrEvent, preview: String) -> Unit)? = null,
     viewModel: SearchViewModel = com.nostr.torinos.account.accountSessionViewModel(key = "search") { SearchViewModel(it) },
 ) {
     val state by viewModel.state.collectAsState()
@@ -91,7 +93,7 @@ fun SearchScreen(
     }
     DismissKeyboardOnLeave()
 
-    val actions = remember(viewModel, onBack, onUserClick, onOpenThread, onOpenReplies, onOpenLikes, onOpenReposts) {
+    val actions = remember(viewModel, onBack, onUserClick, onOpenThread, onOpenReplies, onOpenLikes, onOpenReposts, onReply) {
         SearchActions(
             onBack = onBack,
             onSearch = { query -> viewModel.search(query, viewModel.state.value.selectedTab) },
@@ -104,6 +106,8 @@ fun SearchScreen(
             onOpenReplies = onOpenReplies,
             onOpenLikes = onOpenLikes,
             onOpenReposts = onOpenReposts,
+            cardActions = viewModel.cardActions,
+            onReply = onReply,
         )
     }
     SearchContent(initialQuery = initialQuery, state = state, posts = posts, actions = actions)
@@ -121,6 +125,8 @@ internal class SearchActions(
     val onOpenReplies: (eventId: String) -> Unit,
     val onOpenLikes: (eventId: String) -> Unit,
     val onOpenReposts: (eventId: String) -> Unit,
+    val cardActions: com.nostr.torinos.ui.timeline.CardEngagementActions? = null,
+    val onReply: ((event: com.nostr.torinos.model.NostrEvent, preview: String) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -259,6 +265,8 @@ internal fun SearchContent(
                             onOpenReplies = actions.onOpenReplies,
                             onOpenLikes = actions.onOpenLikes,
                             onOpenReposts = actions.onOpenReposts,
+                            cardActions = actions.cardActions,
+                            onReply = actions.onReply,
                         )
                     }
                     else -> UserSearchResults(

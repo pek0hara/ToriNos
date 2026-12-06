@@ -17,6 +17,17 @@ class SearchViewModel(accountSession: com.nostr.torinos.account.AccountSession? 
         nowEpochSeconds = { Clock.System.now().epochSeconds },
     )
 
+    /**
+     * 検索結果のカードのいいね・絵文字・リポスト（フィードと同じ動き）。送信中の操作は共有の一覧に入り、
+     * 検索結果の付随情報はそれを監視して表示し直すので、ここから画面を更新しなくてよい。
+     */
+    internal val cardActions = com.nostr.torinos.ui.timeline.CardEngagementActions(
+        scope = viewModelScope,
+        session = accountSession,
+        stateOf = { id -> controller.posts.state.value.engagements[id]?.state ?: com.nostr.torinos.engagement.NoteEngagementState() },
+        ownerTag = "search-" + kotlin.random.Random.nextLong(0, 36L * 36 * 36 * 36).toString(36),
+    )
+
     private var appliedInitialQuery: String? = null
 
     internal val state: StateFlow<SearchUiState> get() = controller.state

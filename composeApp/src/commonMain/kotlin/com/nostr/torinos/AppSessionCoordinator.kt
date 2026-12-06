@@ -290,6 +290,18 @@ internal fun AppSessionCoordinator(
             }
         }
 
+        // 検索結果・ブックマークの一覧のカードの操作の失敗（ui/timeline/CardEngagementActions.kt）。
+        LaunchedEffect(accountSession?.pubkey) {
+            val pubkey = accountSession?.pubkey ?: return@LaunchedEffect
+            com.nostr.torinos.ui.timeline.EngagementNotices.results.collect { notice ->
+                if (notice.accountPubkey != pubkey) return@collect
+                launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(notice.message)
+                }
+            }
+        }
+
         // 投稿の固定・解除の結果（docs/pinned-notes-design.md）。メニューを閉じた後でも出す。
         LaunchedEffect(accountSession?.pubkey) {
             val pubkey = accountSession?.pubkey ?: return@LaunchedEffect
@@ -1218,6 +1230,7 @@ internal fun AppSessionCoordinator(
                     onOpenReplies = { eventId -> nav.navigate(ThreadRoute(eventId)) },
                     onOpenLikes = { eventId -> nav.navigate(ThreadRoute(eventId, "likes")) },
                     onOpenReposts = { eventId -> nav.navigate(ThreadRoute(eventId, "reposts")) },
+                    onReply = { event, preview -> openReplyComposer(event, preview, NoteContext.Timeline) },
                 )
             }
         }
@@ -2114,6 +2127,7 @@ internal fun AppSessionCoordinator(
                             onOpenReplies = { eventId -> nav.navigate(ThreadRoute(eventId)) },
                             onOpenLikes = { eventId -> nav.navigate(ThreadRoute(eventId, "likes")) },
                             onOpenReposts = { eventId -> nav.navigate(ThreadRoute(eventId, "reposts")) },
+                            onReply = { event, preview -> openReplyComposer(event, preview, NoteContext.Timeline) },
                         )
                     }
                     composable<FollowingRoute> { backStack ->
