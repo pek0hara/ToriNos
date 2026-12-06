@@ -146,6 +146,12 @@ internal class ComposerCoordinator(
     var showKeySetup by mutableStateOf(false)
     var pendingKeyAction by mutableStateOf<PendingKeyAction?>(null)
 
+    /** ヘッダーの「ログイン」や「はじめよう」案内から、鍵設定だけを開く（ログイン後に何も再開しない）。 */
+    fun openLogin() {
+        pendingKeyAction = null
+        showKeySetup = true
+    }
+
     fun prepareQuote(event: NostrEvent) {
         clearPostContext(clearDraft = true)
         quoteToId = event.id

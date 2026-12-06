@@ -64,6 +64,7 @@ import com.nostr.torinos.chat.pendingInvites
 import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,6 +97,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.dropUnlessResumed
 import com.nostr.torinos.account.AccountSession
+import com.nostr.torinos.account.AccountSessions
 import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.crypto.isWebPlatform
 import com.nostr.torinos.crypto.isWriteSupported
@@ -211,6 +213,7 @@ internal fun AppSessionCoordinator(
     isAgeVerificationLoaded: Boolean,
     onAgeVerificationChanged: (String?) -> Unit,
     pendingComposerRequests: PendingComposerRequestHolder,
+    guestWelcome: GuestWelcomeRequest,
 ) {
         val nav = rememberNavController()
         val backStackEntry by nav.currentBackStackEntryAsState()
@@ -603,10 +606,7 @@ internal fun AppSessionCoordinator(
         }
 
         // ヘッダー左上（未ログイン時）の「ログイン」。設定の「アカウントを追加」と同じく、鍵設定だけを開く。
-        fun openLogin() {
-            composer.pendingKeyAction = null
-            composer.showKeySetup = true
-        }
+        fun openLogin() = composer.openLogin()
 
         fun openSearch(query: String) {
             if (isSidePanelMode) {
@@ -2150,6 +2150,30 @@ internal fun AppSessionCoordinator(
                 onAccept = { onAgeVerificationChanged(AgeVerificationAccepted) },
                 onReject = { onAgeVerificationChanged(AgeVerificationBlocked) },
                 onRetry = { onAgeVerificationChanged(null) },
+            )
+        }
+
+        // 年齢確認で「13歳以上です」を押した直後、ログインしていなければ「はじめよう」案内を出す。
+        // ログイン済み・招待リンクから起動したときは出さず、以後も出さない（docs/guest-onboarding-design.md）。
+        val guestWelcomeKind = if (ownPubkey == null && pendingInvite == null) {
+            val savedAccounts by produceState<Boolean?>(null) {
+                value = runCatching { AccountSessions.manager.listAccounts().isNotEmpty() }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(false)
+            }
+            savedAccounts?.let { guestWelcome.kindToShow(ownPubkey, hasPendingInvite = false, hasSavedAccounts = it) }
+        } else {
+            null
+        }
+        LaunchedEffect(ownPubkey, pendingInvite) {
+            if (ownPubkey != null || pendingInvite != null) guestWelcome.consume()
+        }
+        if (guestWelcomeKind != null && ageVerificationStatus == AgeVerificationAccepted && !composer.showKeySetup) {
+            GuestWelcomeSheet(
+                kind = guestWelcomeKind,
+                onCreateAccount = { guestWelcome.consume(); openLogin() },
+                onUseExistingKey = { guestWelcome.consume(); openLogin() },
+                onDismiss = guestWelcome::consume,
             )
         }
 

@@ -67,6 +67,8 @@ fun App() {
         var isAgeVerificationLoaded by remember { mutableStateOf(false) }
         // 鍵設定の完了でセッションが作り直されても、フィードの＋からの新規投稿の再開要求を失わない。
         val pendingComposerRequests = remember { PendingComposerRequestHolder() }
+        // 年齢確認の直後の「はじめよう」案内（docs/guest-onboarding-design.md）。
+        val guestWelcome = remember { GuestWelcomeRequest() }
 
         LaunchedEffect(accountTransitionError) {
             if (accountTransitionError != null) pendingComposerRequests.requestRegistration(null)
@@ -96,6 +98,7 @@ fun App() {
 
         fun updateAgeVerification(value: String?) {
             ageVerificationStatus = value
+            guestWelcome.onAgeVerificationAnswered(value)
             appScope.launch(appExceptionHandler) {
                 runCatching { LocalSettingsStorage.putString(AgeVerificationKey, value) }
                     .onFailure { error ->
@@ -112,6 +115,7 @@ fun App() {
                 isAgeVerificationLoaded = isAgeVerificationLoaded,
                 onAgeVerificationChanged = ::updateAgeVerification,
                 pendingComposerRequests = pendingComposerRequests,
+                guestWelcome = guestWelcome,
             )
         }
 
@@ -179,6 +183,7 @@ private fun AppSessionHost(
     isAgeVerificationLoaded: Boolean,
     onAgeVerificationChanged: (String?) -> Unit,
     pendingComposerRequests: PendingComposerRequestHolder,
+    guestWelcome: GuestWelcomeRequest,
 ) {
     when (state) {
         AccountSessionState.Loading,
@@ -198,6 +203,7 @@ private fun AppSessionHost(
                     isAgeVerificationLoaded = isAgeVerificationLoaded,
                     onAgeVerificationChanged = onAgeVerificationChanged,
                     pendingComposerRequests = pendingComposerRequests,
+                    guestWelcome = guestWelcome,
                 )
                 // 解錠や署名器での承認を待っているときだけ、本文の上に重ねて出す。
                 SignerStatusBanner(state.session, Modifier.align(Alignment.TopCenter))
@@ -214,6 +220,7 @@ private fun AppSessionHost(
                 isAgeVerificationLoaded = isAgeVerificationLoaded,
                 onAgeVerificationChanged = onAgeVerificationChanged,
                 pendingComposerRequests = pendingComposerRequests,
+                guestWelcome = guestWelcome,
             )
         }
     }
