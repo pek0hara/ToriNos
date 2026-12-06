@@ -1,7 +1,10 @@
 package com.nostr.torinos.network
 
 import com.nostr.torinos.model.NostrEvent
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,6 +19,9 @@ object RelayListEventCache {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun get(pubkey: String): NostrEvent? = events.value[pubkey]
+
+    /** [pubkey]の最新の kind:10002。プロフィール画面などが取得して[putEvent]したら流れる。 */
+    fun observe(pubkey: String): Flow<NostrEvent?> = events.map { it[pubkey] }.distinctUntilChanged()
 
     suspend fun getOrLoad(pubkey: String): NostrEvent? {
         get(pubkey)?.let { return it }
@@ -78,4 +84,29 @@ private fun Map<String, NostrEvent>.trimToNewestEvents(
         .take(size - maximumSize)
         .mapTo(hashSetOf()) { it.key }
     return filterKeys { it !in keysToRemove }
+}
+
+/**
+ * kind:10002 の `r` タグのリレー。タグの順のまま、重複は除く。
+ * 接続状態や接続プールは正規化した URL で引くため、ここでもそろえる（末尾の / などで別物扱いにしない）。
+ */
+internal fun NostrEvent.relayListUrls(): List<String> =
+    tags.mapNotNull { tag ->
+        tag.takeIf { it.size >= 2 && it[0] == "r" }
+            ?.get(1)
+            ?.let(::normalizeRelayUrl)
+    }.distinct()
+
+/**
+ * kind:10002 で受信用（`read` の印）だけのリレー。その人への返信などを受けるところで、本人の投稿は無いのが普通。
+ * 同じリレーが印なしや `write` でも載っていれば含めない。
+ */
+internal fun NostrEvent.relayListReadOnlyUrls(): Set<String> {
+    val markers = mutableMapOf<String, MutableSet<String>>()
+    tags.forEach { tag ->
+        if (tag.size < 2 || tag[0] != "r") return@forEach
+        val url = normalizeRelayUrl(tag[1]) ?: return@forEach
+        markers.getOrPut(url) { mutableSetOf() } += tag.getOrNull(2).orEmpty()
+    }
+    return markers.filterValues { it == setOf("read") }.keys
 }

@@ -13,6 +13,7 @@ import com.nostr.torinos.model.ReplyTarget
 import com.nostr.torinos.model.extractNostrAddressReferences
 import com.nostr.torinos.model.extractNostrEventReferences
 import com.nostr.torinos.emoji.CustomEmoji
+import com.nostr.torinos.network.OwnPublishedEvents
 import com.nostr.torinos.network.ImageUploader
 import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.RelayPublishResult
@@ -650,6 +651,9 @@ class PostViewModel(
                 }
                 Triple(event, publishResult, finalResult)
             }.onSuccess { (event, publishResult, finalResult) ->
+                // ジャーナルなど、取り直さずに表示へ足す画面へ知らせる。受け取ったリレーがそろったらもう一度知らせる。
+                OwnPublishedEvents.publish(event, publishResult.succeededRelays)
+                this@PostViewModel.launch { OwnPublishedEvents.publish(event, finalResult.await().succeededRelays) }
                 val deletionWarning = deleteRestoredMemoAfterPost(signer, restoredMemo)
                 val isCurrent = generation == draftGeneration
                 val completion = PostCompletion(

@@ -53,6 +53,25 @@ class JournalEngagementTest {
     }
 
     @Test
+    fun ownRepostIsRememberedButOwnQuoteIsNot() {
+        val aggregator = JournalEngagementAggregator(setOf(note, "other"), ownPubkey = OWNER)
+        aggregator.add(event("ownQuote", kind = 1, pubkey = OWNER, tags = listOf(listOf("q", note))))
+        aggregator.add(event("otherRepost", kind = 6, pubkey = OTHER, tags = listOf(listOf("e", note))))
+        aggregator.add(event("ownRepost", kind = 6, pubkey = OWNER, tags = listOf(listOf("e", note))))
+        aggregator.add(event("ownQuoteOnly", kind = 1, pubkey = OWNER, tags = listOf(listOf("q", "other"))))
+
+        assertEquals("ownRepost", aggregator.snapshot().getValue(note).summary.ownRepostEventId)
+        assertNull(aggregator.snapshot().getValue("other").summary.ownRepostEventId)
+    }
+
+    @Test
+    fun partialResultsKeepOwnRepost() {
+        val cached = mapOf(note to JournalNoteEngagement(summary = NoteEngagementState(ownRepostEventId = "mine")))
+        val merged = cached.mergeProgressive(mapOf(note to JournalNoteEngagement(summary = NoteEngagementState(repostCount = 1))))
+        assertEquals("mine", merged.getValue(note).summary.ownRepostEventId)
+    }
+
+    @Test
     fun kindOneRepliesUseTheReplyMarkerLikeTheFeed() {
         val aggregator = JournalEngagementAggregator(setOf(note, "root"), ownPubkey = null)
         val markedReply = event(

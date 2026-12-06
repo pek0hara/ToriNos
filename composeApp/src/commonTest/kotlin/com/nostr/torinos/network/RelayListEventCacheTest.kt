@@ -28,6 +28,31 @@ class RelayListEventCacheTest {
         assertEquals(smallerId, RelayListEventCache.get(pubkey))
     }
 
+    @Test
+    fun relayListUrlsAreNormalizedLikeConnectionKeys() {
+        // 接続状態は正規化した URL で引くため、末尾の / や大文字のままでは未接続に見える。
+        val event = NostrEvent(
+            id = "normalize",
+            pubkey = "relay-list-normalize-test",
+            createdAt = 1,
+            kind = 10002,
+            tags = listOf(
+                listOf("r", "wss://yabu.me/"),
+                listOf("r", "wss://Relay-JP.nostr.wirednet.jp"),
+                listOf("r", "wss://yabu.me"),
+                listOf("r", "not a relay"),
+                listOf("r", "wss://lang.relays.land/ja", "read"),
+            ),
+            content = "",
+            sig = "",
+        )
+
+        assertEquals(
+            listOf("wss://yabu.me", "wss://relay-jp.nostr.wirednet.jp", "wss://lang.relays.land/ja"),
+            event.relayListUrls(),
+        )
+    }
+
     private fun relayListEvent(
         pubkey: String,
         id: String,

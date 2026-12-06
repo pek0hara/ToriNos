@@ -141,6 +141,9 @@ object NostrRepository {
     private val _relayConnectionStates = MutableStateFlow<Map<String, RelayConnectionState>>(emptyMap())
     val relayConnectionStates: StateFlow<Map<String, RelayConnectionState>> =
         _relayConnectionStates.asStateFlow()
+    private val _unavailableRelayUrls = MutableStateFlow<Set<String>>(emptySet())
+    /** 接続できず、次の再試行を待っているリレー（[RelayHealth.isUnavailable]）。接続プールにあるものだけ。 */
+    val unavailableRelayUrls: StateFlow<Set<String>> = _unavailableRelayUrls.asStateFlow()
 
     init {
         scope.launch {
@@ -266,6 +269,13 @@ object NostrRepository {
                 relay.health.collect { health ->
                     val failureStarted = previousFailure == null && health.failure != null
                     previousFailure = health.failure
+                    stateMutex.withLock {
+                        if (activeRelays[relay.url]?.relay === relay) {
+                            _unavailableRelayUrls.update { urls ->
+                                if (health.isUnavailable) urls + relay.url else urls - relay.url
+                            }
+                        }
+                    }
                     if (failureStarted) notifyLiveRelayUnavailable(relay, health.failure)
                     if (health.isUnavailable) sweepUnavailableFetches()
                 }
@@ -288,6 +298,7 @@ object NostrRepository {
         val (removed, added) = connectionPool.reconcile(desiredUrls) { relayLastMessageAt.remove(it) }
         activeRelayCount.value = activeRelays.size
         _relayConnectionStates.update { states -> states.filterKeys { it in desiredUrls } }
+        _unavailableRelayUrls.update { urls -> urls.filterTo(mutableSetOf()) { it in desiredUrls } }
         return removed to added
     }
 

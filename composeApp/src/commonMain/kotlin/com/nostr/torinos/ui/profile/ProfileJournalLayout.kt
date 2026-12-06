@@ -15,6 +15,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -31,10 +32,15 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.ui.article.MatometrSelectionBar
 import com.nostr.torinos.ui.post.JournalBody
+import com.nostr.torinos.network.RelayListEventCache
+import com.nostr.torinos.network.relayListReadOnlyUrls
+import com.nostr.torinos.network.relayListUrls
 import com.nostr.torinos.ui.post.JournalListAtTop
-import com.nostr.torinos.ui.post.JournalSwipeArea
+import com.nostr.torinos.ui.post.JournalProfileRelays
 import com.nostr.torinos.ui.post.JournalViewModel
 import com.nostr.torinos.ui.post.rememberJournalChromeState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -150,6 +156,7 @@ internal fun ProfileJournal(
         JournalViewModel(pubkey, accountSession = session, openLatestActiveMonthWhenEmpty = true)
     }
     val chrome = rememberJournalChromeState("profile", pubkey, ownerKey)
+    val profileRelays = rememberProfileJournalRelays(pubkey)
     // 長くバックグラウンドにいたら、今日に戻して取り直す。開いたときの値では何もしない。
     val openedResetRequest = remember(pubkey) { longBackgroundResetRequest }
     LaunchedEffect(viewModel, longBackgroundResetRequest) {
@@ -172,11 +179,42 @@ internal fun ProfileJournal(
         onOpenRelaySettings = onOpenRelaySettings,
         showMemberControls = false,
         showRelaySelector = true,
-        swipeArea = JournalSwipeArea.Calendar,
         listAtTop = listAtTop,
         emptyHint = "選択中のリレーにない投稿は出ません。一覧の上のリレーのボタンで切り替えられます。",
         expandCalendarWhenEmpty = false,
         collapseCalendarRequest = headerCollapsed,
         expandOnScroll = false,
+        profileRelays = profileRelays,
     )
 }
+
+/**
+ * その人のリレーリスト（kind:10002）。プロフィール画面が取得してキャッシュに入れたものを見る。
+ * 手元に無ければ保存分を読み、それも無ければ[ProfileJournalRelayListWaitMs]だけ届くのを待つ。
+ * 待っても無ければ、リストが無いとして自分のリレー設定のリレーを読む（あとから届いたらそちらへ切り替える）。
+ */
+@Composable
+private fun rememberProfileJournalRelays(pubkey: String): JournalProfileRelays {
+    val initial = remember(pubkey) {
+        RelayListEventCache.get(pubkey)?.toJournalProfileRelays()
+            ?: JournalProfileRelays(emptyList(), isResolved = false)
+    }
+    val relays by produceState(initial, pubkey) {
+        if (!value.isResolved) {
+            RelayListEventCache.getOrLoad(pubkey)?.let { value = it.toJournalProfileRelays() }
+        }
+        launch {
+            delay(ProfileJournalRelayListWaitMs)
+            if (!value.isResolved) value = value.copy(isResolved = true)
+        }
+        RelayListEventCache.observe(pubkey).filterNotNull().collect { event ->
+            value = event.toJournalProfileRelays()
+        }
+    }
+    return relays
+}
+
+private fun NostrEvent.toJournalProfileRelays() =
+    JournalProfileRelays(relayListUrls(), isResolved = true, readOnly = relayListReadOnlyUrls())
+
+private const val ProfileJournalRelayListWaitMs = 3_000L

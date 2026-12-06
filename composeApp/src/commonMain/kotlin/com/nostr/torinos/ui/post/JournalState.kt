@@ -5,12 +5,16 @@ import com.nostr.torinos.journal.JournalActivityKind
 import com.nostr.torinos.journal.JournalClock
 import com.nostr.torinos.journal.JournalCoverage
 import com.nostr.torinos.journal.JournalNoteEngagement
+import com.nostr.torinos.journal.JournalSearchQuery
 import com.nostr.torinos.journal.JournalTimeline
+import com.nostr.torinos.journal.search
 import com.nostr.torinos.journal.defaultJournalKinds
 import com.nostr.torinos.journal.monthStart
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
 
 data class JournalNoteDeleteDialogState(
     val event: NostrEvent,
@@ -69,7 +73,21 @@ data class JournalState(
     val error: String? = null,
     val engagementError: String? = null,
     val noteDeleteDialog: JournalNoteDeleteDialogState? = null,
+    /** 手元検索の入力。空白だけなら検索していない。検索中は選択日・月に関係なく、取得済みの全期間から探す。 */
+    val searchQuery: String = "",
 ) {
+    /** 入力を解いたもの。[searchQuery]から作り直すだけなので保持しない。 */
+    internal val parsedSearchQuery: JournalSearchQuery? get() = JournalSearchQuery.parse(searchQuery)
+
+    val isSearching: Boolean get() = parsedSearchQuery != null
+
+    /** 検索の対象にした日（表示中のメンバーが取得し終えた日）。 */
+    val searchedDays: Set<LocalDate>
+        get() = fetchMembers.map { coverage.byMember[it].orEmpty().keys }.reduceOrNull { a, b -> a union b }.orEmpty()
+
+    /** 検索の対象を表す語（「9/23以降」など）。見出しや一致なしの文に使う。 */
+    val searchRangeLabel: String get() = journalSearchRangeLabel(today, searchedDays)
+
     val canGoNextMonth: Boolean get() = selectedMonth < today.monthStart()
     val canGoNextDate: Boolean get() = selectedDate < today
     val isShowingToday: Boolean
@@ -116,6 +134,7 @@ data class JournalState(
 /** 導出値を作り直す。中身が変わらなければ前のインスタンスを使い、一覧と可視範囲の監視を作り直させない。 */
 internal fun JournalState.withDerived(): JournalState {
     val members = visibleMembers
+    parsedSearchQuery?.let { query -> return withSearchDerived(query) }
     // 一覧は新しい順。上へ戻すとカレンダーが開くので、新しいものを上に置き、古いものへは下へ読み進める。
     val entries = if (isDateSelected) {
         timeline.entries(selectedDate, kinds, members)
@@ -127,6 +146,23 @@ internal fun JournalState.withDerived(): JournalState {
     return copy(
         visibleEntries = if (entries == visibleEntries) visibleEntries else entries,
         entryCountsByDate = if (counts == entryCountsByDate) entryCountsByDate else counts,
+        kindCounts = if (byKind == kindCounts) kindCounts else byKind,
+    )
+}
+
+/**
+ * 検索中の導出値。一覧は取得済みの全期間の当たり（新しい順）、種類の件数は当たりの件数。
+ * 検索中はカレンダーを隠すので、日ごとの件数は作り直さない。
+ */
+private fun JournalState.withSearchDerived(query: JournalSearchQuery): JournalState {
+    val members = visibleMembers
+    val allKinds = JournalActivityKind.entries.toSet()
+    val matches = timeline.search(query, allKinds, members, referencedEvents, profiles)
+    val entries = matches.filter { it.matches(kinds, members) }.asReversed().toList()
+    val activityKinds = matches.map { it.kindsFor(members) }
+    val byKind = allKinds.associateWith { kind -> activityKinds.count { kind in it } }
+    return copy(
+        visibleEntries = if (entries == visibleEntries) visibleEntries else entries,
         kindCounts = if (byKind == kindCounts) kindCounts else byKind,
     )
 }
@@ -179,7 +215,29 @@ internal fun needsDerivedUpdate(previous: JournalState, next: JournalState): Boo
         previous.selectedMembers != next.selectedMembers ||
         previous.selectedDate != next.selectedDate ||
         previous.selectedMonth != next.selectedMonth ||
-        previous.isDateSelected != next.isDateSelected
+        previous.isDateSelected != next.isDateSelected ||
+        previous.searchQuery != next.searchQuery ||
+        // 検索は参照先の本文と名前も見るため、届いたら当たりを作り直す。
+        (next.isSearching &&
+            (previous.referencedEvents !== next.referencedEvents || previous.profiles !== next.profiles))
 
 /** 先頭のメンバーのほかに追加できる人数。 */
 const val JOURNAL_MAX_ADDED_MEMBERS = 5
+
+/**
+ * 検索の対象を表す語。今日から途切れずに読み込んでいれば、その始まりの日で「9/23以降」と言う（今年でなければ年も付ける）。
+ * 途中に読み込んでいない日があるときに「以降」と言うと、探していない日まで探したように見えるので、日数で言う。
+ */
+internal fun journalSearchRangeLabel(today: LocalDate, covered: Set<LocalDate>): String {
+    val fallback = "読み込んだ${covered.size}日分"
+    if (today !in covered) return fallback
+    var start = today
+    while (true) {
+        val previous = start.minus(1, DateTimeUnit.DAY)
+        if (previous !in covered) break
+        start = previous
+    }
+    if (covered.any { it < start }) return fallback
+    val monthDay = "${start.month.ordinal + 1}/${start.day}"
+    return (if (start.year == today.year) monthDay else "${start.year}/$monthDay") + "以降"
+}

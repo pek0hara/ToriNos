@@ -50,6 +50,9 @@ object ReactionEventStore {
             .toList()
     }
 
+    /** 受け取ったことのあるイベントの作者。届いていなければ null。 */
+    internal fun knownAuthorOf(eventId: String): String? = lock.withLock { targetAuthorsByEventId[eventId] }
+
     internal fun isAddressedTo(event: NostrEvent, pubkey: String): Boolean = lock.withLock {
         isAddressedToLocked(event, pubkey)
     }

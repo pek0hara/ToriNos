@@ -4,11 +4,19 @@ import com.nostr.torinos.model.NostrEvent
 import kotlinx.datetime.LocalDate
 
 /**
+ * 全リレーから取り終えた時刻[at]（epoch 秒）と、その日付[date]。[date]の 0:00 から[at]までは取り終えている。
+ * 開き直したときの取り直し（`JournalCatchUpPlanner`）の起点にする。
+ */
+data class JournalSyncPoint(val date: LocalDate, val at: Long)
+
+/**
  * メンバーごと・日付ごとに、どの種類を全リレーから取得し終えたか。
  * 表示中のメンバーだけを取得するため、誰の分まで取ったかをメンバー単位で持つ。
+ * [syncedAt]はメンバー・種類ごとの、最後に取り終えた時刻（docs/journal-catch-up-design.md 4.1）。
  */
 data class JournalCoverage(
     val byMember: Map<String, Map<LocalDate, Set<JournalActivityKind>>> = emptyMap(),
+    val syncedAt: Map<String, Map<JournalActivityKind, JournalSyncPoint>> = emptyMap(),
 ) {
     /** 取得済みの日数の合計。ログ用。 */
     val coveredDays: Int get() = byMember.values.sumOf { it.size }
@@ -57,19 +65,54 @@ data class JournalCoverage(
             dates.forEach { date -> byDate[date] = byDate[date].orEmpty() + kinds }
             updated[member] = byDate
         }
-        return JournalCoverage(updated)
+        return copy(byMember = updated)
+    }
+
+    fun syncPoint(member: String, kind: JournalActivityKind): JournalSyncPoint? = syncedAt[member]?.get(kind)
+
+    /** [members]の[kinds]を[point]まで取り終えた。今より新しいときだけ進める。 */
+    fun markSynced(
+        members: Collection<String>,
+        kinds: Set<JournalActivityKind>,
+        point: JournalSyncPoint,
+    ): JournalCoverage {
+        if (members.isEmpty() || kinds.isEmpty()) return this
+        val updated = syncedAt.toMutableMap()
+        members.forEach { member ->
+            val byKind = updated[member].orEmpty().toMutableMap()
+            kinds.forEach { kind ->
+                if ((byKind[kind]?.at ?: Long.MIN_VALUE) < point.at) byKind[kind] = point
+            }
+            updated[member] = byKind
+        }
+        return copy(syncedAt = updated)
     }
 
     fun forgetDate(date: LocalDate): JournalCoverage =
-        JournalCoverage(byMember.mapValues { (_, byDate) -> byDate - date })
+        JournalCoverage(
+            byMember.mapValues { (_, byDate) -> byDate - date },
+            syncedAt.forgetPoints { it.date == date },
+        )
 
     fun forgetMonth(month: LocalDate): JournalCoverage =
-        JournalCoverage(byMember.mapValues { (_, byDate) -> byDate.filterKeys { !it.isSameMonth(month) } })
+        JournalCoverage(
+            byMember.mapValues { (_, byDate) -> byDate.filterKeys { !it.isSameMonth(month) } },
+            syncedAt.forgetPoints { it.date.isSameMonth(month) },
+        )
 
     /** 外したメンバーの記録を消す。また追加したときは取り直す。 */
     fun forgetMembers(members: Collection<String>): JournalCoverage =
-        if (members.none { it in byMember }) this else JournalCoverage(byMember - members.toSet())
+        if (members.none { it in byMember || it in syncedAt }) {
+            this
+        } else {
+            JournalCoverage(byMember - members.toSet(), syncedAt - members.toSet())
+        }
 }
+
+private fun Map<String, Map<JournalActivityKind, JournalSyncPoint>>.forgetPoints(
+    forget: (JournalSyncPoint) -> Boolean,
+): Map<String, Map<JournalActivityKind, JournalSyncPoint>> =
+    mapValues { (_, byKind) -> byKind.filterValues { !forget(it) } }.filterValues { it.isNotEmpty() }
 
 /**
  * 分類済みのアクティビティ。分類は挿入時に一度だけ行う。
@@ -170,6 +213,13 @@ class JournalTimeline private constructor(
             .filter { it.isSameMonth(month) }
             .sorted()
             .flatMap { date -> entries(date, kinds, members) }
+
+    /** 取得済みの全期間。古い順。 */
+    fun allEntries(
+        kinds: Set<JournalActivityKind>,
+        members: Set<String>? = null,
+    ): List<JournalActivity> =
+        idsByDate.keys.sorted().flatMap { date -> entries(date, kinds, members) }
 
     fun countsByDate(
         month: LocalDate,

@@ -23,18 +23,21 @@ internal data class JournalFetchRequest(
 }
 
 /**
- * [truncatedAt]が null でなければ、件数の上限に届いて打ち切られた。その時刻より新しいイベントは全部届いたが、
- * その時刻以前には届いていないものがある。
+ * [cutOffs]は、取り終えたリレーのうち件数の上限に届いた組（リレー・フィルター）。
+ * その組の最古の時刻より新しいイベントは全部届いたが、その時刻以前には届いていないものがある。
  * [complete]・[allRelaysFinished]・[retryRelays]は[JournalFetchStatus]と同じ。
  */
 internal data class JournalFetchResult(
     val request: JournalFetchRequest,
     val events: List<NostrEvent>,
     val complete: Boolean,
-    val truncatedAt: Long? = null,
     val allRelaysFinished: Boolean = complete,
     val retryRelays: Set<String> = emptySet(),
-)
+    val cutOffs: List<JournalFilterTally> = emptyList(),
+) {
+    /** null でなければ打ち切られた。この時刻より新しいイベントは、どのリレーからも全部届いた。 */
+    val truncatedAt: Long? get() = cutOffs.maxOfOrNull { it.oldest }
+}
 
 /** 日付・種類・取得済み範囲から、リレーへ送るフィルターを組み立てる純粋処理。 */
 internal object JournalFetchPlanner {
@@ -45,7 +48,7 @@ internal object JournalFetchPlanner {
     /**
      * [date]で、メンバーごとに足りない種類[missingByMember]を取得する。
      * 足りない種類が同じメンバーは1つのリクエストにまとめる（普段は全員同じなので1本になる）。
-     * どの種類も選択中のリレーから取る。もらったいいねはフィルター（`#p`）が違うので別のリクエストにする。
+     * どの種類も選択中のリレーから取る。もらった種類はフィルター（`#p`）が違うので別のリクエストにする。
      */
     fun forDate(
         date: LocalDate,
@@ -55,26 +58,24 @@ internal object JournalFetchPlanner {
     ): List<JournalFetchRequest> {
         val since = clock.startOfDay(date)
         val until = clock.endOfDay(date)
-        val authoredRequests = missingByMember
-            .mapValues { (_, kinds) -> kinds - JournalActivityKind.ReceivedLike }
+        fun grouped(select: (Set<JournalActivityKind>) -> Set<JournalActivityKind>) = missingByMember
+            .mapValues { (_, kinds) -> select(kinds) }
             .filterValues { it.isNotEmpty() }
             .entries
             .groupBy({ it.value }, { it.key })
-            .mapNotNull { (kinds, members) ->
-                authored(listOf(date), kinds, members.toSet(), relayUrl, since, until, DATE_LIMIT)
-            }
-        val receivedLikeMembers = missingByMember
-            .filterValues { JournalActivityKind.ReceivedLike in it }
-            .keys
-        val receivedLikeRequest = receivedLikeMembers.takeIf { it.isNotEmpty() }
-            ?.let { receivedLikes(listOf(date), it, relayUrl, since, until, DATE_LIMIT) }
-        return authoredRequests + listOfNotNull(receivedLikeRequest)
+        val authoredRequests = grouped { it - ReceivedJournalKinds }.mapNotNull { (kinds, members) ->
+            authored(listOf(date), kinds, members.toSet(), relayUrl, since, until, DATE_LIMIT)
+        }
+        val receivedRequests = grouped { it intersect ReceivedJournalKinds }.mapNotNull { (kinds, members) ->
+            received(listOf(date), kinds, members.toSet(), relayUrl, since, until, DATE_LIMIT)
+        }
+        return authoredRequests + receivedRequests
     }
 
     /**
      * [days]のうち足りない分を、日ごとではなく範囲で取る。足りない種類が同じメンバーを1つのリクエストにまとめ、
      * 範囲はそのメンバーたちに足りない日がある最初の日から最後の日までにする。範囲内の取得済みの日も取り直すが、
-     * 結果はIDで重複を除くため害はなく、リクエストを分けるより安い。もらったいいねはフィルターが違うため別にする。
+     * 結果はIDで重複を除くため害はなく、リクエストを分けるより安い。もらった種類はフィルターが違うため別にする。
      */
     fun forRange(
         days: List<LocalDate>,
@@ -84,34 +85,25 @@ internal object JournalFetchPlanner {
         relayUrl: String?,
         clock: JournalClock,
     ): List<JournalFetchRequest> {
-        val receivedLike = setOf(JournalActivityKind.ReceivedLike)
-        val authoredKinds = kinds - JournalActivityKind.ReceivedLike
-        val authoredRequests = members
-            .associateWith { member -> days.flatMapTo(mutableSetOf()) { coverage.missing(it, authoredKinds, member) } }
+        fun requests(
+            selected: Set<JournalActivityKind>,
+            build: (List<LocalDate>, Set<JournalActivityKind>, Set<String>, Long, Long) -> JournalFetchRequest?,
+        ) = members
+            .associateWith { member -> days.flatMapTo(mutableSetOf()) { coverage.missing(it, selected, member) } }
             .filterValues { it.isNotEmpty() }
             .entries
             .groupBy({ it.value }, { it.key })
             .mapNotNull { (missingKinds, group) ->
                 val range = days.missingRange(coverage, missingKinds, group) ?: return@mapNotNull null
-                authored(
-                    range, missingKinds, group.toSet(), relayUrl,
-                    since = clock.startOfDay(range.first()), until = clock.endOfDay(range.last()), limit = PAGE_LIMIT,
-                )
+                build(range, missingKinds, group.toSet(), clock.startOfDay(range.first()), clock.endOfDay(range.last()))
             }
-        val receivedLikeMembers = if (JournalActivityKind.ReceivedLike in kinds) {
-            members.filterTo(mutableSetOf()) { member -> days.any { coverage.missing(it, receivedLike, member).isNotEmpty() } }
-        } else {
-            emptySet()
+        val authoredRequests = requests(kinds - ReceivedJournalKinds) { range, missing, group, since, until ->
+            authored(range, missing, group, relayUrl, since, until, PAGE_LIMIT)
         }
-        val receivedLikeRequest = receivedLikeMembers.takeIf { it.isNotEmpty() }?.let { targets ->
-            days.missingRange(coverage, receivedLike, targets)?.let { range ->
-                receivedLikes(
-                    range, targets, relayUrl,
-                    since = clock.startOfDay(range.first()), until = clock.endOfDay(range.last()), limit = PAGE_LIMIT,
-                )
-            }
+        val receivedRequests = requests(kinds intersect ReceivedJournalKinds) { range, missing, group, since, until ->
+            received(range, missing, group, relayUrl, since, until, PAGE_LIMIT)
         }
-        return authoredRequests + listOfNotNull(receivedLikeRequest)
+        return authoredRequests + receivedRequests
     }
 
     /** [members]の誰かに[kinds]が足りない最初の日から最後の日まで。足りない日がなければ null。 */
@@ -126,12 +118,31 @@ internal object JournalFetchPlanner {
         return subList(first, last + 1).toList()
     }
 
+    /**
+     * [members]の[kinds]を[since]〜[until]で取る。投稿などともらった種類は別のリクエストにする（[forDate]と同じ）。
+     * [dates]は、取り終えたら取得済みにする日（範囲に丸ごと入る日だけを渡す）。
+     */
+    fun forWindow(
+        dates: List<LocalDate>,
+        kinds: Set<JournalActivityKind>,
+        members: Set<String>,
+        relayUrl: String?,
+        since: Long,
+        until: Long,
+        limit: Int = DATE_LIMIT,
+    ): List<JournalFetchRequest> {
+        if (members.isEmpty()) return emptyList()
+        val authoredRequest = authored(dates, kinds - ReceivedJournalKinds, members, relayUrl, since, until, limit)
+        val receivedRequest = received(dates, kinds intersect ReceivedJournalKinds, members, relayUrl, since, until, limit)
+        return listOfNotNull(authoredRequest, receivedRequest)
+    }
+
     /** [latestBefore]で一度に取る件数。新しい順に、選んだ種類に当たるものを探す。 */
     const val LATEST_LIMIT = 20
 
     /**
      * [until]より前で一番新しい、メンバーが書いたイベントを探す（プロフィールで今月が空のときに開く月を決める）。
-     * もらったいいねは書いた人が違うので探さない。書いた種類がなければ null。
+     * もらった種類は書いた人が違うので探さない。書いた種類がなければ null。
      */
     fun latestBefore(
         kinds: Set<JournalActivityKind>,
@@ -141,7 +152,7 @@ internal object JournalFetchPlanner {
         limit: Int = LATEST_LIMIT,
     ): JournalFetchRequest? = authored(
         dates = emptyList(),
-        kinds = kinds - JournalActivityKind.ReceivedLike,
+        kinds = kinds - ReceivedJournalKinds,
         members = members,
         relayUrl = relayUrl,
         since = 0L,
@@ -149,15 +160,17 @@ internal object JournalFetchPlanner {
         limit = limit,
     )
 
-    /** 月単位でもらったいいねを取るなら、選択日の初回取得からは外す。 */
-    fun willFetchMonthReceivedLikes(
+    /** 月単位でもらった種類を取るなら、選択日の初回取得からは外す。 */
+    fun willFetchMonthReceived(
         month: LocalDate,
         today: LocalDate,
         kinds: Set<JournalActivityKind>,
         coverage: JournalCoverage,
         members: Collection<String>,
-    ): Boolean = JournalActivityKind.ReceivedLike in kinds &&
-        !coverage.hasLoadedMonth(month, setOf(JournalActivityKind.ReceivedLike), today, members)
+    ): Boolean {
+        val received = kinds intersect ReceivedJournalKinds
+        return received.isNotEmpty() && !coverage.hasLoadedMonth(month, received, today, members)
+    }
 
     private fun authored(
         dates: List<LocalDate>,
@@ -204,31 +217,51 @@ internal object JournalFetchPlanner {
             kinds = kinds,
             members = members,
             filters = filters,
-            target = relayUrl?.let(RelayTarget::Single) ?: RelayTarget.AllEnabled,
+            target = journalRelayTarget(relayUrl),
         )
     }
 
-    /** 投稿などと同じく選択中のリレーから取る（未選択なら有効な全リレー）。2026-10-15 に全リレーから変えた。 */
-    private fun receivedLikes(
+    /**
+     * もらった種類（[kinds]のうちもらったもの）を`#p`で取る。どれもなければ null。
+     * 投稿などと同じく選択中のリレーから取る（未選択なら有効な全リレー）。2026-10-15 に全リレーから変えた。
+     */
+    private fun received(
         dates: List<LocalDate>,
+        kinds: Set<JournalActivityKind>,
         members: Set<String>,
         relayUrl: String?,
         since: Long,
         until: Long,
         limit: Int,
-    ): JournalFetchRequest = JournalFetchRequest(
-        dates = dates,
-        kinds = setOf(JournalActivityKind.ReceivedLike),
-        members = members,
-        filters = listOf(
-            NostrFilter(
-                kinds = listOf(7),
-                pTags = members.sorted(),
-                since = since,
-                until = until,
-                limit = limit,
+    ): JournalFetchRequest? {
+        val receivedKinds = kinds intersect ReceivedJournalKinds
+        val eventKinds = buildList {
+            if (JournalActivityKind.ReceivedReply in receivedKinds) addAll(listOf(1, COMMENT_EVENT_KIND))
+            if (JournalActivityKind.ReceivedRepost in receivedKinds) addAll(listOf(6, 16))
+            if (JournalActivityKind.ReceivedLike in receivedKinds) add(7)
+        }
+        if (eventKinds.isEmpty() || members.isEmpty()) return null
+        return JournalFetchRequest(
+            dates = dates,
+            kinds = receivedKinds,
+            members = members,
+            filters = listOf(
+                NostrFilter(
+                    kinds = eventKinds,
+                    pTags = members.sorted(),
+                    since = since,
+                    until = until,
+                    limit = limit,
+                ),
             ),
-        ),
-        target = relayUrl?.let(RelayTarget::Single) ?: RelayTarget.AllEnabled,
-    )
+            target = journalRelayTarget(relayUrl),
+        )
+    }
 }
+
+/**
+ * 選んだリレーだけに聞く（null なら有効な全リレー）。プロフィールではその人のリレーリストのリレーを読むため、
+ * 自分のリレー設定に無いリレーも対象にできる[RelayTarget.Explicit]にする。
+ */
+internal fun journalRelayTarget(relayUrl: String?): RelayTarget =
+    relayUrl?.let { RelayTarget.Explicit(setOf(it)) } ?: RelayTarget.AllEnabled

@@ -9,6 +9,10 @@ import com.nostr.torinos.engagement.NoteTarget
 import com.nostr.torinos.journal.JournalActivity
 import com.nostr.torinos.journal.JournalActivityClassifier
 import com.nostr.torinos.journal.JournalActivityKind
+import com.nostr.torinos.journal.ReceivedJournalKinds
+import com.nostr.torinos.journal.JournalCatchUpPlan
+import com.nostr.torinos.journal.JournalCatchUpPlanner
+import com.nostr.torinos.journal.JournalSyncPoint
 import com.nostr.torinos.journal.JournalClock
 import com.nostr.torinos.journal.JournalCoverage
 import com.nostr.torinos.journal.JournalDateNavigator
@@ -18,7 +22,6 @@ import com.nostr.torinos.journal.JournalEventSource
 import com.nostr.torinos.journal.JournalFetchPlanner
 import com.nostr.torinos.journal.JournalFetchRequest
 import com.nostr.torinos.journal.JournalFetchResult
-import com.nostr.torinos.journal.JournalInteractionSource
 import com.nostr.torinos.journal.JournalMemberStorage
 import com.nostr.torinos.journal.JournalMembers
 import com.nostr.torinos.journal.JournalNoteEngagement
@@ -28,7 +31,6 @@ import com.nostr.torinos.journal.JournalRelayRetries
 import com.nostr.torinos.journal.JournalTimeline
 import com.nostr.torinos.journal.NostrJournalEngagementSource
 import com.nostr.torinos.journal.NostrJournalEventSource
-import com.nostr.torinos.journal.NostrJournalInteractionSource
 import com.nostr.torinos.journal.NostrJournalReferenceSource
 import com.nostr.torinos.journal.daysOfMonthUntil
 import com.nostr.torinos.journal.effectiveJournalKinds
@@ -38,15 +40,21 @@ import com.nostr.torinos.journal.mergeProgressive
 import com.nostr.torinos.journal.monthStart
 import com.nostr.torinos.journal.nextMonth
 import com.nostr.torinos.journal.previousMonth
-import com.nostr.torinos.journal.rankJournalInteractions
 import com.nostr.torinos.journal.replaceCompleted
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
 import com.nostr.torinos.model.NostrEvent
+import com.nostr.torinos.interaction.InteractionStatsStore
+import com.nostr.torinos.network.ReactionEventStore
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
-import com.nostr.torinos.network.RelayTarget
+import com.nostr.torinos.journal.journalRelayTarget
+import com.nostr.torinos.network.RelayStore
+import com.nostr.torinos.network.OwnPublishedEvents
+import com.nostr.torinos.network.PublishedEvent
 import com.nostr.torinos.ui.SafeCoroutineLauncher
 import com.nostr.torinos.ui.timeline.NoteDeletionResult
 import com.nostr.torinos.ui.timeline.NoteDeletionService
@@ -55,11 +63,9 @@ import com.nostr.torinos.ui.timeline.StateStore
 import com.nostr.torinos.util.journalTraceLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,9 +73,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
@@ -83,8 +87,13 @@ internal interface JournalProfileSource {
     object Repository : JournalProfileSource {
         override fun cached(pubkeys: Set<String>) = ProfileRepository.getCached(pubkeys)
         override fun observe(pubkeys: Set<String>) = ProfileRepository.observe(pubkeys)
+        // 名前は自分のリレー設定にあるリレーからだけ取れる。設定に無いリレー（プロフィールの人のリレー）なら全リレーに聞く。
         override suspend fun ensure(pubkeys: Set<String>, relayHint: String?) =
-            ProfileRepository.ensureProfiles(pubkeys, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS), relayHint)
+            ProfileRepository.ensureProfiles(
+                pubkeys,
+                ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS),
+                relayHint?.takeIf { it in RelayStore.enabledRelayUrlsSnapshot() },
+            )
     }
 }
 
@@ -103,13 +112,15 @@ internal class JournalController(
     private val referenceSource: JournalReferenceSource = NostrJournalReferenceSource(),
     private val profileSource: JournalProfileSource = JournalProfileSource.Repository,
     private val memberStorage: JournalMemberStorage = JournalMemberStorage.Local,
-    private val interactionSource: JournalInteractionSource = NostrJournalInteractionSource(),
+    private val interactionStore: InteractionStatsStore = InteractionStatsStore.shared,
     initialDateSelected: Boolean = false,
     /**
      * 開いた月（今月）を取り終えて空だったら、一度だけ、最後に書いた月へ移る（プロフィール用）。
      * 月初に開くたびに空の月が出ないようにする。取り終えなかったときは空と決めつけず、移らない。
      */
     private val openLatestActiveMonthWhenEmpty: Boolean = false,
+    /** このアプリから送ったイベント。表示に当たるものは取り直さずに足す。 */
+    private val localEvents: Flow<PublishedEvent> = OwnPublishedEvents.events,
 ) {
     private val isSelf = targetPubkey == null
     private val ownPubkey = accountSession?.signer?.pubkey
@@ -148,6 +159,9 @@ internal class JournalController(
     /** ほかのリレーへ問い合わせ中の参照先。同じものを重ねて聞かない。 */
     private val referencesFetchingElsewhere = mutableSetOf<String>()
     private var nextEngagementOperationId = 0L
+    private var catchUpJob: Job? = null
+    /** 前回の取り直しを始めた時刻（ミリ秒）。続けて呼ばれても[CATCH_UP_MIN_INTERVAL_MS]は取り直さない。 */
+    private var lastCatchUpAtMillis: Long? = null
 
     private data class LoadToken(val generation: Long, val month: LocalDate)
 
@@ -158,6 +172,7 @@ internal class JournalController(
 
     init {
         if (openLatestActiveMonthWhenEmpty) launcher.launch { openLatestActiveMonthIfEmpty() }
+        launcher.launch { localEvents.collect(::addPublished) }
         val own = ownPubkey
         if (!hasLoadedMembers && own != null) {
             launcher.launch {
@@ -183,6 +198,9 @@ internal class JournalController(
     }
 
     fun consumeEngagementError() = update { it.copy(engagementError = null) }
+
+    /** 手元検索。取得済みの行を絞るだけで、取得はしない。 */
+    fun setSearchQuery(query: String) = update { it.copy(searchQuery = query) }
 
     private suspend fun openLatestActiveMonthIfEmpty() {
         val today = clock.today()
@@ -264,47 +282,34 @@ internal class JournalController(
 
     /**
      * メンバー候補を、先頭のメンバー（自分、または開いた人）と直近のやりとりが多い順に集める。
-     * 取得は全リレーの応答（か時間切れ）を待つため、届いた分で並べて先に出し、終わったら全件で並べ直す。
+     * 集計はやりとりの置き場（[InteractionStatsStore]）に任せる。置き場は保存した結果をすぐ出し、古ければ裏で取り直す。
+     * 保存した結果がないときは、届いた分で並べた途中の結果も流れてくる。
      */
     fun loadMemberCandidates() {
         val subject = primaryPubkey ?: return
+        interactionStore.request(subject)
         if (candidatesJob?.isActive == true) return
-        val fetchedAt = store.value.memberCandidates.fetchedAtMillis
-        if (fetchedAt != null && clock.nowMillis() - fetchedAt < CANDIDATE_CACHE_MS) return
-        update { it.copy(memberCandidates = it.memberCandidates.copy(isLoading = true)) }
         candidatesJob = launcher.launch {
-            val received = MutableStateFlow<List<NostrEvent>>(emptyList())
-            @OptIn(FlowPreview::class)
-            val partialJob = launch {
-                // 何も届いていないうちは出さない（前に取った候補を空にしない）。
-                received.filter { it.isNotEmpty() }.sample(CANDIDATE_PARTIAL_INTERVAL_MS).collect { events ->
-                    val partial = rankCandidates(events, subject)
-                    update { it.copy(memberCandidates = it.memberCandidates.copy(candidates = partial)) }
-                    watchProfiles(partial.mapTo(mutableSetOf()) { it.pubkey })
-                }
-            }
-            try {
-                val since = clock.nowMillis() / 1_000 - CANDIDATE_LOOKBACK_SECONDS
-                val events = interactionSource.fetch(subject, since) { event -> received.update { it + event } }
-                // 途中の並べ直しが、全件の結果を後から上書きしないよう止め終わるのを待つ。
-                partialJob.cancelAndJoin()
-                val ranked = rankCandidates(events, subject)
-                log { "candidates ranked=${ranked.size}" }
+            combine(interactionStore.observe(subject), interactionStore.loading) { summary, loading ->
+                // 置き場がまだ何も持っていないうちは、取得が始まる前でも読み込み中として扱う（「見つかりませんでした」を出さない）。
+                summary to (subject in loading || summary == null)
+            }.distinctUntilChanged().collect { (summary, isLoading) ->
+                val ranked = summary?.ranked.orEmpty()
+                    .take(CANDIDATE_LIMIT)
+                    .map { (pubkey, stats) -> JournalMemberCandidate(pubkey, stats.total) }
                 update {
-                    it.copy(memberCandidates = JournalMemberCandidates(candidates = ranked, fetchedAtMillis = clock.nowMillis()))
+                    it.copy(
+                        memberCandidates = JournalMemberCandidates(
+                            isLoading = isLoading,
+                            candidates = ranked,
+                            fetchedAtMillis = summary?.fetchedAtMillis?.takeIf { at -> at > 0 },
+                        ),
+                    )
                 }
                 watchProfiles(ranked.mapTo(mutableSetOf()) { it.pubkey })
-            } finally {
-                partialJob.cancel()
-                update { it.copy(memberCandidates = it.memberCandidates.copy(isLoading = false)) }
             }
         }
     }
-
-    private fun rankCandidates(events: List<NostrEvent>, subject: String): List<JournalMemberCandidate> =
-        rankJournalInteractions(events, subject)
-            .take(CANDIDATE_LIMIT)
-            .map { (pubkey, count) -> JournalMemberCandidate(pubkey, count) }
 
     /** 今日より先の日は記録がないため選ばせない。 */
     fun selectDate(date: LocalDate) {
@@ -360,6 +365,73 @@ internal class JournalController(
         val today = clock.today()
         if (next > today.monthStart()) return
         loadMonth(next, selectedDate = JournalDateNavigator.firstInMonthOrStart(next, today, current::datesWithEntries))
+    }
+
+    /**
+     * 画面に出たとき・前面に戻ったときに、最後に取り終えた時刻からの分を取り直して足す
+     * （docs/journal-catch-up-design.md 4.3）。読み込み中と、前回から[CATCH_UP_MIN_INTERVAL_MS]以内は何もしない。
+     */
+    fun catchUp() {
+        val current = store.value
+        if (!hasConfiguredRelayUrl || !hasLoadedMembers || currentMembers() == null) return
+        if (current.isLoading || current.isBackfilling || catchUpJob?.isActive == true) return
+        val nowMillis = clock.nowMillis()
+        val last = lastCatchUpAtMillis
+        if (last != null && nowMillis - last < CATCH_UP_MIN_INTERVAL_MS) return
+        val plan = JournalCatchUpPlanner.plan(current.coverage, current.kinds, current.fetchMembers, relayUrl, clock)
+        log { "catchUp plan=${plan.describe()}" }
+        when (plan) {
+            JournalCatchUpPlan.None -> Unit
+            is JournalCatchUpPlan.Reload -> {
+                lastCatchUpAtMillis = nowMillis
+                loadedEngagementNoteIds.clear()
+                update { state -> state.copy(coverage = plan.dates.fold(state.coverage) { coverage, date -> coverage.forgetDate(date) }) }
+                if (plan.dates.any { it.isSameMonth(current.selectedMonth) }) loadMonth(current.selectedMonth)
+            }
+            is JournalCatchUpPlan.Fetch -> {
+                lastCatchUpAtMillis = nowMillis
+                runCatchUp(plan, startedAt = nowMillis / 1_000)
+            }
+        }
+    }
+
+    private fun runCatchUp(plan: JournalCatchUpPlan.Fetch, startedAt: Long) {
+        val token = LoadToken(monthGeneration, store.value.selectedMonth)
+        catchUpJob = launcher.launch {
+            try {
+                val results = fetchAll(plan.requests)
+                if (!isCurrent(token)) return@launch logStale("catchUp", token)
+                val accepted = applyResults(results, replace = false, syncAt = startedAt, syncWithoutDates = true)
+                scheduleRelayRetries(results)
+                log { "catchUp done since=${plan.since} accepted=${accepted.size} ${store.value.summary()}" }
+                // 離れていた間に付いたリアクションを出す。表示中の投稿は今取り、ほかはスクロールで表示に入ったときに取る。
+                loadedEngagementNoteIds.clear()
+                visibleNoteIds.takeIf { it.isNotEmpty() }?.let(::fetchEngagement)
+                fetchReferences(accepted)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // 取り直しは裏の処理なので、失敗は表示せず次の機会に同じ起点から取る。
+                log { "catchUp failed: ${e::class.simpleName}: ${e.message}" }
+            }
+        }
+    }
+
+    /** 自分が送ったイベントを、表示中のメンバーと種類に当たり、選んだリレーが受け取っていれば足す。 */
+    private fun addPublished(published: PublishedEvent) {
+        if (!hasConfiguredRelayUrl) return
+        val relay = relayUrl
+        if (relay != null && relay !in published.relays) return
+        val members = currentMembers() ?: return
+        val state = store.value
+        val event = published.event
+        if (state.timeline[event.id] != null) return
+        val roles = JournalActivityClassifier.classify(event, members)
+        val shown = roles.any { (member, kinds) -> member in state.fetchMembers && kinds.any { it in state.kinds } }
+        if (!shown) return
+        log { "published added id=${event.id.take(8)} kind=${event.kind}" }
+        update { it.copy(timeline = it.timeline.upsert(listOf(JournalActivity(event, clock.dateOf(event.createdAt), roles)))) }
+        launcher.launch { fetchReferences(listOf(event)) }
     }
 
     fun refresh() {
@@ -429,6 +501,23 @@ internal class JournalController(
         )
     }
 
+    fun repost(event: NostrEvent) = runEngagementOperation(
+        event.id,
+        EngagementRequest.AddRepost,
+        NoteEngagementCommand.AddRepost(event),
+        "リポストの送信に失敗しました",
+    )
+
+    fun unrepost(eventId: String) {
+        val repostEventId = store.value.engagementOf(eventId).summary.ownRepostEventId ?: return
+        runEngagementOperation(
+            eventId,
+            EngagementRequest.RemoveRepost,
+            NoteEngagementCommand.RemoveRepost(repostEventId),
+            "リポストの解除に失敗しました",
+        )
+    }
+
     fun showNoteDeleteDialog(event: NostrEvent) =
         update { it.copy(noteDeleteDialog = JournalNoteDeleteDialogState(event)) }
 
@@ -459,6 +548,7 @@ internal class JournalController(
     }
 
     fun close() {
+        catchUpJob?.cancel()
         loadJob?.cancel()
         backfillJob?.cancel()
         engagementJob?.cancel()
@@ -612,21 +702,22 @@ internal class JournalController(
         val initialJob = launcher.launch {
             try {
                 val coverage = store.value.coverage
-                val monthReceivedLikes =
-                    JournalFetchPlanner.willFetchMonthReceivedLikes(monthStart, today, kinds, coverage, targets)
+                val monthReceived =
+                    JournalFetchPlanner.willFetchMonthReceived(monthStart, today, kinds, coverage, targets)
                 // 月の一覧は月の取得がそろってから出すため、選択日だけを先に取っても早く出せない。
                 // 月の範囲の取得に任せ、1日分の取得を挟まない（範囲の取得はその日も取り直すため二度手間になる）。
                 val initialRequests = if (store.value.isDateSelected) {
                     val initialMissing = coverage.missingByMember(nextSelectedDate, kinds, targets).let { missing ->
-                        if (monthReceivedLikes) missing.withoutReceivedLikes() else missing
+                        if (monthReceived) missing.withoutReceived() else missing
                     }
                     JournalFetchPlanner.forDate(nextSelectedDate, initialMissing, relayUrl, clock)
                 } else {
                     emptyList()
                 }
+                val startedAt = clock.nowMillis() / 1_000
                 val results = fetchAll(initialRequests)
                 if (!isCurrent(token)) return@launch logStale("initial", token)
-                val accepted = applyResults(results, replace = refresh)
+                val accepted = applyResults(results, replace = refresh, syncAt = startedAt)
                 scheduleRelayRetries(results)
                 update { it.copy(isLoading = false) }
                 log { "initial done date=$nextSelectedDate ${store.value.summary()}" }
@@ -701,14 +792,19 @@ internal class JournalController(
     private suspend fun fetchPages(token: LoadToken?, request: JournalFetchRequest, replace: Boolean): PagedFetch? {
         val pager = JournalRangePager(request, clock)
         val accepted = mutableListOf<NostrEvent>()
+        // 今日が取り切れるのは最初のページを始めた時刻まで（後のページは`until`を下げて古い分を取る）。
+        // リレーごとの取り直し（[token]が null）はそのリレーの分しか取らないので、取り終えた時刻にしない。
+        val syncAt = if (token != null) clock.nowMillis() / 1_000 else null
         while (true) {
-            val page = pager.next() ?: break
-            val result = fetchAll(listOf(page)).single()
+            // 2ページ目からは、上限に届いたリレーごとのリクエストになる。並べて送る。
+            val pages = pager.next()
+            if (pages.isEmpty()) break
+            val results = fetchAll(pages)
             if (token != null && !isCurrent(token)) {
                 logStale("backfill ${request.kinds}", token)
                 return null
             }
-            val outcome = pager.accept(result)
+            val outcome = pager.accept(results)
             if (outcome.closedDates.isNotEmpty() || outcome.events.isNotEmpty()) {
                 accepted += applyResults(
                     listOf(
@@ -720,6 +816,7 @@ internal class JournalController(
                         ),
                     ),
                     replace,
+                    syncAt = syncAt,
                 )
             }
         }
@@ -748,7 +845,7 @@ internal class JournalController(
     private fun scheduleRelayRetries(request: JournalFetchRequest, relays: Set<String>) {
         relays.forEach { url ->
             relayRetries.schedule(url) { retryUrl ->
-                val fetched = fetchPages(null, request.copy(target = RelayTarget.Single(retryUrl)), replace = false)
+                val fetched = fetchPages(null, request.copy(target = journalRelayTarget(retryUrl)), replace = false)
                     ?: return@schedule true
                 if (fetched.accepted.isNotEmpty()) {
                     log { "retry relay=$retryUrl kinds=${request.kinds} accepted=${fetched.accepted.size}" }
@@ -786,9 +883,10 @@ internal class JournalController(
         update { it.copy(isLoading = true) }
         loadJob = launcher.launch {
             try {
+                val startedAt = clock.nowMillis() / 1_000
                 val results = fetchAll(JournalFetchPlanner.forDate(date, missing, relayUrl, clock))
                 if (!isCurrent(token)) return@launch logStale("date $date", token)
-                val accepted = applyResults(results, replace = force)
+                val accepted = applyResults(results, replace = force, syncAt = startedAt)
                 scheduleRelayRetries(results)
                 update { it.copy(isLoading = false) }
                 log { "loadDate done date=$date entries=${store.value.visibleEntries.size} ${store.value.summary()}" }
@@ -814,7 +912,13 @@ internal class JournalController(
                     eventSource.fetch(request).also { result ->
                         loadStats.record(result)
                         log {
-                            val dates = request.dates.let { if (it.size == 1) "${it.single()}" else "${it.first()}..${it.last()}(${it.size}d)" }
+                            val dates = request.dates.let {
+                                when {
+                                    it.isEmpty() -> "-"
+                                    it.size == 1 -> "${it.single()}"
+                                    else -> "${it.first()}..${it.last()}(${it.size}d)"
+                                }
+                            }
                             "fetch dates=$dates kinds=${request.kinds} target=${request.target} " +
                                 "eventKinds=${request.filters.map { it.kinds }} until=${request.filters.firstOrNull()?.until} " +
                                 "events=${result.events.size} complete=${result.complete} truncatedAt=${result.truncatedAt}"
@@ -852,6 +956,8 @@ internal class JournalController(
     private fun applyResults(
         results: List<JournalFetchResult>,
         replace: Boolean,
+        syncAt: Long? = null,
+        syncWithoutDates: Boolean = false,
     ): List<NostrEvent> {
         // 取得中にメンバーを外しても取得は続くため、判定は結果が届いた時点のメンバーで行い、
         // 外した人の取得記録も残さない。
@@ -874,6 +980,18 @@ internal class JournalController(
                 timeline = timeline.upsert(activities)
                 if (complete) {
                     coverage = coverage.markLoaded(request.dates, request.kinds, request.members intersect members.pubkeys)
+                }
+                // 取り終えた時刻は、全リレーが取り終え、[syncAt]の日（その時点の今日）を丸ごと取ったときだけ進める。
+                // 取り直し（[syncWithoutDates]）は前回の時刻から続けて取るので、日を丸ごと取っていなくてもよい。
+                if (syncAt != null && complete && result.allRelaysFinished) {
+                    val syncDate = clock.dateOf(syncAt)
+                    if (syncWithoutDates || syncDate in request.dates) {
+                        coverage = coverage.markSynced(
+                            request.members intersect members.pubkeys,
+                            request.kinds,
+                            JournalSyncPoint(syncDate, syncAt),
+                        )
+                    }
                 }
             }
             state.copy(timeline = timeline, coverage = coverage)
@@ -1041,6 +1159,7 @@ internal class JournalController(
             }
             if (fetched.isNotEmpty()) {
                 update { it.copy(referencedEvents = it.referencedEvents + fetched.associateBy(NostrEvent::id)) }
+                reclassifyReceivedReplies()
             }
             fetchReferencesElsewhere(missing - fetched.mapTo(mutableSetOf(), NostrEvent::id))
         }
@@ -1051,6 +1170,28 @@ internal class JournalController(
             }
         }
         watchProfiles(events.mapTo(mutableSetOf()) { it.pubkey } + (inTimeline + fetched).map { it.pubkey })
+    }
+
+    /**
+     * もらった返信は、返信先の作者が分からないうちは`p`タグで仮に決める（[JournalActivityClassifier]）。
+     * 返信先が届いたら分類し直し、ほかの人への返信だったものを外す。
+     */
+    private fun reclassifyReceivedReplies() {
+        val current = store.value
+        if (JournalActivityKind.ReceivedReply !in current.kinds) return
+        val members = JournalMembers(current.members.toSet())
+        val referenced = current.referencedEvents
+        update {
+            it.copy(
+                timeline = it.timeline.reclassify { event ->
+                    JournalActivityClassifier.classify(
+                        event,
+                        members,
+                        knownAuthorOf = { id -> referenced[id]?.pubkey ?: ReactionEventStore.knownAuthorOf(id) },
+                    )
+                },
+            )
+        }
     }
 
     /**
@@ -1078,6 +1219,7 @@ internal class JournalController(
                 referencesFetchingElsewhere -= asking
             }
             log { "references elsewhere asked=${asking.size} found=${found.size}" }
+            if (found.isNotEmpty()) reclassifyReceivedReplies()
             if (found.isNotEmpty()) watchProfiles(found.mapTo(mutableSetOf()) { it.pubkey })
         }
     }
@@ -1167,8 +1309,8 @@ private fun JournalState.summary(): String =
 private fun JournalState.hasLoadedMonthFor(members: Set<String>, today: LocalDate): Boolean =
     coverage.hasLoadedMonth(selectedMonth, kinds, today, members)
 
-private fun Map<String, Set<JournalActivityKind>>.withoutReceivedLikes(): Map<String, Set<JournalActivityKind>> =
-    mapValues { (_, kinds) -> kinds - JournalActivityKind.ReceivedLike }.filterValues { it.isNotEmpty() }
+private fun Map<String, Set<JournalActivityKind>>.withoutReceived(): Map<String, Set<JournalActivityKind>> =
+    mapValues { (_, kinds) -> kinds - ReceivedJournalKinds }.filterValues { it.isNotEmpty() }
 
 /** 選択中の月の[kinds]に当たる行のイベント。メンバーは非表示の人も含める。 */
 private fun JournalState.monthEvents(month: LocalDate, kinds: Set<JournalActivityKind>): List<NostrEvent> =
@@ -1185,14 +1327,19 @@ private fun JournalState.withSummary(
 private fun JournalState.withDeleteError(message: String): JournalState =
     copy(noteDeleteDialog = noteDeleteDialog?.copy(isDeleting = false, error = message))
 
+private fun JournalCatchUpPlan.describe(): String = when (this) {
+    JournalCatchUpPlan.None -> "none"
+    is JournalCatchUpPlan.Reload -> "reload dates=${dates.first()}..${dates.last()}"
+    is JournalCatchUpPlan.Fetch -> "fetch since=$since members=${members.size} requests=${requests.size} " +
+        "wholeDates=${requests.firstOrNull()?.dates}"
+}
+
+/** 取り直しの間隔。タブを行き来するたびに取らない。 */
+private const val CATCH_UP_MIN_INTERVAL_MS = 60_000L
 private const val ENGAGEMENT_STATE_BATCH_MS = 100L
 private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
 private const val REVEAL_PROFILE_WAIT_MS = 1_000L
-private const val CANDIDATE_LOOKBACK_SECONDS = 30 * 24 * 60 * 60L
 private const val CANDIDATE_LIMIT = 30
-private const val CANDIDATE_CACHE_MS = 5 * 60 * 1_000L
-/** 取得の途中で候補を並べ直す間隔。短すぎると並びが細かく動き、長すぎると最初の表示が遅れる。 */
-private const val CANDIDATE_PARTIAL_INTERVAL_MS = 200L
 
 // TODO(調査用・一時): 投稿IDの先頭8文字とリアクション数。
 private fun Map<String, JournalNoteEngagement>.reactionTrace(): String =

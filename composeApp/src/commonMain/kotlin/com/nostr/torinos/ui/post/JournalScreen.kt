@@ -7,7 +7,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,9 +51,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +70,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -74,8 +81,11 @@ import com.nostr.torinos.engagement.EngagementSlot
 import com.nostr.torinos.engagement.displayOwnEmojiReactionEventIds
 import com.nostr.torinos.journal.JournalActivity
 import com.nostr.torinos.journal.JournalActivityKind
+import com.nostr.torinos.journal.JournalRelayProbe
+import com.nostr.torinos.journal.JournalRelayProbeState
 import com.nostr.torinos.journal.activityTargetId
 import com.nostr.torinos.journal.availableJournalKinds
+import com.nostr.torinos.journal.isReceived
 import com.nostr.torinos.journal.defaultJournalKinds
 import com.nostr.torinos.journal.embeddedRepostTarget
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
@@ -83,6 +93,8 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.quotedEventIds
 import com.nostr.torinos.model.replyTargetId
+import com.nostr.torinos.network.NostrRepository
+import com.nostr.torinos.network.RelayConnectionState
 import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.ui.article.LocalMatometrSelectionEnabled
 import com.nostr.torinos.ui.components.AppTopBar
@@ -91,9 +103,13 @@ import com.nostr.torinos.ui.components.NoteSkeletonList
 import com.nostr.torinos.ui.components.QuotedEvent
 import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.ui.profile.AvatarCircle
+import com.nostr.torinos.util.journalTraceLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
@@ -216,15 +232,6 @@ internal class JournalListAtTop {
     fun get(): Boolean = provider()
 }
 
-/** 横スワイプで日付・月を移る範囲。 */
-internal enum class JournalSwipeArea {
-    /** カレンダーと一覧の全体。 */
-    Whole,
-
-    /** カレンダーだけ。一覧の上の横スワイプは外側（ドロワーなど）へ渡す。 */
-    Calendar,
-}
-
 /**
  * ジャーナルの上のバーを除いた中身（カレンダー・種類チップ・人の選択・一覧）。
  * ジャーナルのタブとプロフィールで使う。[chrome]は上のバーの開閉ボタンと共有する。
@@ -249,7 +256,6 @@ internal fun JournalBody(
     showMemberControls: Boolean = true,
     /** true なら一覧の見出しの右にリレーの切り替えボタンを出す（上のバーにリレーの切り替えがない画面向け）。 */
     showRelaySelector: Boolean = false,
-    swipeArea: JournalSwipeArea = JournalSwipeArea.Whole,
     /** 一覧が先頭にあるかを外側（プロフィールのヘッダーを畳む nested scroll）へ渡す。 */
     listAtTop: JournalListAtTop? = null,
     /** 一覧が空のときに、空の案内の下へ足す一文。 */
@@ -264,9 +270,17 @@ internal fun JournalBody(
      * そのときチップは[collapseCalendarRequest]が false に戻ったとき（ヘッダーを広げたとき）に出し直す。
      */
     expandOnScroll: Boolean = true,
+    /** プロフィール用。その人のリレーリスト。null なら自分のリレー設定で選んでいるリレーを読む。 */
+    profileRelays: JournalProfileRelays? = null,
 ) {
     val isUserJournal = targetPubkey != null
     val state by viewModel.state.collectAsState()
+    // 画面に出たとき（タブを戻った・プロフィールを開き直した）と前面に戻ったときに、最近の分を取り直す。
+    // 最初に開いたときは読み込み中なので何もしない（docs/journal-catch-up-design.md 4.4）。
+    LifecycleStartEffect(viewModel) {
+        viewModel.catchUp()
+        onStopOrDispose { }
+    }
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
     val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
     var selectedKindNames by rememberSaveable(accountKey, targetPubkey) {
@@ -274,14 +288,28 @@ internal fun JournalBody(
     }
     val availableKinds = remember { availableJournalKinds() }
     var showMemberSheet by remember { mutableStateOf(false) }
+    // 読み込んだ範囲の手元検索。開いている間はカレンダーを隠し、見出しの位置に検索欄を出す。
+    var isSearchOpen by rememberSaveable(accountKey, targetPubkey) { mutableStateOf(false) }
+    var searchText by rememberSaveable(accountKey, targetPubkey) { mutableStateOf("") }
+    LaunchedEffect(viewModel, searchText) {
+        // 打っている途中の1文字ごとに全件を照らし直さないよう、少し待ってから渡す。消したときはすぐ戻す。
+        if (searchText.isNotBlank()) delay(JournalSearchDebounceMs)
+        viewModel.setSearchQuery(searchText)
+    }
     val explicitlySelectedKinds = remember(selectedKindNames, availableKinds) {
         journalKindsFromNames(selectedKindNames, availableKinds)
     }
     val visibleEntries = state.visibleEntries
     val journalListState = rememberLazyListState()
+    // 検索語が変わったら（検索をやめたときも）先頭の一番新しい当たりから見せる。画面を作り直したときは位置を保つ。
+    LaunchedEffect(viewModel, journalListState) {
+        viewModel.state.map { it.searchQuery }.distinctUntilChanged().drop(1).collect {
+            journalListState.scrollToItem(0)
+        }
+    }
     // 引っ張って更新したか。そのときは出している一覧を残し、スケルトンに替えない（引っ張りの表示だけにする）。
     var pullRefreshRequested by remember(accountKey, targetPubkey) { mutableStateOf(false) }
-    val isListLoading = isJournalListLoading(state.isLoading, state.isBackfilling, state.isDateSelected)
+    val isListLoading = isJournalListLoading(state.isLoading, state.isBackfilling, state.listWaitsLikeDay)
     val isPullRefreshing = pullRefreshRequested && isListLoading
     LaunchedEffect(isListLoading) {
         if (!isListLoading) pullRefreshRequested = false
@@ -336,8 +364,8 @@ internal fun JournalBody(
     }
 
     // 日表示の間は、先頭に見えている行を覚えておく。
-    LaunchedEffect(state.isDateSelected, journalListState) {
-        if (!state.isDateSelected) return@LaunchedEffect
+    LaunchedEffect(state.isDateSelected, state.isSearching, journalListState) {
+        if (!state.isDateSelected || state.isSearching) return@LaunchedEffect
         listEnteredFromDay = true
         snapshotFlow {
             JournalDayViewAnchor(
@@ -386,7 +414,7 @@ internal fun JournalBody(
 
     // 一覧が消えると引っ張りで広げられないため、空の日は月全体を見せる。
     // 取得中も一覧は空なので、取得を終えて空だと分かってから広げる（開いた直後に畳んだ状態を崩さない）。
-    val isConfirmedEmpty = visibleEntries.isEmpty() && !isListLoading
+    val isConfirmedEmpty = visibleEntries.isEmpty() && !isListLoading && !state.isSearching
     LaunchedEffect(isConfirmedEmpty) {
         if (isConfirmedEmpty && expandCalendarWhenEmpty) chrome.calendarCollapsed = false
     }
@@ -408,9 +436,69 @@ internal fun JournalBody(
         viewModel.applyCalendarToggleRequest(toggleCalendarRequest)
     }
 
-    LaunchedEffect(relays, selectedRelayUrl) {
-        if (relays.isEmpty()) return@LaunchedEffect
-        val active = selectedRelayUrl?.takeIf { it in relays } ?: relays.firstOrNull()
+    // プロフィールでその人のリストから選んだリレー。この画面だけの選択で、全体のリレーの選択は変えない。
+    var chosenProfileRelay by rememberSaveable(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
+    // 自分で選んでいないときに読むリレー。つながらないと分かったら、リストの次へ移る。
+    // 接続できなかったリレーは取得が終わると接続プールから外れて見えなくなるため、ここで覚えておく。
+    val profileRelayUrls = profileRelays?.urls.orEmpty()
+    var autoRelay by remember(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
+    var failedProfileRelays by remember(accountKey, targetPubkey) { mutableStateOf(emptySet<String>()) }
+    val unavailableRelays by NostrRepository.unavailableRelayUrls.collectAsState()
+    val connectionStates by NostrRepository.relayConnectionStates.collectAsState()
+    LaunchedEffect(unavailableRelays, profileRelayUrls) {
+        val newlyFailed = unavailableRelays.filter { it in profileRelayUrls && it !in failedProfileRelays }
+        if (newlyFailed.isNotEmpty()) failedProfileRelays = failedProfileRelays + newlyFailed
+    }
+    // リストの各リレーに投稿があるかを尋ね、投稿の無い・断る・古いリレーを避ける（docs/profile-journal-relay-probe-design.md）。
+    val relayProbe by produceState<JournalRelayProbeState?>(null, targetPubkey, profileRelayUrls) {
+        value = null
+        val pubkey = targetPubkey ?: return@produceState
+        if (profileRelayUrls.isEmpty()) return@produceState
+        try {
+            JournalRelayProbe.Shared.probe(pubkey, profileRelayUrls).collect { value = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // 尋ねられなくても、今までどおり接続できるかだけで選ぶ。
+            value = JournalRelayProbeState(value?.results.orEmpty(), isComplete = true)
+        }
+    }
+    var relayProbeWaitedOut by remember(accountKey, targetPubkey) { mutableStateOf(false) }
+    LaunchedEffect(accountKey, targetPubkey) {
+        delay(JournalRelayProbeWaitMs)
+        relayProbeWaitedOut = true
+    }
+    // 最初の1個は、問い合わせの結果を少し待ってから選ぶ（空のリレーを読んでから移るのを減らす）。
+    val nextAutoRelay = if (autoRelay == null && !isAutoRelayProbeSettled(relayProbe, relayProbeWaitedOut)) {
+        null
+    } else {
+        autoProfileRelay(
+            urls = profileRelayUrls,
+            current = autoRelay,
+            connected = connectionStates.filterValues { it == RelayConnectionState.Connected }.keys,
+            failed = failedProfileRelays,
+            readOnly = profileRelays?.readOnly.orEmpty(),
+            probe = relayProbe?.results.orEmpty(),
+        )
+    }
+    if (nextAutoRelay != autoRelay) {
+        SideEffect {
+            journalTraceLog {
+                "auto-relay $autoRelay -> $nextAutoRelay probe=${relayProbe?.results} complete=${relayProbe?.isComplete} " +
+                    "waitedOut=$relayProbeWaitedOut failed=$failedProfileRelays readOnly=${profileRelays?.readOnly}"
+            }
+            autoRelay = nextAutoRelay
+        }
+    }
+    val relayChoice = journalRelayChoice(
+        profileRelays,
+        chosenProfileRelay ?: nextAutoRelay,
+        relays,
+        selectedRelayUrl,
+        awaitingAutoRelay = nextAutoRelay == null,
+    )
+    LaunchedEffect(relayChoice?.active) {
+        val active = relayChoice?.active ?: return@LaunchedEffect
         delay(JournalInitialLoadDelayMs)
         viewModel.setRelayUrl(active)
     }
@@ -419,29 +507,44 @@ internal fun JournalBody(
         viewModel.setKinds(explicitlySelectedKinds)
     }
 
-    val horizontalSwipe = Modifier.journalHorizontalSwipe(
+    // 月を移ったら、畳んだカレンダーを広げてその月の全体を見せる。
+    val previousMonth = {
+        chrome.collapseByScroll(false)
+        viewModel.previousMonth()
+    }
+    val nextMonth = {
+        chrome.collapseByScroll(false)
+        viewModel.nextMonth()
+    }
+    val horizontalSwipe = if (isSearchOpen) Modifier else Modifier.journalHorizontalSwipe(
         canGoNext = if (state.isDateSelected) state.canGoNextDate else state.canGoNextMonth,
-        onPrevious = if (state.isDateSelected) viewModel::previousDate else viewModel::previousMonth,
-        onNext = if (state.isDateSelected) viewModel::nextDate else viewModel::nextMonth,
+        onPrevious = if (state.isDateSelected) viewModel::previousDate else previousMonth,
+        onNext = if (state.isDateSelected) viewModel::nextDate else nextMonth,
     )
     Column(
-        modifier = modifier.then(if (swipeArea == JournalSwipeArea.Whole) horizontalSwipe else Modifier),
+        modifier = modifier.then(horizontalSwipe),
     ) {
-        // 横スワイプをカレンダーだけで受けるときは、一覧の上の横スワイプを外側（ドロワーなど）へ渡す。
-        Column(modifier = if (swipeArea == JournalSwipeArea.Calendar) horizontalSwipe else Modifier) {
-            JournalCalendarHeader(
-                state = state,
-                onPreviousMonth = viewModel::previousMonth,
-                onNextMonth = viewModel::nextMonth,
-                onToggleCalendar = viewModel::toggleDateSelection,
-            )
-            // 日を選んでいないときもカレンダーは出したままにし、押した日の一覧へ切り替えられるようにする。
-            JournalCalendarGrid(
-                state = state,
-                collapsed = chrome.calendarCollapsed,
-                onSelectDate = viewModel::toggleDate,
-                onExpand = { chrome.calendarCollapsed = false },
-            )
+        // 検索中はカレンダーを隠す（検索は選んだ日・月によらず、読み込んだ範囲全体から探す）。
+        AnimatedVisibility(
+            visible = !isSearchOpen,
+            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        ) {
+            Column {
+                JournalCalendarHeader(
+                    state = state,
+                    onPreviousMonth = previousMonth,
+                    onNextMonth = nextMonth,
+                    onToggleCalendar = viewModel::toggleDateSelection,
+                )
+                // 日を選んでいないときもカレンダーは出したままにし、押した日の一覧へ切り替えられるようにする。
+                JournalCalendarGrid(
+                    state = state,
+                    collapsed = chrome.calendarCollapsed,
+                    onSelectDate = viewModel::toggleDate,
+                    onExpand = { chrome.calendarCollapsed = false },
+                )
+            }
         }
         AnimatedVisibility(
             visible = isKindFilterVisible,
@@ -482,24 +585,44 @@ internal fun JournalBody(
         }
         HorizontalDivider()
         val scope = rememberCoroutineScope()
+        if (isSearchOpen) {
+            JournalSearchBar(
+                value = searchText,
+                onValueChange = { searchText = it },
+                onClose = {
+                    searchText = ""
+                    isSearchOpen = false
+                },
+            )
+        }
         JournalSelectionHeading(
             state = state,
             isPullRefreshing = isPullRefreshing,
             canScrollUp = journalListState.canScrollBackward,
             canScrollDown = journalListState.canScrollForward,
             onGoToToday = viewModel::goToToday,
+            isSearchOpen = isSearchOpen,
+            onOpenSearch = if (isSearchOpen) null else ({ isSearchOpen = true }),
             onScrollToTop = { scope.launch { journalListState.scrollToItem(0) } },
             onScrollToBottom = {
                 scope.launch { journalListState.scrollToItem(visibleEntries.lastIndex.coerceAtLeast(0)) }
             },
             trailing = if (showRelaySelector) {
                 {
+                    val isProfileList = relayChoice?.isProfileList == true
                     RelayMenuButton(
-                        relays = relays,
-                        selectedRelayUrl = selectedRelayUrl,
-                        onRelaySelected = RelayStore::setSelectedMemoRelayUrl,
+                        relays = relayChoice?.menuRelays ?: relays,
+                        selectedRelayUrl = relayChoice?.active ?: selectedRelayUrl,
+                        onRelaySelected = { url ->
+                            if (isProfileList) chosenProfileRelay = url else RelayStore.setSelectedMemoRelayUrl(url)
+                        },
                         onOpenRelaySettings = onOpenRelaySettings,
-                        menuDescription = "ジャーナルを取るリレー",
+                        menuDescription = if (isProfileList) "この人のリレーリスト" else "ジャーナルを取るリレー",
+                        relayNotes = if (isProfileList) {
+                            journalRelayNotes(profileRelayUrls, profileRelays?.readOnly.orEmpty(), relayProbe?.results.orEmpty())
+                        } else {
+                            emptyMap()
+                        },
                     )
                 }
             } else {
@@ -509,7 +632,7 @@ internal fun JournalBody(
         val listContent = journalListContent(
             isLoading = state.isLoading,
             isBackfilling = state.isBackfilling,
-            isDateSelected = state.isDateSelected,
+            isDateSelected = state.listWaitsLikeDay,
             hasEntries = visibleEntries.isNotEmpty(),
             hasError = state.error != null,
             isPullRefreshing = isPullRefreshing,
@@ -536,14 +659,15 @@ internal fun JournalBody(
                 )
                 JournalListContent.Empty -> JournalMessage(
                     text = when {
-                        JournalActivityKind.ReceivedLike in state.kinds -> "被いいねされた投稿はありません"
+                        state.isSearching -> "${state.searchRangeLabel}に一致する投稿はありません"
+                        state.kinds.all { it.isReceived } -> "もらった反応はありません"
                         state.isDateSelected -> "この日の投稿はありません"
                         else -> "この月の投稿はありません"
                     } + emptyHint?.let { "\n$it" }.orEmpty(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 JournalListContent.Entries -> {
-                    if (pendingOpenScroll[0] && !state.isDateSelected) {
+                    if (pendingOpenScroll[0] && !state.isDateSelected && !state.isSearching) {
                         state.monthOpenScrollIndex()?.let { index ->
                             journalListState.requestScrollToItem(index)
                             pendingOpenScroll[0] = false
@@ -639,6 +763,9 @@ private fun JournalEntryRow(
                 val summary = engagement.summary
                 val isLiked = summary.ownLikeEventId != null ||
                     summary.pendingOperations[EngagementSlot.Reaction]?.request is EngagementRequest.AddLike
+                // 送信中の追加も押した状態として出す（フィードと同じ判定）。
+                val isReposted = summary.ownRepostEventId != null ||
+                    summary.pendingOperations[EngagementSlot.Repost]?.request is EngagementRequest.AddRepost
                 val replyParentId = event.replyTargetId()
                 NoteCardHost(
                     model = NoteCardModel(
@@ -659,6 +786,7 @@ private fun JournalEntryRow(
                             repostCount = summary.repostCount,
                             repostPubkeys = engagement.repostPubkeys,
                             isLiked = isLiked,
+                            isReposted = isReposted,
                             ownEmojiReactionEventIds = summary.displayOwnEmojiReactionEventIds,
                         ),
                         references = NoteReferencePresentation(
@@ -693,6 +821,9 @@ private fun JournalEntryRow(
                         onReply = if (ownPubkey != null && onReply != null) {
                             { onReply(event, event.content.take(100)) }
                         } else null,
+                        onRepost = if (ownPubkey != null && event.kind == 1) {
+                            { if (isReposted) viewModel.unrepost(event.id) else viewModel.repost(event) }
+                        } else null,
                         onOpenReplies = { onOpenThread(event.id) },
                         onNoteClick = { onOpenThread(event.id) },
                     ),
@@ -722,19 +853,30 @@ private fun JournalSelectionHeading(
     canScrollUp: Boolean,
     canScrollDown: Boolean,
     onGoToToday: () -> Unit,
+    /** 検索欄を開いているか。まだ入力していなければ、見出しで検索の対象を示す。 */
+    isSearchOpen: Boolean,
+    /** 検索欄を開く。開いている間は null（ボタンを出さない）。 */
+    onOpenSearch: (() -> Unit)?,
     onScrollToTop: () -> Unit,
     onScrollToBottom: () -> Unit,
     /** 見出しの右端（上下の移動ボタンの前）に置くもの。 */
     trailing: (@Composable () -> Unit)? = null,
 ) {
     // 月一覧では真上に月の見出しがあるため、ここでは繰り返さない。
-    val title = if (state.isDateSelected) journalDayTitle(state.selectedDate) else "この月"
+    val title = when {
+        state.isSearching -> state.searchRangeLabel
+        isSearchOpen -> "${state.searchRangeLabel}を検索"
+        state.isDateSelected -> journalDayTitle(state.selectedDate)
+        else -> "この月"
+    }
+    // 検索欄を開いて未入力の間は、下の一覧（選んでいた日・月）の件数を出すと検索の件数に見えるので出さない。
     val countText = state.visibleEntries.size
-        .takeIf {
+        .takeIf { !isSearchOpen || state.isSearching }
+        ?.takeIf {
             journalListContent(
                 state.isLoading,
                 state.isBackfilling,
-                state.isDateSelected,
+                state.listWaitsLikeDay,
                 it > 0,
                 state.error != null,
                 isPullRefreshing,
@@ -757,10 +899,18 @@ private fun JournalSelectionHeading(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // 月表示は一番新しい行から開くうえ、月の移動は見出しの矢印でできるため「今日」は日表示だけに出す。
-        if (state.isDateSelected && !state.isShowingToday) {
+        if (state.isDateSelected && !state.isShowingToday && !state.isSearching) {
             TextButton(onClick = onGoToToday) {
                 Text("今日")
             }
+        }
+        if (onOpenSearch != null) {
+            JournalJumpButton(
+                icon = Icons.Default.Search,
+                contentDescription = "投稿を検索",
+                enabled = true,
+                onClick = onOpenSearch,
+            )
         }
         trailing?.invoke()
         // 1画面に収まるときは出さない。端にいる側は押しても動かないため薄くする。
@@ -912,32 +1062,46 @@ private fun JournalMessage(text: String, color: Color) {
     }
 }
 
+/**
+ * 横スワイプで前後の日・月へ移る。カレンダーと一覧のどこでも受ける。
+ * 次へ移れないとき（今日・今月）の左スワイプは受けずに外側へ渡し、プロフィールのドロワーを閉じる・通知を開く操作に使わせる。
+ */
 private fun Modifier.journalHorizontalSwipe(
     canGoNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ): Modifier = pointerInput(canGoNext, onPrevious, onNext) {
-    var dragAmount = 0f
-    detectHorizontalDragGestures(
-        onDragStart = { dragAmount = 0f },
-        onHorizontalDrag = { change, amount ->
-            dragAmount += amount
-            change.consume()
-        },
-        onDragEnd = {
-            when {
-                dragAmount < -SwipeThresholdPx && canGoNext -> onNext()
-                dragAmount > SwipeThresholdPx -> onPrevious()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var dragAmount = 0f
+        // 受けない向きでは消費しないので、外側が先に消費すればここは取り消しになる。
+        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+            if (journalSwipeAccepts(overSlop, canGoNext)) {
+                dragAmount = overSlop
+                change.consume()
             }
-            dragAmount = 0f
-        },
-        onDragCancel = { dragAmount = 0f },
-    )
+        } ?: return@awaitEachGesture
+        val completed = horizontalDrag(dragStart.id) { change ->
+            dragAmount += change.positionChange().x
+            change.consume()
+        }
+        if (!completed) return@awaitEachGesture
+        when {
+            dragAmount < -SwipeThresholdPx && canGoNext -> onNext()
+            dragAmount > SwipeThresholdPx -> onPrevious()
+        }
+    }
 }
+
+/** 横スワイプを日付の移動として受けるか。左（負）は次へ移れるときだけ。 */
+internal fun journalSwipeAccepts(overSlop: Float, canGoNext: Boolean): Boolean =
+    overSlop > 0f || (overSlop < 0f && canGoNext)
 
 private const val SwipeThresholdPx = 80f
 private val JournalCalendarCollapseThreshold = 24.dp
 private const val JournalInitialLoadDelayMs = 200L
+/** 自動で最初のリレーを選ぶ前に、問い合わせの結果を待つ上限。 */
+private const val JournalRelayProbeWaitMs = 1_500L
 private const val JournalVisibleEngagementDelayMs = 150L
 private const val JournalEngagementPrefetchItems = 6
 private const val JournalLayoutWaitMs = 1_000L
@@ -960,6 +1124,13 @@ private suspend fun LazyListState.scrollWhenLaidOut(index: Int, offset: Int = 0)
         snapshotFlow { layoutInfo.visibleItemsInfo.firstOrNull()?.index == firstVisibleItemIndex }.first { it }
     } != null
 }
+
+private const val JournalSearchDebounceMs = 200L
+
+/**
+ * 一覧の読み込み中を日表示と同じに扱うか。検索は取得済みの行だけを探すので、月の残りの取得を待たずに出す。
+ */
+internal val JournalState.listWaitsLikeDay: Boolean get() = isDateSelected || isSearching
 
 /** 一覧の欄に出すもの。 */
 internal enum class JournalListContent { Loading, Error, Empty, Entries }

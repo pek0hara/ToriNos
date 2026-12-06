@@ -2,6 +2,7 @@ package com.nostr.torinos.journal
 
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
+import com.nostr.torinos.network.RelayTarget
 import kotlinx.datetime.LocalDate
 
 /**
@@ -15,8 +16,10 @@ internal data class JournalPageOutcome(
 )
 
 /**
- * 範囲の取得を、件数の上限に届くたびに`until`を下げて繰り返す。
- * 取り切れた日（0:00 が打ち切りの時刻より後の日）だけを返し、打ち切りの時刻を含む日は次のページまで保留する。
+ * 範囲の取得を、件数の上限に届くたびに`until`を下げて繰り返す。1ページ目は元のリクエストのまま送り、
+ * 2ページ目からは上限に届いたリレーにだけ、そのリレーの続きの位置を`until`にして送る
+ * （docs/journal-range-paging-per-relay-design.md）。
+ * 取り切れた日（0:00 が、続きを取っているリレーのいちばん新しい位置より後の日）だけを返し、それ以外の日は保留する。
  * 更新では取り切れた日の既存の行を消してから足すため、日の途中までのイベントを先に返してはいけない。
  */
 internal class JournalRangePager(
@@ -24,10 +27,18 @@ internal class JournalRangePager(
     private val clock: JournalClock,
     private val maxPages: Int = MAX_PAGES,
 ) {
+    /**
+     * 上限に届いたリレーの続き。[until]より新しいイベントは届いている。[stopped]なら続きは取らず、
+     * [until]以前の日を取り切れたことにしない。[largest]はフィルターごとに、上限に届いたページで返った件数の最大。
+     */
+    private class RelayProgress(var until: Long, var pages: Int = 0, var stopped: Boolean = false) {
+        val largest = mutableMapOf<Int, Int>()
+    }
+
     private var pendingDates: List<LocalDate> = request.dates
     private val pendingEvents = linkedMapOf<String, NostrEvent>()
-    private var until: Long? = null
-    private var pages = 0
+    private val relays = linkedMapOf<String, RelayProgress>()
+    private var started = false
     private var finished = false
     private var allRelaysFinished = true
     private val failedRelays = linkedSetOf<String>()
@@ -35,43 +46,92 @@ internal class JournalRangePager(
     /** どれかのページで取り終えず、間を空けて取り直すリレー。 */
     val retryRelays: Set<String> get() = failedRelays
 
-    /** 次に送るリクエスト。終わったら null。 */
-    fun next(): JournalFetchRequest? {
-        if (finished || pendingDates.isEmpty()) return null
-        val nextUntil = until ?: return request
-        return request.copy(dates = pendingDates, filters = request.filters.map { it.copy(until = nextUntil) })
+    /** 次に送るリクエスト。並べて送り、結果をまとめて[accept]に渡す。終わったら空。 */
+    fun next(): List<JournalFetchRequest> {
+        if (finished || pendingDates.isEmpty()) return emptyList()
+        if (!started) return listOf(request)
+        return relays.filterValues { !it.stopped }.map { (relayUrl, progress) ->
+            request.copy(
+                dates = pendingDates,
+                filters = request.filters.map { it.copy(until = progress.until) },
+                target = RelayTarget.Explicit(setOf(relayUrl)),
+            )
+        }
     }
 
-    fun accept(result: JournalFetchResult): JournalPageOutcome {
-        pages += 1
-        result.events.forEach { pendingEvents.getOrPut(it.id) { it } }
-        failedRelays += result.retryRelays
-        allRelaysFinished = allRelaysFinished && result.allRelaysFinished
-        if (!result.complete) {
-            finished = true
-            return JournalPageOutcome(emptyList(), emptyList(), allRelaysFinished = false)
+    fun accept(results: List<JournalFetchResult>): JournalPageOutcome {
+        val firstPage = !started
+        started = true
+        results.forEach { result ->
+            result.events.forEach { pendingEvents.getOrPut(it.id) { it } }
+            failedRelays += result.retryRelays
+            allRelaysFinished = allRelaysFinished && result.allRelaysFinished
         }
-        val cutOff = result.truncatedAt
+        if (firstPage) {
+            val result = results.single()
+            if (!result.complete) {
+                finished = true
+                return JournalPageOutcome(emptyList(), emptyList(), allRelaysFinished = false)
+            }
+            result.cutOffs.groupBy { it.relayUrl }.forEach { (relayUrl, cutOffs) ->
+                val progress = RelayProgress(until = result.request.until() ?: Long.MAX_VALUE)
+                relays[relayUrl] = progress
+                advance(relayUrl, progress, cutOffs, result.request)
+            }
+        } else {
+            results.forEach { result ->
+                val relayUrl = (result.request.target as RelayTarget.Explicit).urls.single()
+                val progress = relays[relayUrl] ?: return@forEach
+                if (result.complete) {
+                    advance(relayUrl, progress, result.cutOffs.filter { it.relayUrl == relayUrl }, result.request)
+                } else {
+                    // 続きを取り終えなかった。位置はそのままにし、それ以前の日は取り切れたことにしない。
+                    progress.stopped = true
+                }
+            }
+        }
+        val cutOff = relays.values.maxOfOrNull { it.until }
         val closed = if (cutOff == null) pendingDates else pendingDates.filter { clock.startOfDay(it) > cutOff }
         pendingDates = pendingDates - closed.toSet()
         val closedSet = closed.toSet()
         val events = pendingEvents.values.filter { clock.dateOf(it.createdAt) in closedSet }
         events.forEach { pendingEvents.remove(it.id) }
-        val pageUntil = result.request.filters.firstNotNullOfOrNull { it.until }
-        when {
-            cutOff == null -> finished = true
-            // 同じ秒に上限以上のイベントがあると、続きを頼んでも進まない。
-            pageUntil != null && cutOff >= pageUntil -> finished = true
-            pages >= maxPages -> finished = true
-            else -> until = cutOff
-        }
         return JournalPageOutcome(closed, events, allRelaysFinished)
     }
 
     /** 終わった時点で取り切れなかった日のイベント。取得済みにはせず、足すだけにする。 */
     fun leftovers(): List<NostrEvent> = pendingEvents.values.toList().also { pendingEvents.clear() }
 
+    /** [relayUrl]のページの結果で位置を進める。上限に届いた組がなければ、そのリレーは範囲を取り切った。 */
+    private fun advance(relayUrl: String, progress: RelayProgress, cutOffs: List<JournalFilterTally>, page: JournalFetchRequest) {
+        progress.pages += 1
+        val reached = cutOffs.filter { cutOff ->
+            val previous = progress.largest[cutOff.filterIndex]
+            val requested = page.filters.getOrNull(cutOff.filterIndex)?.limit
+            // 前にもっと多く返したリレーが、それより少なく、求めた件数にも届かずに返したなら、残りは全部届いた。
+            previous == null || cutOff.count >= previous || (requested != null && cutOff.count >= requested)
+        }
+        cutOffs.forEach { cutOff ->
+            progress.largest[cutOff.filterIndex] = maxOf(progress.largest[cutOff.filterIndex] ?: 0, cutOff.count)
+        }
+        if (reached.isEmpty()) {
+            relays.remove(relayUrl)
+            return
+        }
+        val position = reached.maxOf { it.oldest }
+        val pageUntil = page.until()
+        progress.until = position
+        when {
+            // 同じ秒に上限以上のイベントがあると、続きを頼んでも進まない。
+            pageUntil != null && position >= pageUntil -> progress.stopped = true
+            progress.pages >= maxPages -> progress.stopped = true
+        }
+    }
+
+    private fun JournalFetchRequest.until(): Long? = filters.firstNotNullOfOrNull { it.until }
+
     private companion object {
+        /** リレーごとのページ数の上限。 */
         const val MAX_PAGES = 20
     }
 }
@@ -107,7 +167,13 @@ internal fun journalFilterTallies(
  * どの組も届いていなければ null。
  */
 internal fun journalTruncatedAt(tallies: Collection<JournalFilterTally>, threshold: (relayUrl: String) -> Int): Long? =
-    tallies.filter { it.count >= threshold(it.relayUrl) }.maxOfOrNull { it.oldest }
+    journalCutOffs(tallies, threshold).maxOfOrNull { it.oldest }
+
+/** しきい値に届いた組。そのリレーのそのフィルターは、最古の時刻以前に届いていないイベントがあるかもしれない。 */
+internal fun journalCutOffs(
+    tallies: Collection<JournalFilterTally>,
+    threshold: (relayUrl: String) -> Int,
+): List<JournalFilterTally> = tallies.filter { it.count >= threshold(it.relayUrl) }
 
 /**
  * 打ち切られたとみなす件数。リレーの`max_limit`が分かればそれと求めた件数の小さい方。

@@ -28,7 +28,7 @@ class JournalFetchPlannerTest {
         val requests = JournalFetchPlanner.forDate(date, own(Post, Reply, Repost), "wss://memo", clock)
 
         val authored = requests.single()
-        assertEquals(RelayTarget.Single("wss://memo"), authored.target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), authored.target)
         assertEquals(setOf(Post, Reply, Repost), authored.kinds)
         assertEquals(me, authored.members)
         assertEquals(listOf(date), authored.dates)
@@ -47,10 +47,34 @@ class JournalFetchPlannerTest {
 
         assertEquals(2, requests.size)
         val received = requests.single { ReceivedLike in it.kinds }
-        assertEquals(RelayTarget.Single("wss://memo"), received.target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), received.target)
         assertEquals(listOf(7), received.filters.single().kinds)
         assertEquals(listOf(OWNER), received.filters.single().pTags)
         assertEquals(setOf(Post), requests.single { it !== received }.kinds)
+    }
+
+    @Test
+    fun receivedKindsShareOneRequestByPTag() {
+        val requests = JournalFetchPlanner.forDate(
+            date,
+            own(Post, JournalActivityKind.ReceivedReply, JournalActivityKind.ReceivedRepost, ReceivedLike),
+            "wss://memo",
+            clock,
+        )
+
+        assertEquals(2, requests.size)
+        val received = requests.single { ReceivedLike in it.kinds }
+        assertEquals(setOf(JournalActivityKind.ReceivedReply, JournalActivityKind.ReceivedRepost, ReceivedLike), received.kinds)
+        assertEquals(listOf(1, COMMENT_EVENT_KIND, 6, 16, 7), received.filters.single().kinds)
+        assertEquals(listOf(OWNER), received.filters.single().pTags)
+    }
+
+    @Test
+    fun monthReceivedRepostsAreFetchedUnlessLoaded() {
+        val reposts = setOf(JournalActivityKind.ReceivedRepost)
+        assertTrue(JournalFetchPlanner.willFetchMonthReceived(month, today, setOf(Post) + reposts, JournalCoverage(), listOf(OWNER)))
+        val loaded = JournalCoverage().markLoaded(month.daysOfMonthUntil(today), reposts, setOf(OWNER))
+        assertFalse(JournalFetchPlanner.willFetchMonthReceived(month, today, setOf(Post) + reposts, loaded, listOf(OWNER)))
     }
 
     @Test
@@ -100,7 +124,7 @@ class JournalFetchPlannerTest {
         val received = requests.single { ReceivedLike in it.kinds }
         assertEquals(listOf(OTHER, OWNER).sorted(), received.filters.single().pTags)
         assertEquals(setOf(OWNER, OTHER), received.members)
-        assertEquals(RelayTarget.Single("wss://memo"), received.target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), received.target)
         assertEquals(setOf(OTHER), requests.single { it !== received }.members)
     }
 
@@ -120,7 +144,7 @@ class JournalFetchPlannerTest {
             month.daysOfMonthUntil(today), coverage, authoredKinds, me, "wss://memo", clock,
         ).single()
 
-        assertEquals(RelayTarget.Single("wss://memo"), request.target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), request.target)
         assertEquals(LocalDate(2026, 9, 2), request.dates.first())
         assertEquals(LocalDate(2026, 9, 14), request.dates.last())
         assertEquals(13, request.dates.size)
@@ -191,7 +215,7 @@ class JournalFetchPlannerTest {
 
         val received = requests.single { ReceivedLike in it.kinds }
         assertEquals(setOf(ReceivedLike), received.kinds)
-        assertEquals(RelayTarget.Single("wss://memo"), received.target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), received.target)
         assertEquals(LocalDate(2026, 9, 2), received.dates.first())
         assertEquals(listOf(7), received.filters.single().kinds)
         assertEquals(listOf(OWNER), received.filters.single().pTags)
@@ -208,11 +232,11 @@ class JournalFetchPlannerTest {
     }
 
     @Test
-    fun monthReceivedLikesAreFetchedUnlessLoadedOrNotSelected() {
+    fun monthReceivedKindsAreFetchedUnlessLoadedOrNotSelected() {
         val loaded = JournalCoverage().markLoaded(month.daysOfMonthUntil(today), setOf(ReceivedLike), me)
-        assertFalse(JournalFetchPlanner.willFetchMonthReceivedLikes(month, today, setOf(ReceivedLike), loaded, me))
-        assertFalse(JournalFetchPlanner.willFetchMonthReceivedLikes(month, today, setOf(Post), JournalCoverage(), me))
-        assertTrue(JournalFetchPlanner.willFetchMonthReceivedLikes(month, today, setOf(ReceivedLike), JournalCoverage(), me))
+        assertFalse(JournalFetchPlanner.willFetchMonthReceived(month, today, setOf(ReceivedLike), loaded, me))
+        assertFalse(JournalFetchPlanner.willFetchMonthReceived(month, today, setOf(Post), JournalCoverage(), me))
+        assertTrue(JournalFetchPlanner.willFetchMonthReceived(month, today, setOf(ReceivedLike), JournalCoverage(), me))
     }
 
     @Test

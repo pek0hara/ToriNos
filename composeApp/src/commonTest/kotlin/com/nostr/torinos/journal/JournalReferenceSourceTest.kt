@@ -18,7 +18,7 @@ class JournalReferenceSourceTest {
 
         relays.source().fetch(setOf(hexId(1), hexId(2)), selected) { received += it.id }
 
-        assertEquals(listOf<Request>(RelayTarget.Single(selected) to setOf(hexId(1), hexId(2))), relays.requests)
+        assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(selected)) to setOf(hexId(1), hexId(2))), relays.requests)
         assertEquals(setOf(hexId(1), hexId(2)), received.toSet())
     }
 
@@ -30,7 +30,7 @@ class JournalReferenceSourceTest {
 
         relays.source().fetch(setOf(hexId(1), hexId(2)), selected) { received += it.id }
 
-        assertEquals(listOf<Request>(RelayTarget.Single(selected) to setOf(hexId(1), hexId(2))), relays.requests)
+        assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(selected)) to setOf(hexId(1), hexId(2))), relays.requests)
         assertEquals(setOf(hexId(1)), received.toSet())
     }
 
@@ -81,7 +81,7 @@ class JournalReferenceSourceTest {
         relays.source(chunkSize = 100).fetch(ids, selected) {}
 
         assertEquals(listOf(100, 100, 50), relays.requests.map { it.second.size })
-        assertTrue(relays.requests.all { it.first == RelayTarget.Single(selected) })
+        assertTrue(relays.requests.all { it.first == RelayTarget.Explicit(setOf(selected)) })
     }
 
     /** リレーごとに持っているIDだけを返す。[enabled]は有効なリレーの一覧。 */

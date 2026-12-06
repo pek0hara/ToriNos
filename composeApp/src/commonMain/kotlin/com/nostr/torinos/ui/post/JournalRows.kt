@@ -1,13 +1,14 @@
 package com.nostr.torinos.ui.post
 
-import com.nostr.torinos.model.*
-
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -20,27 +21,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nostr.torinos.emoji.customEmojiMap
 import com.nostr.torinos.journal.activityTargetId
+import com.nostr.torinos.model.*
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.model.stripImageUrls
 import com.nostr.torinos.model.stripNostrEventUris
-import com.nostr.torinos.model.toCustomReaction
-import com.nostr.torinos.model.toUnicodeReaction
+import com.nostr.torinos.model.toReactionOption
+import com.nostr.torinos.model.ReactionOption
+import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.ui.article.MatometrSelectionCheckbox
 import com.nostr.torinos.ui.components.LinkedText
-import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.ui.components.ProfileNameText
+import com.nostr.torinos.ui.components.ReactorBadge
 import com.nostr.torinos.ui.components.formatTimestamp
-import com.nostr.torinos.model.stripImageUrls
 import com.nostr.torinos.ui.profile.AvatarCircle
 
-/** リポスト（kind 6）といいね（kind 7）の行。対象ポストの冒頭を添える。 */
+/**
+ * リポスト（kind 6・16）とリアクション（kind 7）の行。通知の見出しと同じ形にする。
+ * 左に種類のアイコン、上の段にアバター（リアクションはその絵文字を右下に重ねる）と時刻、
+ * 次の段に「〇〇 がリポスト」「〇〇 がリアクション」、その下に対象ポストの冒頭。
+ * いいね（`+`）も「がリアクション」と出す（絵文字と分けない）。
+ */
 @Composable
 internal fun JournalActivityRow(
     event: NostrEvent,
@@ -59,54 +65,71 @@ internal fun JournalActivityRow(
             .fillMaxWidth()
             .clickable(enabled = targetId != null) { targetId?.let(onOpenThread) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AvatarCircle(
-            pubkey = event.pubkey,
-            name = profile?.bestName,
-            pictureUrl = profile?.picture,
-            size = 40,
-            modifier = Modifier.clickable { onUserClick(event.pubkey) },
-        )
+        Box(modifier = Modifier.padding(top = 5.dp)) {
+            Icon(
+                imageVector = if (isRepost) Icons.Default.Repeat else Icons.Default.Favorite,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = accent,
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    JournalReactionIcon(event = event, isRepost = isRepost, tint = accent)
-                    ProfileNameText(
-                        profile = profile,
-                        fallback = event.shortPubkey,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                Box(modifier = Modifier.clickable { onUserClick(event.pubkey) }) {
+                    AvatarCircle(
+                        pubkey = event.pubkey,
+                        name = profile?.bestName,
+                        pictureUrl = profile?.picture,
+                        size = 28,
                     )
-                    Text(
-                        text = if (isRepost) "がリポスト" else "がいいね",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (!isRepost) {
+                        // いいね（`+`）は toReactionOption では取れないので、通知と同じくハートにする。
+                        (if (event.isLikeReaction()) ReactionOption.Unicode("+") else event.toReactionOption())?.let { reaction ->
+                            ReactorBadge(
+                                reaction = reaction,
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
+                            )
+                        }
+                    }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = formatTimestamp(event.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    MatometrSelectionCheckbox(targetEvent)
-                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = formatTimestamp(event.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    softWrap = false,
+                )
+                MatometrSelectionCheckbox(targetEvent)
             }
-
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ProfileNameText(
+                    profile = profile,
+                    fallback = event.shortPubkey,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clickable { onUserClick(event.pubkey) },
+                )
+                Text(
+                    text = if (isRepost) " がリポスト" else " がリアクション",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    // 縮めるのは名前のほう。こちらは折り返さず、いつも全部出す。
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
             LinkedText(
                 text = targetPreviewText(targetEvent, targetProfile),
                 modifier = Modifier.padding(top = 6.dp),
@@ -117,51 +140,6 @@ internal fun JournalActivityRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun JournalReactionIcon(
-    event: NostrEvent,
-    isRepost: Boolean,
-    tint: Color,
-) {
-    if (isRepost) {
-        Icon(
-            imageVector = Icons.Default.Repeat,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = tint,
-        )
-        return
-    }
-
-    val customReaction = event.toCustomReaction()
-    val unicodeReaction = event.toUnicodeReaction()
-    when {
-        customReaction != null -> NetworkImage(
-            url = customReaction.imageUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(18.dp),
-        )
-        unicodeReaction != null -> Box(
-            modifier = Modifier.size(18.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = unicodeReaction.content,
-                fontSize = 16.sp,
-                lineHeight = 18.sp,
-                maxLines = 1,
-            )
-        }
-        else -> Icon(
-            imageVector = Icons.Default.Favorite,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = tint,
-        )
     }
 }
 

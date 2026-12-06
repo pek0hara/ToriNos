@@ -7,6 +7,7 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.network.EventByIdFetcher
 import com.nostr.torinos.network.NostrRepository
+import com.nostr.torinos.network.RelayFetchSummary
 import com.nostr.torinos.network.RelayLimits
 import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.network.RelayTarget
@@ -58,20 +59,22 @@ internal class NostrJournalEventSource(
             settleMillis = settleMillis,
         )
         val requested = request.filters.mapNotNull { it.limit }.minOrNull()
-        val truncatedAt = requested?.let {
-            journalTruncatedAt(journalFilterTallies(received, request.filters)) { relayUrl ->
+        // 取り終えなかったリレーは取り直しに回すので、件数で続きを取らない。
+        val cutOffs = requested?.let {
+            journalCutOffs(journalFilterTallies(received, request.filters).filter { it.relayUrl in completed.finishedRelays }) { relayUrl ->
                 journalPageThreshold(maxLimit(relayUrl), requested)
             }
-        }
-        journalTraceLog { journalFetchStatLine(request, received, completed, truncatedAt, requested, startedAt.elapsedNow().inWholeMilliseconds) }
-        return JournalFetchResult(
+        }.orEmpty()
+        val result = JournalFetchResult(
             request = request,
             events = completed.events,
             complete = completed.status.complete,
-            truncatedAt = truncatedAt,
             allRelaysFinished = completed.status.allRelaysFinished,
             retryRelays = completed.status.retryRelays,
+            cutOffs = cutOffs,
         )
+        journalTraceLog { journalFetchStatLine(request, received, completed, result.truncatedAt, requested, startedAt.elapsedNow().inWholeMilliseconds) }
+        return result
     }
 }
 
@@ -109,7 +112,7 @@ internal class NostrJournalEngagementSource(
                     ),
                     NostrFilter(kinds = listOf(1), qTags = ids, limit = ENGAGEMENT_LIMIT),
                 ),
-                target = relayUrl?.let(RelayTarget::Single) ?: RelayTarget.AllEnabled,
+                target = journalRelayTarget(relayUrl),
                 behavior = SubscriptionBehavior.Fetch(timeoutMillis),
             ),
             onEvent = onEvent,
@@ -150,7 +153,7 @@ internal class NostrJournalReferenceSource(
 ) : JournalReferenceSource {
     override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
         if (ids.isEmpty()) return
-        fetchChunked(ids, relayUrl?.let(RelayTarget::Single) ?: RelayTarget.AllEnabled, onEvent)
+        fetchChunked(ids, journalRelayTarget(relayUrl), onEvent)
     }
 
     override suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
@@ -165,45 +168,12 @@ internal class NostrJournalReferenceSource(
     }
 }
 
-/**
- * [pubkey]が出した・受けたやりとりを[since]以降から集める。メンバー候補の並び替えに使う。
- * 届いたイベントは[onEvent]で1件ずつ渡す（同じイベントは1回）。戻り値は取得し終えた全件。
- */
-internal fun interface JournalInteractionSource {
-    suspend fun fetch(pubkey: String, since: Long, onEvent: (NostrEvent) -> Unit): List<NostrEvent>
-}
-
-internal class NostrJournalInteractionSource(
-    private val openSession: suspend (SubscriptionSpec) -> SubscriptionSession = NostrRepository::openSubscription,
-    private val timeoutMillis: Long = JOURNAL_FETCH_TIMEOUT_MS,
-) : JournalInteractionSource {
-    override suspend fun fetch(pubkey: String, since: Long, onEvent: (NostrEvent) -> Unit): List<NostrEvent> =
-        collectFetch(
-            openSession = openSession,
-            spec = SubscriptionSpec(
-                id = journalSubscriptionId("journal-interactions"),
-                filters = listOf(
-                    NostrFilter(
-                        kinds = JournalInteractionEventKinds,
-                        authors = listOf(pubkey),
-                        since = since,
-                        limit = INTERACTION_LIMIT,
-                    ),
-                    NostrFilter(
-                        kinds = JournalInteractionEventKinds,
-                        pTags = listOf(pubkey),
-                        since = since,
-                        limit = INTERACTION_LIMIT,
-                    ),
-                ),
-                target = RelayTarget.AllEnabled,
-                behavior = SubscriptionBehavior.Fetch(timeoutMillis),
-            ),
-            onEvent = onEvent,
-        ).events
-}
-
-private class CollectedFetch(val events: List<NostrEvent>, val status: JournalFetchStatus)
+/** [finishedRelays]は EOSE を返して取り終えたリレー。 */
+private class CollectedFetch(
+    val events: List<NostrEvent>,
+    val status: JournalFetchStatus,
+    val finishedRelays: Set<String> = emptySet(),
+)
 
 private suspend fun collectFetch(
     openSession: suspend (SubscriptionSpec) -> SubscriptionSession,
@@ -247,7 +217,11 @@ private suspend fun collectFetch(
                 "outcomes=${completion?.outcomes?.entries?.joinToString { (url, outcome) -> "$url=$outcome" }}"
         }
     }
-    CollectedFetch(events = events.values.toList(), status = status)
+    CollectedFetch(
+        events = events.values.toList(),
+        status = status,
+        finishedRelays = completion?.let { RelayFetchSummary(it.outcomes).succeeded }.orEmpty(),
+    )
 }
 
 /**
@@ -288,5 +262,4 @@ private const val JOURNAL_ENGAGEMENT_TIMEOUT_MS = 8_000L
 /** 最初のリレーが取り終えてから、ほかのリレーを待つ時間。フィードの履歴（`HISTORY_RELAY_SETTLE_DELAY_MS`）と同じ。 */
 private const val JOURNAL_SETTLE_MS = 1_000L
 private const val ENGAGEMENT_LIMIT = 500
-private const val INTERACTION_LIMIT = 1_000
 private const val REFERENCE_CHUNK_SIZE = 200

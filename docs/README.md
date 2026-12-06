@@ -32,6 +32,7 @@
 - [`article-tab-refactor-design.md`](./article-tab-refactor-design.md) — 記事タブの一覧ViewModel統合、置換イベント集約、取得・削除処理、Markdown解析を整理する段階的リファクタ設計
 - [`journal-refactor-design.md`](./journal-refactor-design.md) — ジャーナルの仕様整理、下書き一覧の分離、種類判定の統一、取得計画・日付索引・エンゲージメント集約を整理する段階的リファクタ設計
 - [`profile-journal-design.md`](./profile-journal-design.md) — プロフィールの投稿一覧をジャーナルに置き換える。ヘッダーは連続で畳み、固定した投稿をヘッダーに出す。`JournalBody` の切り出しとドロワーのスワイプとの分担（実装済み）
+- [`journal-range-paging-per-relay-design.md`](./journal-range-paging-per-relay-design.md) — ジャーナルの月の範囲取得で、上限に届いたリレーにだけ続きを送る。前に返した件数で取り切りを判定する
 - [`custom-emoji-refactor-design.md`](./custom-emoji-refactor-design.md) — カスタム絵文字の同一性・タグ解析の統一、アカウント所有の状態とkind 10030同期の競合解決、公開セット取得と表示を整理する段階的リファクタ設計
 - [`inline-media-player-design.md`](./inline-media-player-design.md) — 投稿カード内の動画・音声プレイヤーの判定、遅延生成、単一インスタンス管理とプラットフォーム実装
 - [`profile-cache-design.md`](./profile-cache-design.md) — kind 0プロフィールの取得、キャッシュ、更新方針
@@ -46,6 +47,7 @@
 ## 将来計画
 
 - [`reaction-feed-design.md`](./reaction-feed-design.md) — フィードの「反応」タブ。フォロー中の人の kind 7 をフィードと同じ取得（`FeedController` の反応のモード）で取り、反応先を最後に反応した時刻で並べる。カードの上に反応した人の見出し（第2版を実装・単体テスト済み、実機の計測中）
+- [`interaction-ranking-design.md`](./interaction-ranking-design.md) — 直近30日のやりとりを種類・向き別に数える共通の集計と置き場、フォロー一覧・フォロワー一覧のやりとり順と内訳、ジャーナルの人フィルター候補の内訳、ジャーナルの絞り込みの「自分」「もらった」2行化ともらった返信・リポスト（未実装）
 - [`buzz-huddle-design.md`](./buzz-huddle-design.md) — Buzz のハドル（音声通話）。親チャンネルの開始・終了イベント、音声用 WebSocket（Opus・protocol v2）、Android・iOS の音声処理、抜けるときの判定（Web は対象外、未着手）
 - [`push-notification-durable-object-design.md`](./push-notification-durable-object-design.md) — Yabume共有購読とDurable Objectを使うプッシュ通知基盤の現行設計
 - [`zap-feature-design.md`](./zap-feature-design.md) — ポストカードの⚡ボタンからのZap送信（NIP-57）、請求書の検証、レシートの検証と合計表示、NWC（NIP-47）の段階計画（未着手）

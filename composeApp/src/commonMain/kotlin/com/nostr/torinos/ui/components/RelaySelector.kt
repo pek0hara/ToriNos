@@ -122,6 +122,7 @@ fun RelaySelector(
             onRelaySelected = onRelaySelected,
             onOpenRelaySettings = onOpenRelaySettings,
             menuDescription = menuDescription,
+            relayNotes = emptyMap(),
         )
     }
 }
@@ -139,6 +140,8 @@ fun RelayMenuButton(
     onOpenRelaySettings: () -> Unit,
     modifier: Modifier = Modifier,
     menuDescription: String? = null,
+    /** リレーごとに、ホスト名に続けて出す説明（プロフィールのジャーナルの「最新 12/3」など）。 */
+    relayNotes: Map<String, String> = emptyMap(),
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
@@ -158,6 +161,7 @@ fun RelayMenuButton(
             onRelaySelected = onRelaySelected,
             onOpenRelaySettings = onOpenRelaySettings,
             menuDescription = menuDescription,
+            relayNotes = relayNotes,
         )
     }
 }
@@ -172,6 +176,7 @@ private fun RelaySelectorMenu(
     onRelaySelected: (String) -> Unit,
     onOpenRelaySettings: () -> Unit,
     menuDescription: String?,
+    relayNotes: Map<String, String>,
 ) {
     val relayConnectionStates by NostrRepository.relayConnectionStates.collectAsState()
     // 開いたときに一覧のリレー名を引く(キャッシュがあればすぐ返る)。
@@ -210,7 +215,9 @@ private fun RelaySelectorMenu(
             val name = information?.name?.trim()?.takeIf(String::isNotEmpty) ?: host
             HeaderDropdownMenuItem(
                 label = name,
-                supportingText = host.takeIf { it != name },
+                supportingText = listOfNotNull(host.takeIf { it != name }, relayNotes[url])
+                    .joinToString(" · ")
+                    .ifEmpty { null },
                 selected = url == selectedRelayUrl,
                 leadingIcon = { RelayMenuIcon(name, relayIconUrl(url, information?.icon), state) },
                 onClick = {

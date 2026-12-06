@@ -50,7 +50,7 @@ internal class JournalEngagementAggregator(
             when (event.kind) {
                 7 -> update(targetId) { it.withReaction(event) }
                 1, COMMENT_EVENT_KIND -> update(targetId) { it.withReply(event) }
-                6, 16 -> update(targetId) { it.withRepostBy(event.pubkey) }
+                6, 16 -> update(targetId) { it.withRepostBy(event.pubkey).withOwnRepost(event) }
                 else -> return emptySet()
             }
             changed += targetId
@@ -101,6 +101,14 @@ internal class JournalEngagementAggregator(
         replyCount = replyCount + 1,
         replies = (replies + event).distinctBy { it.id }.sortedBy { it.createdAt },
     )
+
+    /** 自分のリポストを覚えておき、ボタンを押したときに取り消せるようにする。引用（`q`タグ）は取り消しの対象にしない。 */
+    private fun JournalNoteEngagement.withOwnRepost(event: NostrEvent): JournalNoteEngagement =
+        if (event.pubkey == ownPubkey && summary.ownRepostEventId == null) {
+            copy(summary = summary.copy(ownRepostEventId = event.id))
+        } else {
+            this
+        }
 
     private fun JournalNoteEngagement.withRepostBy(pubkey: String): JournalNoteEngagement = copy(
         summary = summary.copy(repostCount = summary.repostCount + 1),
@@ -157,6 +165,7 @@ private fun JournalNoteEngagement.mergedWith(update: JournalNoteEngagement): Jou
         ownLikeEventId = update.summary.ownLikeEventId ?: summary.ownLikeEventId,
         ownEmojiReactionEventIds = summary.ownEmojiReactionEventIds + update.summary.ownEmojiReactionEventIds,
         repostCount = maxOf(summary.repostCount, update.summary.repostCount),
+        ownRepostEventId = update.summary.ownRepostEventId ?: summary.ownRepostEventId,
     ),
     replyCount = maxOf(replyCount, update.replyCount),
     replies = (replies + update.replies).distinctBy { it.id }.sortedBy { it.createdAt },

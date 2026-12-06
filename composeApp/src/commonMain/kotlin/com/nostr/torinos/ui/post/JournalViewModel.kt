@@ -25,6 +25,7 @@ class JournalViewModel(
     val state: StateFlow<JournalState> = controller.state
 
     fun consumeEngagementError() = controller.consumeEngagementError()
+    fun setSearchQuery(query: String) = controller.setSearchQuery(query)
     fun setKinds(selected: Set<JournalActivityKind>) = controller.setKinds(selected)
     fun addMember(pubkey: String) = controller.addMember(pubkey)
     fun removeMember(pubkey: String) = controller.removeMember(pubkey)
@@ -41,6 +42,7 @@ class JournalViewModel(
     fun previousMonth() = controller.previousMonth()
     fun nextMonth() = controller.nextMonth()
     fun refresh() = controller.refresh()
+    fun catchUp() = controller.catchUp()
     fun setRelayUrl(url: String?) = controller.setRelayUrl(url)
     fun react(eventId: String, eventPubkey: String) = controller.react(eventId, eventPubkey)
     fun unreact(eventId: String) = controller.unreact(eventId)
@@ -48,6 +50,8 @@ class JournalViewModel(
         controller.reactWithEmoji(eventId, eventPubkey, option)
     fun unreactWithEmoji(eventId: String, option: ReactionOption) =
         controller.unreactWithEmoji(eventId, option)
+    fun repost(event: NostrEvent) = controller.repost(event)
+    fun unrepost(eventId: String) = controller.unrepost(eventId)
     fun showNoteDeleteDialog(event: NostrEvent) = controller.showNoteDeleteDialog(event)
     fun dismissNoteDeleteDialog() = controller.dismissNoteDeleteDialog()
     fun deleteSelectedNote() = controller.deleteSelectedNote()

@@ -63,6 +63,34 @@ class JournalEventSourceTest {
         assertEquals(listOf("newer", "older"), result.events.map { it.id })
         assertTrue(result.complete)
         assertEquals(older.createdAt, result.truncatedAt)
+        assertEquals(listOf(JournalFilterTally("wss://a", 0, count = 2, oldest = older.createdAt)), result.cutOffs)
+    }
+
+    @Test
+    fun relaysThatDidNotFinishAreNotCountedAsCutOff() = runTest {
+        val newer = post("newer", createdAt = epochOf(sep2))
+        val older = post("older", createdAt = epochOf(sep1, hour = 20))
+        val source = NostrJournalEventSource(
+            openSession = {
+                FakeSession(
+                    SubscriptionSignal.Event(SLOW, newer, isLive = false),
+                    SubscriptionSignal.Event(SLOW, older, isLive = false),
+                    SubscriptionSignal.Event(FAST, newer, isLive = false),
+                    SubscriptionSignal.FetchCompleted(
+                        mapOf(FAST to RelayOutcome.Eose, SLOW to RelayOutcome.TimedOut),
+                        timedOut = true,
+                    ),
+                )
+            },
+            maxLimit = { 2 },
+        )
+
+        val result = source.fetch(request)
+
+        // 取り終えなかったリレーは取り直しに回す。件数で続きを取らない。
+        assertTrue(result.cutOffs.isEmpty())
+        assertNull(result.truncatedAt)
+        assertEquals(setOf(SLOW), result.retryRelays)
     }
 
     @Test

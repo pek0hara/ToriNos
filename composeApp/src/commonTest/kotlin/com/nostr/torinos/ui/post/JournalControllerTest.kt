@@ -10,7 +10,10 @@ import com.nostr.torinos.journal.JournalEventSource
 import com.nostr.torinos.journal.JournalFetchRequest
 import com.nostr.torinos.journal.JournalFetchResult
 import com.nostr.torinos.journal.JournalFetchStatus
-import com.nostr.torinos.journal.JournalInteractionSource
+import com.nostr.torinos.journal.JournalFilterTally
+import com.nostr.torinos.interaction.InteractionFetchResult
+import com.nostr.torinos.interaction.InteractionSource
+import com.nostr.torinos.interaction.InteractionStatsStore
 import com.nostr.torinos.journal.JournalMemberStorage
 import com.nostr.torinos.journal.JournalReferenceSource
 import com.nostr.torinos.journal.OTHER
@@ -30,6 +33,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import com.nostr.torinos.network.PublishedEvent
+import kotlinx.datetime.TimeZone
+import kotlin.time.Instant
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
@@ -323,7 +331,7 @@ class JournalControllerTest {
 
         val received = relay.requests.drop(before).filter { JournalActivityKind.ReceivedLike in it.kinds }
         assertTrue(received.isNotEmpty())
-        assertTrue(received.all { it.target == RelayTarget.Single("wss://b") })
+        assertTrue(received.all { it.target == RelayTarget.Explicit(setOf("wss://b")) })
         assertEquals(setOf("got-on-b"), controller.state.value.timeline.eventIdsOn(sep1.daysOfMonthUntil(sep15)))
     }
 
@@ -346,7 +354,7 @@ class JournalControllerTest {
         testScheduler.advanceTimeBy(2_001)
         settle()
 
-        val retried = relay.requests.filter { it.target == RelayTarget.Single(DOWN) }
+        val retried = relay.requests.filter { it.target == RelayTarget.Explicit(setOf(DOWN)) }
         assertEquals(1, retried.size)
         assertEquals(setOf(JournalActivityKind.ReceivedLike), retried.single().kinds)
         assertEquals(setOf("got", "late"), controller.state.value.timeline.eventIdsOn(sep1.daysOfMonthUntil(sep15)))
@@ -365,7 +373,7 @@ class JournalControllerTest {
         testScheduler.advanceTimeBy(60_000)
         settle()
 
-        assertEquals(2, relay.requests.count { it.target == RelayTarget.Single(DOWN) })
+        assertEquals(2, relay.requests.count { it.target == RelayTarget.Explicit(setOf(DOWN)) })
     }
 
     @Test
@@ -382,7 +390,7 @@ class JournalControllerTest {
         testScheduler.advanceTimeBy(60_000)
         settle()
 
-        assertTrue(relay.requests.none { it.target == RelayTarget.Single(DOWN) })
+        assertTrue(relay.requests.none { it.target == RelayTarget.Explicit(setOf(DOWN)) })
         val state = controller.state.value
         assertTrue(state.coverage.hasLoadedMonth(sep1, state.kinds, sep15, setOf(OWNER)))
     }
@@ -435,7 +443,7 @@ class JournalControllerTest {
         settle()
 
         assertTrue(
-            relay.requests.any { it.target == RelayTarget.Single(DOWN) && JournalActivityKind.ReceivedLike in it.kinds },
+            relay.requests.any { it.target == RelayTarget.Explicit(setOf(DOWN)) && JournalActivityKind.ReceivedLike in it.kinds },
         )
         assertEquals(setOf("got", "late"), controller.state.value.timeline.eventIdsOn(sep1.daysOfMonthUntil(sep15)))
     }
@@ -456,7 +464,7 @@ class JournalControllerTest {
         testScheduler.advanceTimeBy(60_000)
         settle()
 
-        val retried = relay.requests.filter { it.target == RelayTarget.Single(DOWN) }
+        val retried = relay.requests.filter { it.target == RelayTarget.Explicit(setOf(DOWN)) }
         assertTrue(retried.isNotEmpty())
         assertTrue(retried.all { request -> request.dates.all { it.month == kotlinx.datetime.Month.AUGUST } })
     }
@@ -593,7 +601,7 @@ class JournalControllerTest {
 
         val receivedRequests = relay.requests.filter { JournalActivityKind.ReceivedLike in it.kinds }
         assertEquals(1, receivedRequests.size)
-        assertEquals(RelayTarget.Single("wss://memo"), receivedRequests.single().target)
+        assertEquals(RelayTarget.Explicit(setOf("wss://memo")), receivedRequests.single().target)
         assertEquals(15, receivedRequests.single().dates.size)
         assertEquals(mapOf(sep3 to 1), controller.state.value.entryCountsByDate)
     }
@@ -1016,13 +1024,14 @@ class JournalControllerTest {
     fun candidatesAreRankedByInteractions() = runTest {
         val alice = hexId(1)
         val bob = hexId(2)
-        val interactions = listOf(
-            reaction("l1", targetId = "t1", pubkey = OWNER, targetAuthor = bob),
-            reaction("l2", targetId = "t2", pubkey = alice, targetAuthor = OWNER),
-            reaction("l3", targetId = "t3", pubkey = alice, targetAuthor = OWNER),
+        val source = FakeInteractions(
+            listOf(
+                reaction("l1", targetId = "t1", pubkey = OWNER, targetAuthor = bob),
+                reaction("l2", targetId = "t2", pubkey = alice, targetAuthor = OWNER),
+                reaction("l3", targetId = "t3", pubkey = alice, targetAuthor = OWNER),
+            ),
         )
-        var fetches = 0
-        val controller = controller(FakeRelay(), interactions = { _, _, _ -> fetches += 1; interactions })
+        val controller = controller(FakeRelay(), interactions = interactionStore(source))
         controller.loadMemberCandidates()
         settle()
 
@@ -1035,7 +1044,7 @@ class JournalControllerTest {
         // しばらくはシートを開き直しても取り直さない。
         controller.loadMemberCandidates()
         settle()
-        assertEquals(1, fetches)
+        assertEquals(1, source.fetches)
     }
 
     @Test
@@ -1043,23 +1052,26 @@ class JournalControllerTest {
         val alice = hexId(1)
         val bob = hexId(2)
         val gate = CompletableDeferred<Unit>()
-        val controller = controller(
-            FakeRelay(),
-            interactions = { _, _, onEvent ->
+        val early = reaction("l1", targetId = "t1", pubkey = alice, targetAuthor = OWNER)
+        val late = listOf(
+            reaction("l2", targetId = "t2", pubkey = bob, targetAuthor = OWNER),
+            reaction("l3", targetId = "t3", pubkey = bob, targetAuthor = OWNER),
+        )
+        val source = object : InteractionSource {
+            override suspend fun fetch(subject: String, since: Long, onEvent: (NostrEvent) -> Unit): InteractionFetchResult {
                 // 応答の早いリレーの分が届いたあと、応答しないリレーを待っている。
-                val early = reaction("l1", targetId = "t1", pubkey = alice, targetAuthor = OWNER)
                 onEvent(early)
                 gate.await()
-                val late = listOf(
-                    reaction("l2", targetId = "t2", pubkey = bob, targetAuthor = OWNER),
-                    reaction("l3", targetId = "t3", pubkey = bob, targetAuthor = OWNER),
-                )
                 late.forEach(onEvent)
-                listOf(early) + late
-            },
-        )
+                return InteractionFetchResult(listOf(early) + late, complete = true)
+            }
+
+            override suspend fun resolveAuthors(ids: Set<String>): Map<String, String> = emptyMap()
+        }
+        val controller = controller(FakeRelay(), interactions = interactionStore(source))
         controller.loadMemberCandidates()
         settle()
+        assertTrue(controller.state.value.memberCandidates.isLoading)
         testScheduler.advanceTimeBy(1_000)
         settle()
 
@@ -1074,6 +1086,29 @@ class JournalControllerTest {
         val done = controller.state.value.memberCandidates
         assertEquals(listOf(JournalMemberCandidate(bob, 2), JournalMemberCandidate(alice, 1)), done.candidates)
         assertFalse(done.isLoading)
+    }
+
+    private class FakeInteractions(private val events: List<NostrEvent>) : InteractionSource {
+        var fetches = 0
+
+        override suspend fun fetch(subject: String, since: Long, onEvent: (NostrEvent) -> Unit): InteractionFetchResult {
+            fetches++
+            events.forEach(onEvent)
+            return InteractionFetchResult(events, complete = true)
+        }
+
+        override suspend fun resolveAuthors(ids: Set<String>): Map<String, String> = emptyMap()
+    }
+
+    private fun TestScope.interactionStore(source: InteractionSource = FakeInteractions(emptyList())): InteractionStatsStore {
+        val storage = mutableMapOf<String, String>()
+        return InteractionStatsStore(
+            source = source,
+            scope = backgroundScope,
+            readStorage = { storage[it] },
+            writeStorage = { key, value -> if (value == null) storage.remove(key) else storage[key] = value },
+            nowMillis = { 1_000_000_000L + testScheduler.currentTime },
+        )
     }
 
     /** `advanceUntilIdle`は前景の処理がなくなると止まり`backgroundScope`を進めないため、現在時刻の処理をすべて実行する。 */
@@ -1150,6 +1185,204 @@ class JournalControllerTest {
         assertEquals(sep1, controller.state.value.selectedMonth)
     }
 
+    // --- 開き直したときの取り直し（docs/journal-catch-up-design.md） ---
+
+    private val sep16 = LocalDate(2026, 9, 16)
+
+    /** 時刻を進められる時計。 */
+    private class MovableClock(start: String = "2026-09-15T12:00:00Z") {
+        var now: Instant = Instant.parse(start)
+        val clock = JournalClock(TimeZone.UTC) { now }
+        fun set(time: String) { now = Instant.parse(time) }
+        fun advance(seconds: Long) { now = Instant.fromEpochSeconds(now.epochSeconds + seconds) }
+    }
+
+    private fun at(date: LocalDate, hour: Int, minute: Int = 0): Long = epochOf(date, hour) + minute * 60L
+
+    @Test
+    fun loadingTheMonthRecordsWhenTodayWasFetched() = runTest {
+        val time = MovableClock()
+        val controller = controller(FakeRelay(post("today", createdAt = at(sep15, 9))), clock = time.clock)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        assertEquals(at(sep15, 12), controller.state.value.coverage.syncPoint(OWNER, JournalActivityKind.Post)?.at)
+    }
+
+    @Test
+    fun noSyncPointWhenARelayDidNotFinish() = runTest {
+        val relay = FakeRelay(post("today", createdAt = at(sep15, 9)))
+        relay.downRelay = DOWN
+        val controller = controller(relay, clock = MovableClock().clock)
+        controller.setRelayUrl(null)
+        settle()
+        assertTrue(controller.state.value.visibleEntries.isNotEmpty())
+        assertNull(controller.state.value.coverage.syncPoint(OWNER, JournalActivityKind.Post))
+    }
+
+    @Test
+    fun catchingUpAddsWhatArrivedAfterTheLastFetch() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay(post("old", createdAt = at(sep15, 9)))
+        val controller = controller(relay, clock = time.clock)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        time.set("2026-09-15T12:30:00Z")
+        relay.events += post("late", createdAt = at(sep15, 12, 20))
+        controller.catchUp()
+        settle()
+
+        assertEquals(setOf("old", "late"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+        // 2時間前（10:30）と前回（12:00）の早い方から取る。
+        assertTrue(relay.requests.last().filters.all { it.since == at(sep15, 10, 30) })
+        assertEquals(at(sep15, 12, 30), controller.state.value.coverage.syncPoint(OWNER, JournalActivityKind.Post)?.at)
+    }
+
+    @Test
+    fun catchingUpWaitsForTheLoadAndAMinuteBetweenTries() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay()
+        relay.gate = CompletableDeferred()
+        val controller = controller(relay, clock = time.clock)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        val whileLoading = relay.requests.size
+        controller.catchUp()
+        settle()
+        // 読み込み中は取り直さない。
+        assertEquals(whileLoading, relay.requests.size)
+        relay.gate?.complete(Unit)
+        settle()
+
+        time.advance(120)
+        val beforeCatchUp = relay.requests.size
+        controller.catchUp()
+        settle()
+        assertEquals(beforeCatchUp + 1, relay.requests.size)
+
+        time.advance(30)
+        controller.catchUp()
+        settle()
+        assertEquals(beforeCatchUp + 1, relay.requests.size)
+
+        time.advance(31)
+        controller.catchUp()
+        settle()
+        assertEquals(beforeCatchUp + 2, relay.requests.size)
+    }
+
+    @Test
+    fun aTruncatedCatchUpAddsButDoesNotMoveTheSyncPoint() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay(post("old", createdAt = at(sep15, 9)))
+        val controller = controller(relay, clock = time.clock)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        time.set("2026-09-15T12:30:00Z")
+        relay.events += post("late1", createdAt = at(sep15, 12, 10))
+        relay.events += post("late2", createdAt = at(sep15, 12, 20))
+        relay.pageLimit = 1
+        controller.catchUp()
+        settle()
+
+        assertTrue("late2" in controller.state.value.visibleEntries.map { it.event.id })
+        assertEquals(at(sep15, 12), controller.state.value.coverage.syncPoint(OWNER, JournalActivityKind.Post)?.at)
+    }
+
+    @Test
+    fun catchingUpFetchesReactionsOfTheVisibleNotesAgain() = runTest {
+        val time = MovableClock()
+        val note = post(hexId(1), createdAt = at(sep15, 9))
+        val engagement = FakeEngagement(emptyList())
+        val controller = controller(FakeRelay(note), engagement, clock = time.clock)
+        controller.setRelayUrl("wss://memo")
+        settle()
+        controller.setVisibleNoteIds(setOf(note.id))
+        settle()
+        assertEquals(0, controller.state.value.engagementOf(note.id).summary.reactionCount)
+
+        time.advance(120)
+        engagement.events = listOf(reaction("like", targetId = note.id, createdAt = at(sep15, 12, 1)))
+        controller.catchUp()
+        settle()
+
+        assertEquals(listOf(note.id), engagement.requests.last().toList())
+        assertEquals(1, controller.state.value.engagementOf(note.id).summary.reactionCount)
+    }
+
+    @Test
+    fun catchingUpTheNextMorningLoadsToday() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay(post("old", createdAt = at(sep15, 9)))
+        val controller = controller(relay, clock = time.clock, isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        time.set("2026-09-16T08:00:00Z")
+        relay.events += post("night", createdAt = at(sep15, 23))
+        relay.events += post("morning", createdAt = at(sep16, 7))
+        controller.catchUp()
+        settle()
+
+        val state = controller.state.value
+        assertEquals(setOf("old", "night", "morning"), state.visibleEntries.map { it.event.id }.toSet())
+        // 前日の残り（前回の 12:00 から）と今日を1回で取り、今日を取得済みにする。
+        assertEquals(at(sep15, 12), relay.requests.last().filters.first().since)
+        assertTrue(state.coverage.missing(sep16, state.kinds, OWNER).isEmpty())
+    }
+
+    @Test
+    fun catchingUpAfterALongGapReloadsTheMonth() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay(post("old", createdAt = at(sep15, 9)))
+        val controller = controller(relay, clock = time.clock, isDateSelected = false)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        time.set("2026-09-16T13:00:00Z")
+        relay.events += post("evening", createdAt = at(sep15, 18))
+        relay.events += post("next", createdAt = at(sep16, 10))
+        controller.catchUp()
+        settle()
+
+        val state = controller.state.value
+        assertEquals(setOf("old", "evening", "next"), state.visibleEntries.map { it.event.id }.toSet())
+        assertTrue(state.coverage.hasLoadedMonth(sep1, state.kinds, sep16, setOf(OWNER)))
+        // 月の読み込みでは、外した日（15日）から取り直す。
+        assertTrue(relay.requests.last().dates.first() <= sep15)
+    }
+
+    @Test
+    fun ownPublishedPostIsAddedRightAway() = runTest {
+        val published = MutableSharedFlow<PublishedEvent>(extraBufferCapacity = 8)
+        val controller = controller(FakeRelay(), localEvents = published)
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        published.emit(PublishedEvent(post("mine", createdAt = at(sep15, 12)), setOf("wss://other")))
+        settle()
+        // 選んだリレーが受け取っていなければ出さない。
+        assertTrue(controller.state.value.visibleEntries.isEmpty())
+
+        published.emit(PublishedEvent(post("mine", createdAt = at(sep15, 12)), setOf("wss://memo", "wss://other")))
+        settle()
+        assertEquals(listOf("mine"), controller.state.value.visibleEntries.map { it.event.id })
+    }
+
+    @Test
+    fun ownPublishedEventIsLeftOutWhenItsKindIsNotShown() = runTest {
+        val published = MutableSharedFlow<PublishedEvent>(extraBufferCapacity = 8)
+        val controller = controller(FakeRelay(), localEvents = published)
+        controller.setRelayUrl(null)
+        controller.setKinds(setOf(JournalActivityKind.Repost))
+        settle()
+
+        published.emit(PublishedEvent(post("mine", createdAt = at(sep15, 12)), setOf("wss://memo")))
+        settle()
+        assertTrue(controller.state.value.timeline.isEmpty())
+    }
+
     private fun TestScope.settle() = testScheduler.runCurrent()
 
     private fun TestScope.controller(
@@ -1157,12 +1390,13 @@ class JournalControllerTest {
         engagement: FakeEngagement = FakeEngagement(emptyList()),
         clock: JournalClock = utcClock(),
         storage: JournalMemberStorage = FakeMemberStorage(),
-        interactions: JournalInteractionSource = JournalInteractionSource { _, _, _ -> emptyList() },
+        interactions: InteractionStatsStore = interactionStore(),
         references: JournalReferenceSource = NoReferences,
         profiles: JournalProfileSource = NoProfiles,
         isDateSelected: Boolean = true,
         targetPubkey: String? = null,
         openLatestActiveMonthWhenEmpty: Boolean = false,
+        localEvents: Flow<PublishedEvent> = emptyFlow(),
     ) = JournalController(
         targetPubkey = targetPubkey,
         accountSession = session(),
@@ -1173,10 +1407,11 @@ class JournalControllerTest {
         referenceSource = references,
         profileSource = profiles,
         memberStorage = storage,
-        interactionSource = interactions,
+        interactionStore = interactions,
         // 既存のテストは日ごとの表示で確かめる。
         initialDateSelected = isDateSelected,
         openLatestActiveMonthWhenEmpty = openLatestActiveMonthWhenEmpty,
+        localEvents = localEvents,
     )
 
     /** プロフィールが届かない（監視は続く）取得元。 */
@@ -1237,7 +1472,7 @@ class JournalControllerTest {
             if (request.dates.size > 1) backfillGate?.await()
             val down = downRelay
             val failed = if (down == null || downRelayRefuses) emptySet() else setOf(down)
-            if (down != null && request.target == RelayTarget.Single(down)) {
+            if (down != null && request.target == RelayTarget.Explicit(setOf(down))) {
                 if (!downRelayRecovered) return JournalFetchResult(request, emptyList(), complete = false, retryRelays = failed)
                 return JournalFetchResult(request, downRelayEvents.filter { event -> request.filters.any { it.matches(event) } }, true)
             }
@@ -1252,7 +1487,9 @@ class JournalControllerTest {
             // 実際のリレーと同じく、上限ちょうどの件数が返ったら打ち切られたものとみなす。
             if (limit == null || matched.size < limit) return JournalFetchResult(request, matched, complete)
             val page = matched.take(limit)
-            return JournalFetchResult(request, page, complete, truncatedAt = page.last().createdAt)
+            val relayUrl = (request.target as? RelayTarget.Explicit)?.urls?.singleOrNull() ?: "wss://fake"
+            val cutOff = JournalFilterTally(relayUrl, filterIndex = 0, count = page.size, oldest = page.last().createdAt)
+            return JournalFetchResult(request, page, complete, cutOffs = listOf(cutOff))
         }
 
         private fun NostrFilter.matches(event: NostrEvent): Boolean =
