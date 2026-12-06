@@ -75,9 +75,15 @@ fun chatListTime(epochSeconds: Long, nowEpochSeconds: Long, zone: TimeZone = Tim
  * 投稿に添える時刻。一覧（[chatListTime]）と違い、会話の流れを追えるよう昨日以降も時刻を残す。
  * 今日なら `22:05`、昨日なら「昨日 22:05」、今年なら「11月15日 22:05」、それより前なら「2025年10月3日」。
  */
-fun chatPostTime(epochSeconds: Long, nowEpochSeconds: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+fun chatPostTime(epochSeconds: Long, nowEpochSeconds: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String =
+    chatPostTimeOn(epochSeconds, chatLocalDate(nowEpochSeconds, zone), zone)
+
+/**
+ * [chatPostTime] の今日の日付を渡す版。日付区切りの下でも、今日以外の発言には必ず「昨日」や日付を付ける
+ * （区切りが画面の外にあると、時刻だけではいつの発言か分からない）。
+ */
+fun chatPostTimeOn(epochSeconds: Long, today: LocalDate, zone: TimeZone = TimeZone.currentSystemDefault()): String {
     val date = chatLocalDate(epochSeconds, zone)
-    val today = chatLocalDate(nowEpochSeconds, zone)
     val clock = chatClockTime(epochSeconds, zone)
     return when {
         date >= today -> clock

@@ -41,9 +41,13 @@ data class GroupMessage(
     val emojis: Map<String, String> = emptyMap(),
     /** Buzz のチャンネルの画面に差し込む「スレッドへの返信」の行なら、その情報。普通の発言は null。 */
     val threadNotice: GroupThreadNotice? = null,
-    /** Buzz のチャンネルの画面で、この発言の下に出すスレッドの最新の返信（返信が近いとき。[threadNotice] の代わり）。 */
+    /** Buzz のチャンネルの画面で、この発言の下に出すスレッドの最新の返信（ルートが並びにあるとき。[threadNotice] の代わり）。 */
     val latestThreadReply: GroupMessage? = null,
 ) {
+    /** チャンネルの画面で並べる時刻。最新の返信を付けたスレッドは、その返信の時刻。 */
+    val activityAt: Long
+        get() = maxOf(event.createdAt, latestThreadReply?.event?.createdAt ?: Long.MIN_VALUE)
+
     /**
      * 発言を押したときに開くスレッドの元投稿。
      * スレッドへの返信の行はそのスレッド、Buzz で「スレッドから送信」したコピーは元のスレッド
@@ -98,9 +102,6 @@ data class GroupConversation(
 )
 
 private val HEX64 = Regex("^[0-9a-f]{64}$")
-
-/** スレッドの返信をルートの下に出す、ルートとの間の発言の数の上限。超えたら返信の時刻の位置に別の行で出す。 */
-const val THREAD_INLINE_MAX_BETWEEN = 5
 
 /** 対象のメッセージを `e` で指すだけのイベント（リアクション、削除、Buzz の編集）。 */
 private val TARGETED_KINDS = setOf(7, 5, GROUP_DELETE_EVENT_KIND, BUZZ_EDIT_KIND)
@@ -202,9 +203,9 @@ class GroupTimeline(
 
     /**
      * チャンネルの画面の発言を古い順に。[muted] の人の発言は出さない。
-     * Buzz では、スレッドごとに最新の返信を出す。ルートとの間の発言が [THREAD_INLINE_MAX_BETWEEN] 件以内なら
-     * ルートの下（[GroupMessage.latestThreadReply]）、それより離れているか、ルートがチャンネルの並びに無ければ、
-     * 送った時刻の位置に「スレッドへの返信」の行（[GroupMessage.threadNotice]）として差し込む。
+     * Buzz では、スレッドごとに最新の返信をルートの下（[GroupMessage.latestThreadReply]）に出し、ルートごと
+     * 最新の返信の時刻の位置に並べる。ルートがチャンネルの並びに無ければ、送った時刻の位置に
+     * 「スレッドへの返信」の行（[GroupMessage.threadNotice]）として差し込む。
      * ルートが削除された・[muted] の人のスレッドの返信と、チャンネルへ送ったコピー（`buzz:copy-of`）がある返信は出さない。
      */
     fun snapshot(muted: Set<String> = emptySet()): GroupTimelineSnapshot {
@@ -227,25 +228,16 @@ class GroupTimeline(
         return GroupTimelineSnapshot(shown, messages.values.minOfOrNull { it.createdAt })
     }
 
-    /** 返信がルートに近ければルートの下へ、離れていれば時刻の位置の行にする。[topLevel] は古い順。 */
+    /**
+     * スレッドの最新の返信をルートの下に付け、ルートを最新の返信の時刻の位置へ移す（返信の付いたスレッドが下に来る）。
+     * ルートがチャンネルの並びに無ければ、返信の時刻の位置に「スレッドへの返信」の行で出す。[topLevel] は古い順。
+     */
     private fun placeThreadReplies(topLevel: List<GroupMessage>, notices: List<GroupMessage>): List<GroupMessage> {
-        val rowOrder = compareBy<GroupMessage> { it.event.createdAt }.thenBy { it.event.id }
-        val indexById = topLevel.withIndex().associate { (index, message) -> message.event.id to index }
-        val inline = mutableMapOf<String, GroupMessage>()
-        val rows = notices.filter { notice ->
-            val rootId = notice.threadNotice?.rootId ?: return@filter true
-            val rootIndex = indexById[rootId] ?: return@filter true
-            var between = 0
-            for (i in rootIndex + 1 until topLevel.size) {
-                if (rowOrder.compare(topLevel[i], notice) >= 0) break
-                between++
-            }
-            if (between > THREAD_INLINE_MAX_BETWEEN) return@filter true
-            inline[rootId] = notice.copy(threadNotice = null)
-            false
-        }
-        val withInline = topLevel.map { message -> inline[message.event.id]?.let { message.copy(latestThreadReply = it) } ?: message }
-        return (withInline + rows).sortedWith(rowOrder)
+        val shownRoots = topLevel.mapTo(mutableSetOf()) { it.event.id }
+        val (inline, rows) = notices.partition { it.threadNotice?.rootId in shownRoots }
+        val latestByRoot = inline.associate { it.threadNotice!!.rootId to it.copy(threadNotice = null) }
+        val withInline = topLevel.map { message -> latestByRoot[message.event.id]?.let { message.copy(latestThreadReply = it) } ?: message }
+        return (withInline + rows).sortedWith(compareBy<GroupMessage> { it.activityAt }.thenBy { it.event.createdAt }.thenBy { it.event.id })
     }
 
     private fun threadNotices(

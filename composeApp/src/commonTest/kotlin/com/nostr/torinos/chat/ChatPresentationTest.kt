@@ -3,6 +3,7 @@ package com.nostr.torinos.chat
 import com.nostr.torinos.model.NostrEvent
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.minus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
@@ -173,5 +174,14 @@ class ChatPresentationTest {
         // 去年より前は時刻より日付が要る。
         assertEquals("2025年10月3日", chatPostTime(epoch(2025, 10, 3, 12, 0), now, tokyo))
         assertEquals("08:31", chatPostTime(epoch(2026, 11, 18, 8, 31), now, tokyo))
+    }
+
+    @Test
+    fun postTimeOnADayAlwaysDatesPostsBeforeToday() {
+        val today = kotlinx.datetime.LocalDate(2026, 11, 18)
+        assertEquals("08:31", chatPostTimeOn(epoch(2026, 11, 18, 8, 31), today, tokyo))
+        // 「昨日」の区切りの下でも、昨日の発言には「昨日」を付ける。
+        assertEquals("昨日 23:39", chatPostTimeOn(epoch(2026, 11, 17, 23, 39), today, tokyo))
+        assertEquals("11月15日 12:00", chatPostTimeOn(epoch(2026, 11, 15, 12, 0), today, tokyo))
     }
 }

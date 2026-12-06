@@ -353,7 +353,6 @@ internal fun TimelinePost(
     collapse: BodyCollapse = BodyCollapse.Feed,
 ) {
     val profile = profiles[message.author]
-    val now = kotlin.time.Clock.System.now().epochSeconds
     Row {
         ChatAvatar(pubkey = message.author, name = profile?.bestName, pictureUrl = profile?.picture, size = avatarSize)
         Spacer(Modifier.width(8.dp))
@@ -370,7 +369,7 @@ internal fun TimelinePost(
                 if (isChatBot(message, profile)) BotBadge(Modifier.padding(start = 4.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    chatPostTime(message.event.createdAt, now),
+                    chatPostTime(message.event.createdAt, kotlin.time.Clock.System.now().epochSeconds),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

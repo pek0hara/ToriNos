@@ -112,10 +112,10 @@ import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.chat.BuzzLink
 import com.nostr.torinos.chat.ChatTimelineItem
-import com.nostr.torinos.chat.chatClockTime
 import com.nostr.torinos.chat.chatDayLabel
 import com.nostr.torinos.chat.chatLocalDate
 import com.nostr.torinos.chat.chatTimeline
+import com.nostr.torinos.chat.chatPostTimeOn
 import kotlinx.datetime.TimeZone
 import com.nostr.torinos.chat.GroupFlavor
 import com.nostr.torinos.chat.ChannelRole
@@ -841,6 +841,7 @@ private fun MessageList(
                     canWrite = canWrite,
                     flavor = flavor,
                     actions = actions,
+                    timeLabel = chatPostTimeOn(item.message.event.createdAt, today),
                     onClick = onMessageClick?.let { open -> { open(item.message) } },
                     profiles = profiles,
                     collapse = BodyCollapse.Channel,
@@ -865,7 +866,8 @@ private fun messageTimeline(messages: List<GroupMessage>): List<ChatTimelineItem
         // スレッドへの返信の行や、返信の付いた発言（スレッドの先頭）は、前後の同じ人の発言とまとめない
         // （返信のプレビューを挟むので、アイコンと名前を出し直さないと誰の発言か分かりにくい）。
         author = { if (it.threadNotice != null || it.threadReplyCount > 0) "thread:${it.event.id}" else it.author },
-        createdAt = { it.event.createdAt },
+        // 返信が付いたスレッドは最新の返信の時刻の位置にあるので、日付の区切りもその時刻で決める。
+        createdAt = { it.activityAt },
         startsNewGroup = { it.replyTo != null || it.replyToId != null || it.sentFromThreadLabel != null || it.threadNotice != null },
     )
 
@@ -1046,7 +1048,7 @@ private fun ThreadList(
     LazyColumn(state = listState, modifier = modifier.fillMaxSize().dismissKeyboardOnListTouch(), contentPadding = PaddingValues(vertical = 8.dp)) {
         if (root != null) {
             item(key = "root") {
-                val rootTime = chatDayLabel(chatLocalDate(root.event.createdAt), today) + " " + chatClockTime(root.event.createdAt)
+                val rootTime = chatPostTimeOn(root.event.createdAt, today)
                 MessageRow(
                     root, profiles[root.author], null, grouped = false, isOwn = root.event.pubkey == ownPubkey, canWrite = canWrite, flavor = flavor, actions = actions,
                     showThreadLink = false, timeLabel = rootTime, profiles = profiles,
@@ -1073,7 +1075,7 @@ private fun ThreadList(
                 is ChatTimelineItem.Message -> MessageRow(
                     item.message, profiles[item.message.author], null, grouped = item.grouped,
                     isOwn = item.message.event.pubkey == ownPubkey, canWrite = canWrite, flavor = flavor, actions = actions, showThreadLink = false,
-                    profiles = profiles,
+                    timeLabel = chatPostTimeOn(item.message.event.createdAt, today), profiles = profiles,
                     onExpandMuted = if (isCollapsed(item.message)) ({ expand(item.message) }) else null,
                 )
             }
@@ -1156,7 +1158,7 @@ private fun MessageRow(
     flavor: GroupFlavor,
     actions: MessageRowActions,
     showThreadLink: Boolean = true,
-    timeLabel: String = chatClockTime(message.event.createdAt),
+    timeLabel: String,
     /** 発言を押したとき（Buzz のチャンネルではスレッドを開く）。null なら何もしない。 */
     onClick: (() -> Unit)? = null,
     /** 本文のメンションの名前に使う。 */

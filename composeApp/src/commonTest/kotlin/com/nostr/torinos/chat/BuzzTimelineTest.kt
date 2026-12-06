@@ -215,28 +215,26 @@ class BuzzTimelineTest {
         ev(n, 9, listOf(listOf("e", id(root), "", "reply")), content, pubkey = pubkey)
 
     @Test
-    fun replyWithFiveMessagesBetweenStaysUnderTheRoot() {
-        val t = timeline()
-        t.add(listOf(ev(1, 9, emptyList(), "root")) + chats(10, 5) + reply(20, 1, "late"))
-
-        val messages = t.snapshot().messages
-        assertEquals(6, messages.size)
-        assertEquals("late", messages.first().latestThreadReply?.body)
-        assertTrue(messages.all { it.threadNotice == null })
-    }
-
-    @Test
-    fun replyWithMoreThanFiveMessagesBetweenIsShownAtTheTimeItWasSent() {
+    fun threadWithANewReplyMovesToTheTimeOfTheReply() {
         val t = timeline()
         t.add(listOf(ev(1, 9, emptyList(), "root")) + chats(10, 6) + reply(20, 1, "late", pubkey = me) + chats(30, 1))
 
         val messages = t.snapshot().messages
-        assertEquals(listOf("root") + (10..15).map { "chat $it" } + listOf("late", "chat 30"), messages.map { it.body })
-        assertNull(messages.first().latestThreadReply)
-        assertEquals(id(1), messages[7].threadNotice?.rootId)
-        assertEquals("root", messages[7].threadNotice?.root?.body)
-        assertEquals(1, messages[7].threadNotice?.count)
-        assertEquals(id(1), messages[7].openThreadRootId)
+        assertEquals((10..15).map { "chat $it" } + listOf("root", "chat 30"), messages.map { it.body })
+        assertTrue(messages.all { it.threadNotice == null })
+        assertEquals("late", messages[6].latestThreadReply?.body)
+        assertEquals(20L, messages[6].activityAt)
+        assertEquals(id(1), messages[6].openThreadRootId)
+    }
+
+    @Test
+    fun threadWithAQuickReplyStaysWhereItIsWhenNothingCameBetween() {
+        val t = timeline()
+        t.add(chats(10, 2) + ev(20, 9, emptyList(), "root") + reply(21, 20, "quick"))
+
+        val messages = t.snapshot().messages
+        assertEquals(listOf("chat 10", "chat 11", "root"), messages.map { it.body })
+        assertEquals("quick", messages.last().latestThreadReply?.body)
     }
 
     @Test
@@ -248,9 +246,11 @@ class BuzzTimelineTest {
         )
 
         val messages = t.snapshot().messages
-        assertEquals(listOf("root") + (10..15).map { "chat $it" } + listOf("other root", "r3"), messages.map { it.body })
-        assertEquals(3, messages.last().threadNotice?.count)
+        // 最新の返信の新しいスレッドほど下に来る。
+        assertEquals((10..15).map { "chat $it" } + listOf("root", "other root"), messages.map { it.body })
+        assertEquals("r3", messages[6].latestThreadReply?.body)
         assertEquals("other reply", messages[7].latestThreadReply?.body)
+        assertTrue(messages.all { it.threadNotice == null })
     }
 
     @Test
