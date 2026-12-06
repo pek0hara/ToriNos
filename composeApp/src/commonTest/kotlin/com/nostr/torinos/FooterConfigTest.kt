@@ -15,10 +15,19 @@ private fun FooterConfig.togglePlacement(item: FooterItem): FooterConfig =
 class FooterConfigTest {
     private val defaultBar = listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat)
     private val defaultMenu =
-        listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings)
+        listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings)
 
     /** 設定はメニューの末尾に固定なので、メニューへ足した項目は設定の手前に入る。 */
     private fun defaultMenuPlus(vararg items: FooterItem) = defaultMenu.dropLast(1) + items + FooterItem.Settings
+
+    /** docs/bookmark-design.md B8：保存値にブックマークが無い人には、メニューの末尾（設定の手前）に足す。 */
+    @Test
+    fun bookmarksIsAddedToTheMenuBeforeSettings() {
+        val config = FooterConfig.parse("v2:home,journal,chat,~channels,~articles,~emojis,~status,~settings")
+        assertEquals(FooterItem.Bookmarks, config.menuItems.dropLast(1).last())
+        assertEquals(FooterItem.Settings, config.menuItems.last())
+        assertTrue(ServiceTab.Bookmarks in config.serviceTabs)
+    }
 
     @Test
     fun defaultPutsFeedJournalChatInTheBarAndTheRestInTheMenu() {
@@ -35,7 +44,7 @@ class FooterConfigTest {
         val back = config.togglePlacement(FooterItem.Articles)
         assertEquals(listOf(FooterItem.Feed, FooterItem.Chat, FooterItem.Articles), back.barItems)
         assertEquals(
-            listOf(FooterItem.Channels, FooterItem.Emojis, FooterItem.Status, FooterItem.Journal, FooterItem.Settings),
+            listOf(FooterItem.Channels, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Journal, FooterItem.Settings),
             back.menuItems,
         )
     }
@@ -57,7 +66,7 @@ class FooterConfigTest {
 
         val menu = FooterConfig.Default.move(FooterItem.Channels, 1)
         assertEquals(
-            listOf(FooterItem.Articles, FooterItem.Channels, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings),
+            listOf(FooterItem.Articles, FooterItem.Channels, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings),
             menu.menuItems,
         )
         assertEquals(defaultBar, menu.barItems)
@@ -72,14 +81,14 @@ class FooterConfigTest {
     fun settingsStaysLastInTheMenu() {
         // 並べ替えでは動かず、隣の項目も設定の後ろへは行かない。
         assertEquals(FooterConfig.Default, FooterConfig.Default.move(FooterItem.Settings, -1))
-        assertEquals(FooterConfig.Default, FooterConfig.Default.move(FooterItem.Status, 1))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.move(FooterItem.Bookmarks, 1))
         assertFalse(FooterConfig.Default.canMove(FooterItem.Settings, -1))
-        assertFalse(FooterConfig.Default.canMove(FooterItem.Status, 1))
-        assertTrue(FooterConfig.Default.canMove(FooterItem.Status, -1))
+        assertFalse(FooterConfig.Default.canMove(FooterItem.Bookmarks, 1))
+        assertTrue(FooterConfig.Default.canMove(FooterItem.Bookmarks, -1))
         // 保存値で途中にあっても末尾に置き直す。
         assertEquals(
-            listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings),
-            FooterConfig.parse("v2:home,journal,chat,~settings,~channels,~articles,~emojis,~status").menuItems,
+            listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings),
+            FooterConfig.parse("v2:home,journal,chat,~settings,~channels,~articles,~emojis,~status,~bookmarks").menuItems,
         )
     }
 
@@ -100,7 +109,7 @@ class FooterConfigTest {
             .move(FooterItem.Articles, -1)
         val stored = config.serialize()
 
-        assertEquals("v2:home,articles,journal,~channels,~emojis,~status,~chat,~settings", stored)
+        assertEquals("v2:home,articles,journal,~channels,~emojis,~status,~bookmarks,~chat,~settings", stored)
         assertEquals(config, FooterConfig.parse(stored))
     }
 
@@ -118,7 +127,7 @@ class FooterConfigTest {
 
         assertEquals(listOf(FooterItem.Emojis, FooterItem.Feed, FooterItem.Journal), config.barItems)
         assertEquals(
-            listOf(FooterItem.Chat, FooterItem.Channels, FooterItem.Articles, FooterItem.Status, FooterItem.Settings),
+            listOf(FooterItem.Chat, FooterItem.Channels, FooterItem.Articles, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings),
             config.menuItems,
         )
     }
@@ -165,7 +174,7 @@ class FooterConfigTest {
         val config = FooterConfig.Default.togglePlacement(FooterItem.Chat)
 
         assertEquals(
-            listOf(ServiceTab.Channels, ServiceTab.Articles, ServiceTab.Emojis, ServiceTab.Status, ServiceTab.Chat),
+            listOf(ServiceTab.Channels, ServiceTab.Articles, ServiceTab.Emojis, ServiceTab.Status, ServiceTab.Bookmarks, ServiceTab.Chat),
             config.serviceTabs,
         )
     }
@@ -302,8 +311,8 @@ class FooterConfigTest {
             .setPlacement(FooterItem.Status, FooterPlacement.Hidden)
             .setPlacement(FooterItem.Emojis, FooterPlacement.Hidden)
 
-        // メニュー末尾（設定の手前）の記事は、後ろの非表示とは入れ替わらない。
-        assertEquals(config, config.move(FooterItem.Articles, 1))
+        // メニュー末尾（設定の手前）のブックマークは、後ろの非表示とは入れ替わらない。
+        assertEquals(config, config.move(FooterItem.Bookmarks, 1))
         val swapped = config.move(FooterItem.Status, 1)
         assertEquals(listOf(FooterItem.Emojis, FooterItem.Status), swapped.hiddenItems)
         assertEquals(config.menuItems, swapped.menuItems)
@@ -316,7 +325,7 @@ class FooterConfigTest {
             .setPlacement(FooterItem.Journal, FooterPlacement.Hidden)
         val stored = config.serialize()
 
-        assertEquals("v2:home,chat,~channels,~articles,~emojis,~settings,!status,!journal", stored)
+        assertEquals("v2:home,chat,~channels,~articles,~emojis,~bookmarks,~settings,!status,!journal", stored)
         assertEquals(config, FooterConfig.parse(stored))
     }
 
@@ -363,7 +372,7 @@ class FooterConfigTest {
         assertEquals(
             listOf(
                 FooterItem.Feed, FooterItem.Journal, FooterItem.Chat,
-                FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Settings,
+                FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Bookmarks, FooterItem.Settings,
             ),
             config.visibleItems,
         )
@@ -381,7 +390,7 @@ class FooterConfigTest {
         val down = FooterConfig.Default.moveVisible(FooterItem.Chat, 1)
         assertEquals(listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Channels), down.barItems)
         assertEquals(
-            listOf(FooterItem.Chat, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings),
+            listOf(FooterItem.Chat, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings),
             down.menuItems,
         )
 
@@ -393,7 +402,7 @@ class FooterConfigTest {
     @Test
     fun moveVisibleKeepsSettingsLastAndIgnoresEndsAndHidden() {
         assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Settings, -1))
-        assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Status, 1))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Bookmarks, 1))
         assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Feed, -1))
         assertFalse(FooterConfig.Default.canMoveVisible(FooterItem.Feed, -1))
         assertTrue(FooterConfig.Default.canMoveVisible(FooterItem.Chat, 1))
@@ -415,7 +424,7 @@ class FooterConfigTest {
         val menu = config.headerMenu()
 
         assertEquals(
-            listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat, FooterItem.Channels, FooterItem.Articles, FooterItem.Status),
+            listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat, FooterItem.Channels, FooterItem.Articles, FooterItem.Status, FooterItem.Bookmarks),
             menu.entries,
         )
         assertEquals(listOf(FooterItem.Settings), menu.trailingEntries)

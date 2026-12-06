@@ -24,6 +24,7 @@ object DisplayPreferencesStore {
     private const val LastOpenedTabKey = "display_pref_last_opened_tab_v1"
     private const val FooterBarVisibleKey = "display_pref_footer_bar_visible_v1"
     private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
+    private const val BookmarkFoldersCollapsedKey = "display_pref_bookmark_folders_collapsed_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
     private const val defaultUseFooterComposer = false
@@ -68,6 +69,10 @@ object DisplayPreferencesStore {
     private val _timelineReplyKind = MutableStateFlow(TimelineReplyKind.Default)
     val timelineReplyKind: StateFlow<TimelineReplyKind> = _timelineReplyKind.asStateFlow()
 
+    /** ブックマークのタブで、フォルダの行を折りたたむか。自分・ほかの人のブックマークで共通。 */
+    private val _bookmarkFoldersCollapsed = MutableStateFlow(false)
+    internal val bookmarkFoldersCollapsed: StateFlow<Boolean> = _bookmarkFoldersCollapsed.asStateFlow()
+
     private val _lastOpenedTab = MutableStateFlow<FooterItem?>(null)
     internal val lastOpenedTab: StateFlow<FooterItem?> = _lastOpenedTab.asStateFlow()
 
@@ -93,6 +98,7 @@ object DisplayPreferencesStore {
             _lastOpenedTab.value = LocalSettingsStorage.getString(LastOpenedTabKey)?.let(FooterItem::fromStorageId)
             _showFooterBar.value = LocalSettingsStorage.getString(FooterBarVisibleKey)?.toBooleanStrictOrNull() ?: true
             _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
+            _bookmarkFoldersCollapsed.value = LocalSettingsStorage.getString(BookmarkFoldersCollapsedKey)?.toBooleanStrictOrNull() ?: false
             _footerConfigLoaded.value = true
         }
     }
@@ -132,6 +138,11 @@ object DisplayPreferencesStore {
     fun setTimelineReplyKind(value: TimelineReplyKind) {
         _timelineReplyKind.value = value
         scope.launch { LocalSettingsStorage.putString(TimelineReplyKindKey, value.storageValue) }
+    }
+
+    internal fun setBookmarkFoldersCollapsed(value: Boolean) {
+        _bookmarkFoldersCollapsed.value = value
+        scope.launch { LocalSettingsStorage.putString(BookmarkFoldersCollapsedKey, value.toString()) }
     }
 
     fun setShowXPreviews(value: Boolean) {

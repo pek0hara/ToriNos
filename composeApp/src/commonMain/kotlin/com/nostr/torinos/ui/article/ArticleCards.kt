@@ -147,6 +147,9 @@ internal fun ArticleCard(
             if (engagement != null) {
                 ArticleCardEngagement(engagement)
             }
+            com.nostr.torinos.ui.bookmark.BookmarkAction(
+                ref = remember(article.address) { com.nostr.torinos.bookmark.BookmarkRef.article(article.event.pubkey, article.meta.identifier) },
+            )
             ArticleCardMenu(article, onShareToFeed)
         }
         if (topics.isNotEmpty()) {

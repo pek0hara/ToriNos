@@ -609,10 +609,11 @@ internal fun NoteCardContent(
                 }
                 if (showEngagement) {
                     Spacer(modifier = Modifier.height(3.dp))
+                    // 幅いっぱいに均等に並べる。間隔を固定すると、末尾のブックマークが幅に入らず押しつぶされる（docs/bookmark-design.md）。
                     Row(
-                        modifier = Modifier.offset(x = (-1).dp),
+                        modifier = Modifier.fillMaxWidth().offset(x = (-1).dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         EngagementCount(
                             icon = Icons.Outlined.ChatBubbleOutline,
@@ -730,6 +731,11 @@ internal fun NoteCardContent(
                         }
                         // リポストのカードでも、event は元の投稿なので元の作者へ送る。
                         com.nostr.torinos.ui.zap.ZapAction(event = event, authorProfile = profile, hidden = isMuted)
+                        // Zap の右。Zap が出ない投稿ではリアクションの右に来る（docs/bookmark-design.md）。
+                        com.nostr.torinos.ui.bookmark.BookmarkAction(
+                            ref = remember(event.id) { com.nostr.torinos.ui.bookmark.bookmarkRefOf(event) },
+                            hidden = isMuted,
+                        )
                     }
                     AnimatedVisibility(
                         visible = expandedEngagement != null,

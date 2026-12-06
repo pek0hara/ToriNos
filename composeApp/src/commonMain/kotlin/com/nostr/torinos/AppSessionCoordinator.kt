@@ -180,6 +180,8 @@ import kotlin.time.Clock
 @Serializable data class ArticleDraftRoute(val draftId: String)
 @Serializable data class ArticleEditorRoute(val pubkey: String, val identifier: String)
 @Serializable data class UserArticlesRoute(val pubkey: String)
+/** ある人のブックマーク（docs/bookmark-design.md B17）。 */
+@Serializable data class UserBookmarksRoute(val pubkey: String)
 @Serializable data class FollowingRoute(val pubkey: String)
 @Serializable data class FollowersRoute(val pubkey: String)
 @Serializable data class SearchRoute(val query: String = "")
@@ -298,6 +300,23 @@ internal fun AppSessionCoordinator(
                 launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(notice.message)
+                }
+            }
+        }
+
+        // ブックマークの結果（docs/bookmark-design.md B5）。外したときは「元に戻す」を付ける。
+        LaunchedEffect(accountSession?.pubkey) {
+            val pubkey = accountSession?.pubkey ?: return@LaunchedEffect
+            com.nostr.torinos.bookmark.BookmarkNotices.results.collect { notice ->
+                if (notice.accountPubkey != pubkey) return@collect
+                launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result = snackbarHostState.showSnackbar(
+                        message = notice.message,
+                        actionLabel = if (notice.undo != null) "元に戻す" else null,
+                        duration = androidx.compose.material3.SnackbarDuration.Short,
+                    )
+                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) notice.undo?.invoke()
                 }
             }
         }
@@ -983,6 +1002,17 @@ internal fun AppSessionCoordinator(
                 if (!isAlreadyOpen) nav.navigate(route)
             }
         }
+        // ブックマークの画面から投稿・記事・人を開く（docs/bookmark-design.md）。
+        val bookmarkNavigation = remember(nav) {
+            com.nostr.torinos.ui.bookmark.BookmarkNavigation(
+                onUserClick = { pubkey -> openProfileDrawer(pubkey) },
+                onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
+                onOpenLikes = { eventId -> nav.navigate(ThreadRoute(eventId, "likes")) },
+                onOpenReposts = { eventId -> nav.navigate(ThreadRoute(eventId, "reposts")) },
+                onArticleClick = { pubkey, identifier -> nav.navigate(ArticleRoute(pubkey, identifier)) },
+                onReply = { event, preview -> openReplyComposer(event, preview, NoteContext.Timeline) },
+            )
+        }
         // どの画面のカードからも、その投稿のころのフォローのタイムラインを開く（docs/timeline-at-post-design.md T8）。
         // プロフィール・通知のドロワーの中のカードからも開くので、ドロワーを閉じてから中央の画面に出す。
         val openTimelineAt: (com.nostr.torinos.model.NostrEvent) -> Unit = { event ->
@@ -1095,6 +1125,9 @@ internal fun AppSessionCoordinator(
                                     },
                                     onOpenStatusList = {
                                         closeProfileDrawerAndThen { nav.navigate(StatusPageRoute) { launchSingleTop = true } }
+                                    },
+                                    onOpenBookmarks = {
+                                        closeProfileDrawerAndThen { nav.navigate(UserBookmarksRoute(drawerDestination.pubkey)) }
                                     },
                                     onOpenRelaySettings = {
                                         closeProfileDrawerAndThen { requestRelaySettings() }
@@ -1474,6 +1507,14 @@ internal fun AppSessionCoordinator(
                                     publishFailureDialogRelays = failedRelays
                                     data.dismiss()
                                 },
+                            // 「元に戻す」など（docs/bookmark-design.md B5）。
+                            action = data.visuals.actionLabel?.let { label ->
+                                {
+                                    androidx.compose.material3.TextButton(onClick = { data.performAction() }) {
+                                        Text(label)
+                                    }
+                                }
+                            },
                             dismissAction = if (data.visuals.withDismissAction) {
                                 {
                                     IconButton(onClick = { data.dismiss() }) {
@@ -1777,6 +1818,17 @@ internal fun AppSessionCoordinator(
                                             onShareToFeed = articleShareHandler,
                                         )
                                     }
+                                    ServiceTab.Bookmarks -> {
+                                        com.nostr.torinos.ui.bookmark.BookmarksTabScreen(
+                                            ownPubkey = ownPubkey,
+                                            ownProfile = ownProfile,
+                                            onOpenProfile = { requestOwnProfile() },
+                                            onOpenSettings = { openSettings() },
+                                            onLogin = ::openLogin,
+                                            navigation = bookmarkNavigation,
+                                            isActive = isActive,
+                                        )
+                                    }
                                     ServiceTab.Status -> {
                                         StatusScreen(
                                             ownPubkey = ownPubkey,
@@ -1908,6 +1960,14 @@ internal fun AppSessionCoordinator(
                                     popUpTo(ArticleEditorRoute(route.pubkey, route.identifier)) { inclusive = true }
                                 }
                             },
+                        )
+                    }
+                    composable<UserBookmarksRoute> { backStack ->
+                        val route = backStack.toRoute<UserBookmarksRoute>()
+                        com.nostr.torinos.ui.bookmark.UserBookmarksScreen(
+                            pubkey = route.pubkey,
+                            onBack = dropUnlessResumed { nav.popBackStack() },
+                            navigation = bookmarkNavigation,
                         )
                     }
                     composable<UserArticlesRoute> { backStack ->

@@ -235,6 +235,7 @@ fun ArticleDetailScreen(
                             engagement = state.engagement,
                             actions = reactionActions,
                             onOpenComments = { showCommentsSheet = true },
+                            bookmark = state.article?.let { com.nostr.torinos.bookmark.BookmarkRef.article(it.event.pubkey, it.meta.identifier) },
                         )
                     }
                 }

@@ -84,6 +84,24 @@ internal inline fun fetchTraceLog(message: () -> String) {
     }
 }
 
+/**
+ * trueにするとブックマーク（docs/bookmark-design.md）の読み込みと書き換えの所要時間をログ出力する。計測用。
+ * タブを開いてからリスト・項目が出るまで、追加・削除のタップから取り直し・署名・送信の各区間を出す。鍵・本文は出さない。
+ */
+internal const val isBookmarkTraceEnabled = false
+
+internal inline fun bookmarkTraceLog(message: () -> String) {
+    if (isBookmarkTraceEnabled) {
+        platformLog("[Bookmark] +${StartupTrace.elapsedMillis()}ms ${message()}")
+    }
+}
+
+/** 経過ミリ秒を測る。計測ログ用。 */
+internal class TraceStopwatch {
+    private val mark = kotlin.time.TimeSource.Monotonic.markNow()
+    val ms: Long get() = mark.elapsedNow().inWholeMilliseconds
+}
+
 /** trueにするとフィードとポスト詳細のリアクション等の取得計画・結果・合算をログ出力する。動作確認用。 */
 internal const val isEngagementTraceEnabled = false
 

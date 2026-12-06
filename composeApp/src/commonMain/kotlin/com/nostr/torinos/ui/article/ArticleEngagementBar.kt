@@ -67,6 +67,8 @@ internal fun ArticleEngagementBar(
     actions: ArticleReactionActions?,
     onOpenComments: () -> Unit,
     modifier: Modifier = Modifier,
+    /** ブックマークの対象（docs/bookmark-design.md「記事の画面」）。null なら出さない。 */
+    bookmark: com.nostr.torinos.bookmark.BookmarkRef? = null,
 ) {
     val loaded = engagement as? ArticleEngagementState.Loaded
     val reactions = loaded?.reactions
@@ -103,6 +105,7 @@ internal fun ArticleEngagementBar(
                     Text(text = "💬", fontSize = 16.sp)
                     PillLabel(label = "コメント", count = loaded?.comments?.size)
                 }
+                com.nostr.torinos.ui.bookmark.BookmarkAction(ref = bookmark, modifier = Modifier.size(48.dp))
             }
         }
     }

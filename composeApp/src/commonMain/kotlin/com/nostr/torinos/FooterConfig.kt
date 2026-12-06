@@ -28,6 +28,8 @@ internal enum class FooterItem(
     Emojis("emojis", ServiceTab.Emojis.label, ServiceTab.Emojis.icon, ServiceTab.Emojis),
     /** 既定でフッターに出す。招待リンクを持ってきた人が、参加する場所(チャットタブの参加シート)を見つけられるようにする。 */
     Chat("chat", ServiceTab.Chat.label, ServiceTab.Chat.icon, ServiceTab.Chat),
+    /** 既定はメニューの中（docs/bookmark-design.md B8）。 */
+    Bookmarks("bookmarks", ServiceTab.Bookmarks.label, ServiceTab.Bookmarks.icon, ServiceTab.Bookmarks),
     /** タブではなく、設定画面を重ねて開く。 */
     Settings("settings", "設定", Icons.Default.Settings),
     ;
@@ -189,7 +191,7 @@ internal data class FooterConfig(
         }
 
         private val DefaultMenu =
-            listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings)
+            listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Bookmarks, FooterItem.Settings)
 
         val Default = FooterConfig(
             order = listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat) + DefaultMenu,

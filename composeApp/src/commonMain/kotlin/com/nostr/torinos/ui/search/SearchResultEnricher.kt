@@ -121,7 +121,8 @@ internal class SearchResultEnricher(
         engagementWorker = null
     }
 
-    private fun referencePubkey(pubkey: String) {
+    /** 投稿以外（記事の作者・ブックマークの持ち主など）のプロフィールも取る。 */
+    fun referencePubkey(pubkey: String) {
         if (!referencedPubkeys.add(pubkey)) return
         gateway.cachedProfiles(listOf(pubkey))[pubkey]?.let { profile ->
             profiles = profiles + (pubkey to profile)

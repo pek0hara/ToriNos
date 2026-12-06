@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -228,6 +229,8 @@ internal fun ProfileHeader(
     onEditGeneralStatus: (() -> Unit)? = null,
     /** 他人のステータス行を押したときに、全員のステータスを並べた画面を開く。自分の行は編集になる。 */
     onOpenStatusList: (() -> Unit)? = null,
+    /** この人のブックマークを開く（docs/bookmark-design.md B17）。 */
+    onOpenBookmarks: (() -> Unit)? = null,
     /** この人に Yo を送る（nostr-yo）。null なら出さない。 */
     onYo: (() -> Unit)? = null,
     yoState: YoSendState? = null,
@@ -311,6 +314,7 @@ internal fun ProfileHeader(
                         canFollow = canFollow,
                         isMuted = isMuted,
                         onMuteToggle = onMuteToggle,
+                        onOpenBookmarks = onOpenBookmarks,
                         onYo = onYo,
                         yoState = yoState,
                         modifier = Modifier
@@ -380,6 +384,7 @@ internal fun ProfileHeader(
                             canFollow = canFollow,
                             isMuted = isMuted,
                             onMuteToggle = onMuteToggle,
+                            onOpenBookmarks = onOpenBookmarks,
                             onYo = onYo,
                             yoState = yoState,
                         )
@@ -835,13 +840,14 @@ private fun FollowButton(
     }
 }
 
-/** Yo・ミュートのアイコン。 */
+/** ブックマーク・Yo・ミュートのアイコン。 */
 @Composable
 private fun FollowActionRow(
     isOwnProfile: Boolean,
     canFollow: Boolean,
     isMuted: Boolean,
     onMuteToggle: () -> Unit,
+    onOpenBookmarks: (() -> Unit)? = null,
     onYo: (() -> Unit)? = null,
     yoState: YoSendState? = null,
     modifier: Modifier = Modifier,
@@ -853,6 +859,15 @@ private fun FollowActionRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onOpenBookmarks != null) {
+            IconButton(onClick = onOpenBookmarks) {
+                Icon(
+                    imageVector = Icons.Default.Bookmarks,
+                    contentDescription = "ブックマークを見る",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (onYo != null) {
             IconButton(onClick = onYo, enabled = yoState != YoSendState.Sending && yoState != YoSendState.Waiting) {
                 if (yoState == YoSendState.Sending || yoState == YoSendState.Waiting) {

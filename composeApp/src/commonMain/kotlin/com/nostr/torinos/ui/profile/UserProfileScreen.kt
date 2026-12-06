@@ -44,6 +44,7 @@ fun UserProfileScreen(
     onReply: ((event: NostrEvent, preview: String) -> Unit)? = null,
     onOpenReplies: (eventId: String) -> Unit = {},
     onOpenStatusList: (() -> Unit)? = null,
+    onOpenBookmarks: (() -> Unit)? = null,
     onOpenRelaySettings: () -> Unit = {},
     longBackgroundResetRequest: Int = 0,
 ) {
@@ -187,6 +188,7 @@ fun UserProfileScreen(
                     relayUrls = state.relayUrls,
                     generalStatus = state.generalStatus,
                     onOpenStatusList = onOpenStatusList,
+                    onOpenBookmarks = onOpenBookmarks,
                     onYo = sendYo,
                     yoState = yoState,
                     onFollow = viewModel::follow,

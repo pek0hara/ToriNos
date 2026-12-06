@@ -220,6 +220,19 @@ class AccountSession internal constructor(
         deletedEventIds = com.nostr.torinos.ui.timeline.NoteDeletionSync.updates.map { it.eventId },
         ensureActive = ::ensureActive,
     )
+    /** 自分のブックマーク（docs/bookmark-design.md）。 */
+    val bookmarks = com.nostr.torinos.bookmark.BookmarkStore(
+        pubkey = pubkey,
+        signer = signer,
+        scope = resources.scope,
+        transport = com.nostr.torinos.bookmark.NostrBookmarkTransport(
+            sessionId = sessionId,
+            relaysLoaded = { relayStore.isLoaded.first { it } },
+            writableRelayUrls = relayStore::writableRelayUrlsSnapshot,
+        ),
+        storage = com.nostr.torinos.bookmark.LocalBookmarkStorage,
+        ensureActive = ::ensureActive,
+    )
     /** Zap の送信。セッションのスコープで動き、アカウントの切り替えで支払い待ちも捨てる。 */
     val zaps: com.nostr.torinos.zap.ZapSender by lazy { com.nostr.torinos.zap.createZapSender(this, resources.scope) }
     private var repositoriesStarted = false
@@ -270,6 +283,7 @@ class AccountSession internal constructor(
         emojiPreferenceSync.start()
         recentReactionSync.start()
         pinnedNotes.start()
+        bookmarks.start()
         badges.start()
         badgeIssuer.start()
         // 自分の鍵なら、起動時から DM を受信してフッターに未読を出す。外部 signer はチャットタブを開いたとき（§8.4.4）。
@@ -289,6 +303,7 @@ class AccountSession internal constructor(
         emojiPreferenceSync.onAppForeground()
         recentReactionSync.onAppForeground()
         pinnedNotes.onAppForeground()
+        bookmarks.onAppForeground()
         zaps.onAppForeground()
         badges.onForeground()
         badgeIssuer.onForeground()
