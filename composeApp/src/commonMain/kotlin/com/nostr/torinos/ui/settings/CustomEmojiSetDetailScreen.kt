@@ -280,7 +280,14 @@ internal fun EmojiSetDetailScreen(
                                     MaterialTheme.colorScheme.surface
                                 },
                             )
-                            .clickable { selectedEmoji = emoji },
+                            // 選択中の絵文字をもう一度押したら、上の見本と同じく拡大表示する。
+                            .clickable {
+                                if (selectedEmoji == emoji) {
+                                    expandedImageUrl = emoji.imageUrl
+                                } else {
+                                    selectedEmoji = emoji
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         NetworkImage(
