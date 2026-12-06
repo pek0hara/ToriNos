@@ -1018,12 +1018,14 @@ internal fun AppSessionCoordinator(
                                 ownPubkey = drawerDestination.pubkey,
                                 onBack = drawerCoordinator::navigateBackOrCloseProfile,
                                 onUserClick = ::openProfileDrawer,
+                                onOpenThread = { eventId -> drawerCoordinator.openThread(drawerDestination, eventId) },
                             )
                             is ProfileDrawerDestination.Followers -> FollowListScreen(
                                 mode = FollowListMode.FOLLOWERS,
                                 ownPubkey = drawerDestination.pubkey,
                                 onBack = drawerCoordinator::navigateBackOrCloseProfile,
                                 onUserClick = ::openProfileDrawer,
+                                onOpenThread = { eventId -> drawerCoordinator.openThread(drawerDestination, eventId) },
                             )
                             is ProfileDrawerDestination.Profile -> if (
                                 drawerDestination.pubkey == ownPubkey
@@ -2121,6 +2123,7 @@ internal fun AppSessionCoordinator(
                             ownPubkey = route.pubkey,
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             onUserClick = ::openProfileDrawer,
+                            onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
                         )
                     }
                     composable<FollowersRoute> { backStack ->
@@ -2130,6 +2133,7 @@ internal fun AppSessionCoordinator(
                             ownPubkey = route.pubkey,
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             onUserClick = ::openProfileDrawer,
+                            onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
                         )
                     }
                     composable<ProfileRoute> { backStack ->

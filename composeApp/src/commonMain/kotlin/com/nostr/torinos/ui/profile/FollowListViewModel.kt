@@ -1,5 +1,8 @@
 package com.nostr.torinos.ui.profile
 
+import com.nostr.torinos.interaction.InteractionStats
+import com.nostr.torinos.interaction.InteractionStatsStore
+import com.nostr.torinos.interaction.InteractionSummary
 import com.nostr.torinos.ui.SafeViewModel
 import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.model.NostrProfile
@@ -14,6 +17,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -21,16 +26,38 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class FollowListMode { FOLLOWING, FOLLOWERS }
 
-data class FollowListState(
-    val entries: List<Pair<String, NostrProfile?>> = emptyList(),
-    val isLoading: Boolean = true,
+/** 一覧の1行。[interactions]は一覧の持ち主との直近30日のやりとり（なければ null）。 */
+data class FollowListEntry(
+    val pubkey: String,
+    val profile: NostrProfile?,
+    val interactions: InteractionStats?,
 )
 
+data class FollowListState(
+    val entries: List<FollowListEntry> = emptyList(),
+    val isLoading: Boolean = true,
+    /** やりとりを集計中で、まだ結果がない。 */
+    val isCountingInteractions: Boolean = false,
+    /** 並びを保っているため、やりとりの順になっていない。「並び順を更新」を出す。 */
+    val pendingReorder: Boolean = false,
+)
+
+/**
+ * [ownPubkey]は一覧の持ち主（自分とは限らない）。[accountPubkey]はログイン中のアカウント。
+ * 並びは docs/interaction-ranking-design.md 3章。
+ */
 class FollowListViewModel(
     private val mode: FollowListMode,
     private val ownPubkey: String,
+    private val accountPubkey: String? = null,
 ) : SafeViewModel() {
     private val followerCountStore = FollowerCountStore.shared
+    private val interactionStore = InteractionStatsStore.shared
+    private var interactionSummary: InteractionSummary? = null
+    /** フォロワーごとの、相手の kind 3 の時刻（フォローした日時の代わり）。 */
+    private val followedAt = mutableMapOf<String, Long>()
+    private var displayOrder: List<String> = emptyList()
+    private var atTop = true
 
     private val _state = MutableStateFlow(FollowListState())
     val state: StateFlow<FollowListState> = _state.asStateFlow()
@@ -65,7 +92,28 @@ class FollowListViewModel(
                 if (changed) schedulePublishEntries()
             }
         }
+        if (ownPubkey == accountPubkey) interactionStore.pinnedSubjects = interactionStore.pinnedSubjects + ownPubkey
+        interactionStore.request(ownPubkey)
+        collectorJobs += launch {
+            combine(interactionStore.observe(ownPubkey), interactionStore.loading) { summary, loading ->
+                summary to (ownPubkey in loading)
+            }.distinctUntilChanged().collect { (summary, loading) ->
+                interactionSummary = summary
+                _state.update { it.copy(isCountingInteractions = loading && summary == null) }
+                publishEntries()
+            }
+        }
         launch { start() }
+    }
+
+    /** 一覧の一番上（検索欄が見えている）かどうか。並べ替えてよいかの判断に使う。 */
+    fun setAtTop(value: Boolean) {
+        atTop = value
+    }
+
+    /** 「並び順を更新」。やりとりの順に並べ直す。 */
+    fun applyReorder() {
+        publishEntries(forceReorder = true)
     }
 
     private suspend fun start() {
@@ -136,6 +184,7 @@ class FollowListViewModel(
                 if (event.kind != 3) return@collect
                 followerEventIds.add(event.id)
                 val pubkey = event.pubkey
+                if (event.createdAt > (followedAt[pubkey] ?: Long.MIN_VALUE)) followedAt[pubkey] = event.createdAt
                 if (knownPubkeys.add(pubkey)) {
                     profileMap[pubkey] = ProfileRepository.getCached(pubkey)
                     schedulePublishEntries()
@@ -255,10 +304,20 @@ class FollowListViewModel(
         }
     }
 
-    private fun publishEntries() {
-        val entries = knownPubkeys
-            .map { pk -> pk to profileMap[pk] }
-        _state.update { it.copy(entries = entries) }
+    private fun publishEntries(forceReorder: Boolean = false) {
+        val summary = interactionSummary
+        val desired = desiredFollowOrder(
+            members = knownPubkeys.toList(),
+            followedAt = if (mode == FollowListMode.FOLLOWERS) followedAt else null,
+            summary = summary,
+        )
+        val allowReorder = forceReorder || atTop
+        val reconciled = reconcileFollowOrder(displayOrder, desired, allowReorder)
+        displayOrder = reconciled.order
+        val entries = reconciled.order.map { pk ->
+            FollowListEntry(pk, profileMap[pk], summary?.byPerson?.get(pk)?.takeIf { it.total > 0 })
+        }
+        _state.update { it.copy(entries = entries, pendingReorder = reconciled.pendingReorder) }
     }
 
     override fun onCleared() {

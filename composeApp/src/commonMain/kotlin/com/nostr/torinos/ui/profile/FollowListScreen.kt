@@ -11,6 +11,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import com.nostr.torinos.account.LocalAccountSession
+import com.nostr.torinos.interaction.InteractionStats
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,14 +57,34 @@ fun FollowListScreen(
     ownPubkey: String,
     onBack: () -> Unit,
     onUserClick: (pubkey: String) -> Unit,
+    accountPubkey: String? = LocalAccountSession.current?.signer?.pubkey,
+    onOpenThread: ((eventId: String) -> Unit)? = null,
     viewModel: FollowListViewModel = viewModel(
-        key = "${mode.name}-$ownPubkey",
-    ) { FollowListViewModel(mode, ownPubkey) },
+        key = "${mode.name}-$ownPubkey-$accountPubkey",
+    ) { FollowListViewModel(mode, ownPubkey, accountPubkey) },
 ) {
     DismissKeyboardOnLeave()
     val state by viewModel.state.collectAsState()
-    val title = if (mode == FollowListMode.FOLLOWING) "フォロー" else "フォロワー"
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var query by remember(mode, ownPubkey) { mutableStateOf("") }
+    LaunchedEffect(listState, viewModel) {
+        snapshotFlow { listState.firstVisibleItemIndex == 0 }.collect(viewModel::setAtTop)
+    }
+    // やりとりの画面を開いている相手。開いている間は一覧の代わりに出す（一覧の位置と検索語は、ここより前に覚えているので保たれる）。
+    var interactionsWith by rememberSaveable(mode, ownPubkey) { mutableStateOf<String?>(null) }
+    interactionsWith?.let { other ->
+        InteractionTimelineScreen(
+            subject = ownPubkey,
+            other = other,
+            accountPubkey = accountPubkey,
+            onBack = { interactionsWith = null },
+            onUserClick = onUserClick,
+            onOpenThread = onOpenThread,
+        )
+        return
+    }
+    val title = if (mode == FollowListMode.FOLLOWING) "フォロー" else "フォロワー"
     val filteredEntries = remember(state.entries, query) {
         state.entries.filterByQuery(query)
     }
@@ -93,55 +123,92 @@ fun FollowListScreen(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-            ) {
-                item(contentType = "search") {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .avoidStaleAccessibilityFocus(),
-                        singleLine = true,
-                        placeholder = { Text("ユーザー検索") },
-                    )
-                    HorizontalDivider()
-                }
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                ) {
+                    item(contentType = "search") {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .avoidStaleAccessibilityFocus(),
+                            singleLine = true,
+                            placeholder = { Text("ユーザー検索") },
+                        )
+                        HorizontalDivider()
+                    }
 
-                if (filteredEntries.isEmpty()) {
-                    item(contentType = "empty-search") {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "一致するユーザーはいません",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    if (filteredEntries.isEmpty()) {
+                        item(contentType = "empty-search") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "一致するユーザーはいません",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                }
 
-                items(filteredEntries, key = { it.first }) { (pubkey, profile) ->
-                    UserRow(
-                        pubkey = pubkey,
-                        profile = profile,
-                        onClick = { onUserClick(pubkey) },
-                    )
-                    HorizontalDivider()
+                    val isSearching = query.isNotBlank()
+                    if (!isSearching && state.isCountingInteractions) {
+                        item(key = "interactions-counting", contentType = "section") {
+                            SectionLabel("やりとりを集計中…")
+                        }
+                    } else if (!isSearching && filteredEntries.firstOrNull()?.interactions != null) {
+                        item(key = "interactions-header", contentType = "section") {
+                            SectionLabel("最近30日のやりとり")
+                        }
+                    }
+
+                    items(filteredEntries, key = { it.pubkey }, contentType = { "user" }) { entry ->
+                        UserRow(
+                            pubkey = entry.pubkey,
+                            profile = entry.profile,
+                            interactions = entry.interactions,
+                            onOpenInteractions = { interactionsWith = entry.pubkey },
+                            onClick = { onUserClick(entry.pubkey) },
+                        )
+                        HorizontalDivider()
+                    }
+                }
+                if (state.pendingReorder && query.isBlank()) {
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.applyReorder()
+                            scope.launch { listState.scrollToItem(0) }
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                    ) { Text("並び順を更新") }
                 }
             }
         }
     }
 }
 
-private fun List<Pair<String, NostrProfile?>>.filterByQuery(query: String): List<Pair<String, NostrProfile?>> {
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+    )
+}
+
+private fun List<FollowListEntry>.filterByQuery(query: String): List<FollowListEntry> {
     val normalized = query.trim().lowercase()
     if (normalized.isEmpty()) return this
-    return filter { (pubkey, profile) ->
+    return filter { entry ->
+        val pubkey = entry.pubkey
+        val profile = entry.profile
         val fields = listOfNotNull(
             pubkey,
             runCatching { hexToNpub(pubkey) }.getOrNull(),
@@ -155,7 +222,13 @@ private fun List<Pair<String, NostrProfile?>>.filterByQuery(query: String): List
 }
 
 @Composable
-private fun UserRow(pubkey: String, profile: NostrProfile?, onClick: () -> Unit) {
+private fun UserRow(
+    pubkey: String,
+    profile: NostrProfile?,
+    interactions: InteractionStats?,
+    onOpenInteractions: () -> Unit,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -177,6 +250,13 @@ private fun UserRow(pubkey: String, profile: NostrProfile?, onClick: () -> Unit)
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
+            if (interactions != null) {
+                InteractionCountLink(
+                    stats = interactions,
+                    onClick = onOpenInteractions,
+                    modifier = Modifier.offset(x = (-4).dp),
+                )
+            }
             profile?.nip05?.takeIf { it.isNotBlank() }?.let { nip05 ->
                 Text(
                     text = nip05,

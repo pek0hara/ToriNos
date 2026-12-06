@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.profile
 
+import androidx.compose.material.icons.filled.WavingHand
+import com.nostr.torinos.yo.YoSendState
 import com.nostr.torinos.ui.components.CenteredInitial
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -226,6 +228,9 @@ internal fun ProfileHeader(
     onEditGeneralStatus: (() -> Unit)? = null,
     /** 他人のステータス行を押したときに、全員のステータスを並べた画面を開く。自分の行は編集になる。 */
     onOpenStatusList: (() -> Unit)? = null,
+    /** この人に Yo を送る（nostr-yo）。null なら出さない。 */
+    onYo: (() -> Unit)? = null,
+    yoState: YoSendState? = null,
     showBackButton: Boolean = true,
     onBannerHeightChanged: (Int) -> Unit = {},
 ) {
@@ -304,12 +309,10 @@ internal fun ProfileHeader(
                     FollowActionRow(
                         isOwnProfile = isOwnProfile,
                         canFollow = canFollow,
-                        isFollowLoading = isFollowLoading,
-                        isFollowing = isFollowing,
                         isMuted = isMuted,
-                        onFollow = onFollow,
-                        onUnfollow = onUnfollow,
                         onMuteToggle = onMuteToggle,
+                        onYo = onYo,
+                        yoState = yoState,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(end = 16.dp),
@@ -375,12 +378,10 @@ internal fun ProfileHeader(
                         FollowActionRow(
                             isOwnProfile = isOwnProfile,
                             canFollow = canFollow,
-                            isFollowLoading = isFollowLoading,
-                            isFollowing = isFollowing,
                             isMuted = isMuted,
-                            onFollow = onFollow,
-                            onUnfollow = onUnfollow,
                             onMuteToggle = onMuteToggle,
+                            onYo = onYo,
+                            yoState = yoState,
                         )
                     }
                 }
@@ -437,6 +438,13 @@ internal fun ProfileHeader(
                     TextButton(onClick = { showBadges = true }) {
                         Text("バッジを管理", maxLines = 1, softWrap = false)
                     }
+                } else if (canFollow) {
+                    FollowButton(
+                        isFollowLoading = isFollowLoading,
+                        isFollowing = isFollowing,
+                        onFollow = onFollow,
+                        onUnfollow = onUnfollow,
+                    )
                 }
             }
             if (badgeProfile.badges.isNotEmpty()) {
@@ -805,16 +813,37 @@ private fun AccountSwitcherButton(
     }
 }
 
+/**
+ * フォローの切り替え。名前の行の右に置く（アイコンの横に並べると狭い画面ではみ出すため）。
+ */
+@Composable
+private fun FollowButton(
+    isFollowLoading: Boolean,
+    isFollowing: Boolean?,
+    onFollow: () -> Unit,
+    onUnfollow: () -> Unit,
+) {
+    val padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+    when (isFollowing) {
+        true -> OutlinedButton(onClick = onUnfollow, enabled = !isFollowLoading, contentPadding = padding) {
+            Text("フォロー中", maxLines = 1, softWrap = false)
+        }
+        false -> Button(onClick = onFollow, enabled = !isFollowLoading, contentPadding = padding) {
+            Text("フォロー", maxLines = 1, softWrap = false)
+        }
+        null -> Unit
+    }
+}
+
+/** Yo・ミュートのアイコン。 */
 @Composable
 private fun FollowActionRow(
     isOwnProfile: Boolean,
     canFollow: Boolean,
-    isFollowLoading: Boolean,
-    isFollowing: Boolean?,
     isMuted: Boolean,
-    onFollow: () -> Unit,
-    onUnfollow: () -> Unit,
     onMuteToggle: () -> Unit,
+    onYo: (() -> Unit)? = null,
+    yoState: YoSendState? = null,
     modifier: Modifier = Modifier,
 ) {
     if (isOwnProfile || !canFollow) return
@@ -824,13 +853,17 @@ private fun FollowActionRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isFollowing == true) {
-            OutlinedButton(onClick = onUnfollow, enabled = !isFollowLoading) {
-                Text("フォロー中")
-            }
-        } else if (isFollowing == false) {
-            Button(onClick = onFollow, enabled = !isFollowLoading) {
-                Text("フォロー")
+        if (onYo != null) {
+            IconButton(onClick = onYo, enabled = yoState != YoSendState.Sending && yoState != YoSendState.Waiting) {
+                if (yoState == YoSendState.Sending || yoState == YoSendState.Waiting) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.WavingHand,
+                        contentDescription = "Yo! を送る",
+                        tint = if (yoState == YoSendState.Sent) YoAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
         IconButton(onClick = onMuteToggle) {
@@ -842,6 +875,8 @@ private fun FollowActionRow(
         }
     }
 }
+
+private val YoAccent = androidx.compose.ui.graphics.Color(0xFF8E6BD8)
 
 private fun String.shortKey(): String =
     if (length <= 20) this else take(12) + "…" + takeLast(8)
@@ -856,6 +891,10 @@ internal fun ProfileStatsRow(
     onOpenFollowing: (() -> Unit)? = null,
     onOpenFollowers: (() -> Unit)? = null,
     onOpenRelays: (() -> Unit)? = null,
+    /** 自分とのやりとりの件数（docs/interaction-ranking-design.md 3.2）。null ならまだ数えていない。 */
+    interactionCount: Int? = null,
+    /** 渡したときだけ「やりとり」の枠を出す（他人のプロフィール）。 */
+    onOpenInteractions: (() -> Unit)? = null,
 ) {
     Row(modifier = modifier.fillMaxWidth()) {
         UserStatCell(
@@ -884,6 +923,15 @@ internal fun ProfileStatsRow(
                 .weight(1f)
                 .then(if (onOpenRelays != null) Modifier.clickable { onOpenRelays() } else Modifier),
         )
+        if (onOpenInteractions != null) {
+            UserStatCell(
+                label = "やりとり",
+                countText = interactionCount?.toString() ?: "…",
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenInteractions() },
+            )
+        }
     }
 }
 
@@ -892,6 +940,13 @@ internal fun UserStatCell(
     label: String,
     count: Int,
     modifier: Modifier = Modifier,
+) = UserStatCell(label = label, countText = count.toString(), modifier = modifier)
+
+@Composable
+internal fun UserStatCell(
+    label: String,
+    countText: String,
+    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.padding(top = 12.dp, bottom = 4.dp),
@@ -899,7 +954,7 @@ internal fun UserStatCell(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = count.toString(),
+            text = countText,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
         )

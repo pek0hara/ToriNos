@@ -205,7 +205,7 @@ private fun reactionTitleSuffix(type: MyProfileReactionType): String =
     when (type) {
         MyProfileReactionType.Reply -> "から返信"
         MyProfileReactionType.Repost -> "がリポスト"
-        MyProfileReactionType.Like -> "がいいね"
+        MyProfileReactionType.Like -> "がリアクション"
     }
 
 private fun String.previewText(): String =
