@@ -22,16 +22,13 @@ internal fun NostrEvent.reactionTimelineTargetId(): String? {
 
 /**
  * 反応タブの見出しで、いちばん新しく反応した人の名前のあとに続ける文言。
- * 「 がリアクション」「 他2人がリアクション」。全員がいいねなら「リアクション」を「いいね」にする。
+ * 「 がリアクション」「 他2人がリアクション」。いいね（`+`）も「リアクション」で統一する（通知・ジャーナルと同じ）。
  */
 internal fun reactionHeaderSuffix(reactors: List<FeedReactor>): String {
     val others = reactors.size - 1
-    val verb = if (reactors.isNotEmpty() && reactors.all { it.reaction == LIKE_REACTION }) "いいね" else "リアクション"
     // リポストの「りら がリポスト」と同じく、名前のあとに空白を入れる。
-    return (if (others > 0) " 他${others}人" else " ") + "が$verb"
+    return (if (others > 0) " 他${others}人" else " ") + "がリアクション"
 }
-
-private val LIKE_REACTION = ReactionOption.Unicode("+")
 
 /** カードの見出しに出す、反応した人と付けた絵文字。`-` などは [reaction] が null。いいねは `+`。 */
 data class FeedReactor(

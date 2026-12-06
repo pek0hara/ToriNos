@@ -22,15 +22,11 @@ class ReactionTimelineTest {
     }
 
     @Test
-    fun headerSaysLikedWhenEveryReactionIsALike() {
+    fun likesAlsoSayReaction() {
+        // いいね（`+`）も「リアクション」で統一する（通知・ジャーナルと同じ）。
         val like = ReactionOption.Unicode("+")
-        assertEquals(" がいいね", reactionHeaderSuffix(listOf(FeedReactor(alice, like))))
-        assertEquals(" 他1人がいいね", reactionHeaderSuffix(listOf(FeedReactor(alice, like), FeedReactor(bob, like))))
-        // いいね以外が1人でも混ざれば「リアクション」。
-        assertEquals(
-            " 他1人がリアクション",
-            reactionHeaderSuffix(listOf(FeedReactor(alice, like), FeedReactor(bob, ReactionOption.Unicode("🦊")))),
-        )
+        assertEquals(" がリアクション", reactionHeaderSuffix(listOf(FeedReactor(alice, like))))
+        assertEquals(" 他1人がリアクション", reactionHeaderSuffix(listOf(FeedReactor(alice, like), FeedReactor(bob, like))))
     }
 
     @Test

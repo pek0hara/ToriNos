@@ -34,6 +34,17 @@ class NotificationReactionsTest {
     }
 
     @Test
+    fun yoIsShownAsYoWithoutItsImage() {
+        val tags = listOf(listOf("emoji", "yo", "https://kojira.github.io/nostr-yo/yo.png"))
+        val reactions = actorReactions(listOf(
+            item("a", ":yo:", tags).copy(type = NotificationType.Yo),
+            item("b", "🔥").copy(type = NotificationType.Yo),
+        ))
+        assertEquals(ActorReaction.Yo, reactions["a"])
+        assertEquals(ActorReaction.Text("🔥"), reactions["b"])
+    }
+
+    @Test
     fun usesTheNewestReactionWhenOnePersonReactedTwice() {
         // items は新しい順で渡ってくる。
         val reactions = actorReactions(listOf(item("a", "🔥", id = "2"), item("a", "+", id = "1")))

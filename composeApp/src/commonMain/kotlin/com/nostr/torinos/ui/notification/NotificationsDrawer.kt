@@ -43,6 +43,12 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.WavingHand
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.FilledTonalButton
+import com.nostr.torinos.yo.isYo
+import com.nostr.torinos.yo.YoSendState
+import com.nostr.torinos.yo.defaultYoSender
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -91,12 +97,14 @@ fun NotificationsDrawer(
             return@ModalDrawerSheet
         }
 
-        val muteStore = LocalAccountSession.current?.muteStore
+        val session = LocalAccountSession.current
+        val muteStore = session?.muteStore
+        val signer = session?.signer?.takeIf { it.pubkey == ownPubkey }
         val viewModel: NotificationsViewModel = viewModel(
             key = "notifications-$ownPubkey",
             factory = viewModelFactory {
                 initializer {
-                    NotificationsViewModel(ownPubkey, muteStore)
+                    NotificationsViewModel(ownPubkey, muteStore, signer?.let(::defaultYoSender))
                 }
             },
         )
@@ -135,6 +143,8 @@ fun NotificationsDrawer(
                 onUserClick = onUserClick,
                 onOpenTarget = onOpenTarget,
                 onRetryTarget = viewModel::retryTarget,
+                onYoBack = if (signer != null) viewModel::sendYoBack else null,
+                onCancelYoBack = viewModel::cancelYoBack,
                 modifier = Modifier.fillMaxHeight(),
             )
         }
@@ -149,6 +159,8 @@ private fun NotificationsList(
     onUserClick: (String) -> Unit,
     onOpenTarget: (NotificationTargetDestination) -> Unit,
     onRetryTarget: (String) -> Unit,
+    onYoBack: ((String, List<String>) -> Unit)?,
+    onCancelYoBack: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val entries = remember(state.items) { groupNotifications(state.items) }
@@ -182,6 +194,8 @@ private fun NotificationsList(
                                 onUserClick = onUserClick,
                                 onOpenTarget = onOpenTarget,
                                 onRetryTarget = onRetryTarget,
+                                onYoBack = onYoBack,
+                                onCancelYoBack = onCancelYoBack,
                             )
                             HorizontalDivider()
                         }
@@ -214,6 +228,8 @@ private fun NotificationGroupRow(
     onUserClick: (String) -> Unit,
     onOpenTarget: (NotificationTargetDestination) -> Unit,
     onRetryTarget: (String) -> Unit,
+    onYoBack: ((String, List<String>) -> Unit)?,
+    onCancelYoBack: (String) -> Unit,
 ) {
     when (group.type) {
         NotificationType.Reply,
@@ -223,6 +239,7 @@ private fun NotificationGroupRow(
         NotificationType.Follow -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             NotificationGroupHeader(group.type, group.items, group.latest.createdAt, state.profiles, onUserClick)
         }
+        NotificationType.Yo -> YoNotification(group, state, onUserClick, onYoBack, onCancelYoBack)
         NotificationType.BadgeAward -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             NotificationGroupHeader(group.type, group.items, group.latest.createdAt, state.profiles, onUserClick)
             group.latest.event?.let { award ->
@@ -381,6 +398,72 @@ private fun EngagementNotification(
 }
 
 /**
+ * 同じ人から同じ日に届いた Yo（プロフィールへのリアクション）。対象は自分のプロフィールなので投稿は出さず、
+ * Yo を返すボタンを置く。
+ */
+@Composable
+private fun YoNotification(
+    group: NotificationListEntry.Group,
+    state: NotificationsState,
+    onUserClick: (String) -> Unit,
+    onYoBack: ((String, List<String>) -> Unit)?,
+    onCancelYoBack: (String) -> Unit,
+) {
+    val actor = group.latest.actorPubkey
+    val title = if (group.items.all { it.event?.isYo() == true }) "からYo!" else "がプロフィールにリアクション"
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        NotificationGroupHeader(group.type, group.items, group.latest.createdAt, state.profiles, onUserClick, titleSuffix = title)
+        if (onYoBack == null) return@Column
+        val backState = state.yoBack[actor]
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 34.dp, top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 押してから少し待って送る。その間はボタンが「取り消す」になる。
+            FilledTonalButton(
+                onClick = {
+                    if (backState == YoSendState.Waiting) onCancelYoBack(actor) else onYoBack(actor, group.items.map { it.id })
+                },
+                enabled = backState == null || backState == YoSendState.Waiting || backState is YoSendState.Failed,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp),
+            ) {
+                Icon(Icons.Default.WavingHand, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = when (backState) {
+                        YoSendState.Waiting -> "取り消す"
+                        YoSendState.Sending -> "送信中…"
+                        YoSendState.Sent -> "Yo! を返しました"
+                        is YoSendState.Failed -> "もう一度 Yo! を返す"
+                        null -> "Yo! を返す"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            when (backState) {
+                YoSendState.Waiting -> Text(
+                    text = "まもなく Yo! を送ります",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                YoSendState.Sending -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                else -> Unit
+            }
+        }
+        (backState as? YoSendState.Failed)?.let {
+            Text(
+                text = it.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 34.dp, top = 4.dp),
+            )
+        }
+    }
+}
+
+/**
  * 種類アイコン、まとめた人のアバター列(リアクションはその人の絵文字付き)、「Aさん他N人が〜」、[time]。
  * [items] はすべて [type] の通知で新しい順。
  */
@@ -391,10 +474,11 @@ private fun NotificationGroupHeader(
     time: Long?,
     profiles: Map<String, NostrProfile>,
     onUserClick: (String) -> Unit,
+    titleSuffix: String = notificationTitleSuffix(type),
 ) {
     val actors = remember(items) { items.map { it.actorPubkey }.distinct() }
     val reactions = remember(type, items) {
-        if (type == NotificationType.Like) actorReactions(items) else emptyMap()
+        if (type == NotificationType.Like || type == NotificationType.Yo) actorReactions(items) else emptyMap()
     }
     val first = actors.first()
     Row(
@@ -457,12 +541,8 @@ private fun NotificationGroupHeader(
                         .clickable { onUserClick(first) },
                 )
                 Text(
-                    text = (if (actors.size > 1) " 他${actors.size - 1}人" else "") +
-                        if (reactions.values.all { it == ActorReaction.Like }) {
-                            notificationTitleSuffix(type)
-                        } else {
-                            "がリアクション"
-                        },
+                    // いいね（`+`）も絵文字も「がリアクション」で統一する（[notificationTitleSuffix]）。
+                    text = (if (actors.size > 1) " 他${actors.size - 1}人" else "") + titleSuffix,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -479,6 +559,7 @@ private fun ActorReactionBadge(reaction: ActorReaction, modifier: Modifier = Mod
     ReactorBadge(modifier) {
         when (reaction) {
             ActorReaction.Like -> ReactorBadgeEmoji("❤️")
+            ActorReaction.Yo -> ReactorBadgeEmoji("👋")
             is ActorReaction.Custom -> CustomEmojiImage(
                 url = reaction.imageUrl,
                 shortcode = reaction.shortcode,
@@ -498,6 +579,7 @@ private fun notificationAccent(type: NotificationType): Color = when (type) {
     NotificationType.Follow -> MaterialTheme.colorScheme.tertiary
     NotificationType.BadgeAward -> Color(0xFFD4A017)
     NotificationType.Quote -> Color(0xFF2BAE66)
+    NotificationType.Yo -> Color(0xFF8E6BD8)
 }
 
 private fun notificationIcon(type: NotificationType): ImageVector = when (type) {
@@ -507,6 +589,7 @@ private fun notificationIcon(type: NotificationType): ImageVector = when (type) 
     NotificationType.Follow -> Icons.Default.PersonAdd
     NotificationType.BadgeAward -> Icons.Default.EmojiEvents
     NotificationType.Quote -> Icons.Outlined.FormatQuote
+    NotificationType.Yo -> Icons.Default.WavingHand
 }
 
 @Composable
@@ -537,10 +620,11 @@ private fun notificationTitleSuffix(type: NotificationType): String =
     when (type) {
         NotificationType.Reply -> "から返信"
         NotificationType.Repost -> "がリポスト"
-        NotificationType.Like -> "がいいね"
+        NotificationType.Like -> "がリアクション"
         NotificationType.Follow -> "がフォロー"
         NotificationType.BadgeAward -> "がバッジを授与"
         NotificationType.Quote -> "が引用"
+        NotificationType.Yo -> "からYo!"
     }
 
 private fun notificationContentType(entry: NotificationListEntry): Any = when (entry) {

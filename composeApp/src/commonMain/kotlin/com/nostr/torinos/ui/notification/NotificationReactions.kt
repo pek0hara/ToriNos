@@ -2,10 +2,13 @@ package com.nostr.torinos.ui.notification
 
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.model.toCustomReaction
+import com.nostr.torinos.yo.isYo
 
 /** 通知の見出しで、その人のアバターに重ねるリアクション。 */
 internal sealed interface ActorReaction {
     data object Like : ActorReaction
+    /** nostr-yo の Yo。送り手の選んだ絵文字画像は読み込まない（nostr-yo の仕様）。 */
+    data object Yo : ActorReaction
     data class Custom(val shortcode: String, val imageUrl: String) : ActorReaction
     /** Unicode 絵文字のほか、NIP-25 の低評価や絵文字以外の文字列もそのまま出す。 */
     data class Text(val content: String) : ActorReaction
@@ -21,6 +24,7 @@ internal fun actorReactions(items: List<NotificationItem>): Map<String, ActorRea
         if (item.actorPubkey in result) return@forEach
         val custom = event.toCustomReaction()
         result[item.actorPubkey] = when {
+            item.type == NotificationType.Yo && event.isYo() -> ActorReaction.Yo
             event.isLikeReaction() -> ActorReaction.Like
             custom != null -> ActorReaction.Custom(custom.shortcode, custom.imageUrl)
             else -> ActorReaction.Text(event.content.trim().let { if (it == "-") "👎" else it })

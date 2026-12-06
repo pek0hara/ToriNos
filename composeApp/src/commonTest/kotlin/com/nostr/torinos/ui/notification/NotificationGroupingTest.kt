@@ -84,6 +84,24 @@ class NotificationGroupingTest {
         )
     }
 
+    @Test
+    fun groupsYoFromTheSamePersonOnTheSameDay() {
+        val entries = groupNotifications(
+            listOf(
+                item("y3", NotificationType.Yo, "a", day2 + 300),
+                item("y2", NotificationType.Yo, "b", day2 + 200),
+                item("y1", NotificationType.Yo, "a", day2 + 100),
+                item("y0", NotificationType.Yo, "a", day1 + 100),
+            ),
+            TimeZone.UTC,
+        )
+
+        assertEquals(
+            listOf("date", "y3,y1", "y2", "date", "y0"),
+            entries.map { it.describe() },
+        )
+    }
+
     private fun NotificationListEntry.describe(): String = when (this) {
         is NotificationListEntry.DateHeader -> "date"
         is NotificationListEntry.Group -> items.joinToString(",") { it.id }

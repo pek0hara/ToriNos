@@ -19,6 +19,11 @@ import com.nostr.torinos.network.fetchFiniteEvents
 import androidx.lifecycle.viewModelScope
 import com.nostr.torinos.ui.SafeViewModel
 import com.nostr.torinos.ui.profile.FollowerCountStore
+import com.nostr.torinos.yo.PendingYoSends
+import com.nostr.torinos.yo.YoSender
+import com.nostr.torinos.yo.YoSendState
+import com.nostr.torinos.yo.claimsProfileReaction
+import com.nostr.torinos.yo.isProfileReactionFor
 import kotlin.time.Clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -55,7 +60,10 @@ enum class NotificationType {
     Follow,
     BadgeAward,
     Quote,
+    /** プロフィール（kind 0）へのリアクション。nostr-yo の Yo のほか、ほかの絵文字のものも含む。 */
+    Yo,
 }
+
 
 data class NotificationsState(
     val items: List<NotificationItem> = emptyList(),
@@ -63,6 +71,8 @@ data class NotificationsState(
     val profiles: Map<String, NostrProfile> = emptyMap(),
     val targetStates: Map<String, TargetLoadState> = emptyMap(),
     val isInitialLoad: Boolean = true,
+    /** 届いた Yo に Yo を返す操作の状態。送り先の公開鍵ごとに持つ。 */
+    val yoBack: Map<String, YoSendState> = emptyMap(),
 ) {
     val targetEvents: Map<String, NostrEvent>
         get() = targetStates.mapNotNull { (id, state) ->
@@ -75,6 +85,7 @@ data class NotificationsState(
 class NotificationsViewModel(
     private val ownPubkey: String,
     private val muteStore: MuteStore? = null,
+    private val yoSender: YoSender? = null,
 ) : SafeViewModel() {
     private val _state = MutableStateFlow(NotificationsState())
     val state: StateFlow<NotificationsState> = _state.asStateFlow()
@@ -279,6 +290,10 @@ class NotificationsViewModel(
             rememberSeenId(event.id)
             return
         }
+        if (event.claimsProfileReaction()) {
+            handleProfileReaction(event)
+            return
+        }
         val type = when (event.kind) {
             1 -> notificationTypeForNote(event)
             COMMENT_EVENT_KIND -> NotificationType.Reply
@@ -328,6 +343,52 @@ class NotificationsViewModel(
             scheduleTargetFetch(targetEventId)
         }
         retainTargets()
+    }
+
+    /** 自分の kind 0 へのリアクション（Yo など）。対象のプロフィールは取りに行かない。 */
+    private fun handleProfileReaction(event: NostrEvent) {
+        if (!event.isProfileReactionFor(ownPubkey, Clock.System.now().epochSeconds)) {
+            rememberSeenId(event.id)
+            return
+        }
+        addItem(
+            NotificationItem(
+                id = event.id,
+                type = NotificationType.Yo,
+                actorPubkey = event.pubkey,
+                createdAt = event.createdAt,
+                receivedAt = event.createdAt,
+                targetEventId = null,
+                event = event,
+            ),
+        )
+        scheduleProfileFetch(event.pubkey)
+    }
+
+    private val pendingYoBacks = yoSender?.let { sender ->
+        PendingYoSends(
+            scope = viewModelScope,
+            send = sender::send,
+            onState = { recipient, yoState ->
+                _state.update {
+                    it.copy(yoBack = if (yoState == null) it.yoBack - recipient else it.yoBack + (recipient to yoState))
+                }
+            },
+        )
+    }
+
+    /**
+     * [recipient] に Yo を返す。押してから少し待って送り、その間は [cancelYoBack] で取り消せる。
+     * [receivedYoIds] の Yo を見かけたリレーにも送り、nostr-yo の利用者に届きやすくする。
+     * 送り先は受け取った（署名を確かめた）イベントの作者で、タグからは取らない。
+     */
+    fun sendYoBack(recipient: String, receivedYoIds: List<String>) {
+        val relays = receivedYoIds.flatMapTo(linkedSetOf()) { NostrRepository.observedEventRelays(it) }
+        pendingYoBacks?.start(recipient, relays)
+    }
+
+    fun cancelYoBack(recipient: String) {
+        pendingYoBacks?.cancel(recipient)
     }
 
     private suspend fun handleFollowEvent(event: NostrEvent) {
@@ -462,6 +523,7 @@ class NotificationsViewModel(
         val stored = LocalNotificationStore.load(ownPubkey)
         val normalized = withContext(Dispatchers.Default) {
             stored.items.map { item ->
+                if (item.type == NotificationType.Yo) return@map item to null
                 val resolved = resolveNotificationTarget(item.event, item.targetEventId)
                 item.copy(
                     // 以前の版は引用リポストも返信として保存していた。

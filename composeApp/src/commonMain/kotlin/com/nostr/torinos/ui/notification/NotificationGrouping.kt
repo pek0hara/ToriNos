@@ -13,7 +13,7 @@ sealed interface NotificationListEntry {
     }
 
     /**
-     * [items] は新しい順。いいね・リポストは同じ投稿・同じ日ごとに両方を一緒に、フォローは同じ日ごとにまとめる。
+     * [items] は新しい順。いいね・リポストは同じ投稿・同じ日ごとに両方を一緒に、フォローは同じ日ごとに、Yo は同じ人・同じ日ごとにまとめる。
      * [type] は最新の通知の種類。
      */
     data class Group(
@@ -41,6 +41,8 @@ fun groupNotifications(
             NotificationType.Like,
             NotificationType.Repost -> item.targetEventId?.let { "engagement:$it:$date" }
             NotificationType.Follow -> "${item.type}:$date"
+            // 同じ人の Yo は同じ日ごとにまとめ、返す相手を1人に保つ。
+            NotificationType.Yo -> "yo:${item.actorPubkey}:$date"
             NotificationType.Reply,
             NotificationType.Quote,
             NotificationType.BadgeAward -> null
