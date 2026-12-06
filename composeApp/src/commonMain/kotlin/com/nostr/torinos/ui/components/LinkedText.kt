@@ -46,6 +46,18 @@ fun inAppInviteOrUrlAnnotation(url: String, styles: TextLinkStyles): LinkAnnotat
         LinkAnnotation.Url(url = url, styles = styles)
     }
 
+/** naddr のリンク（[TextLink.Address]）を開く。絵文字セットはアプリの画面、ほかは Web で開く。 */
+fun openAddressLink(
+    target: AddressLinkTarget,
+    openCustomEmoji: (CustomEmojiOpenRequest) -> Unit,
+    uriHandler: androidx.compose.ui.platform.UriHandler,
+) {
+    when (target) {
+        is AddressLinkTarget.EmojiSet -> openCustomEmoji(CustomEmojiOpenRequest.of(shortcode = "", setAddress = target.address))
+        is AddressLinkTarget.Web -> runCatching { uriHandler.openUri(target.url) }
+    }
+}
+
 /**
  * 本文中のグループへのリンク（kind 39000 の naddr、`buzz://`）を開く処理。チャットタブを用意した画面だけが与える。
  * null の間は、これらのリンクを普通の文字として表示する。
@@ -70,6 +82,7 @@ fun LinkedText(
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val openCustomEmoji = LocalCustomEmojiNavigator.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     // NIP-30: 画像にするのはイベントの emoji タグにある絵文字だけ。閲覧者の登録絵文字は使わない（決定事項 D1）。
     val emojiMap = customEmojis
     val density = LocalDensity.current
@@ -90,7 +103,15 @@ fun LinkedText(
     val groupLinkHandler = LocalGroupLinkHandler.current
     val includeGroups = groupLinkHandler != null
     val links = remember(text, includeProfiles, includeHashtags, enableWebLinks, includeGroups) {
-        findTextLinks(text, web = enableWebLinks, profiles = includeProfiles, groups = includeGroups, hashtags = includeHashtags)
+        findTextLinks(
+            text,
+            web = enableWebLinks,
+            profiles = includeProfiles,
+            groups = includeGroups,
+            hashtags = includeHashtags,
+            // 押すと Web で開くので、Web のリンクを出す表示でだけ短くする。
+            addresses = enableWebLinks,
+        )
     }
 
     val emojiSegments = remember(text, emojiMap) {
@@ -117,7 +138,7 @@ fun LinkedText(
         .joinToString(separator = "|") { link ->
             profiles[link.pubkey]?.bestName?.takeIf { it.isNotBlank() }.orEmpty()
         }
-    val annotated = remember(text, links, emojiSegments, unregisteredEmojiSegments, profileLabelKey, linkColor, onProfileClick, onHashtagClick, groupLinkHandler) {
+    val annotated = remember(text, links, emojiSegments, unregisteredEmojiSegments, profileLabelKey, linkColor, onProfileClick, onHashtagClick, groupLinkHandler, openCustomEmoji, uriHandler) {
         buildAnnotatedString {
             val allSegments: List<Segment> = (
                 links.map { Segment.Link(it) } +
@@ -159,6 +180,19 @@ fun LinkedText(
                                 ),
                             )
                             append(groupLinkLabel(link.uri))
+                            pop()
+                        }
+                        is TextLink.Address -> {
+                            pushLink(
+                                LinkAnnotation.Clickable(
+                                    tag = "naddr:${link.naddr}",
+                                    styles = linkStyle,
+                                    linkInteractionListener = {
+                                        openAddressLink(addressLinkTarget(link.naddr, link.reference), openCustomEmoji, uriHandler)
+                                    },
+                                ),
+                            )
+                            append(addressLinkLabel(link.kind))
                             pop()
                         }
                         is TextLink.Hashtag -> {

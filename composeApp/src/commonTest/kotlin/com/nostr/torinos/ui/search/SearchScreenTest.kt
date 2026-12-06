@@ -49,4 +49,28 @@ class SearchScreenTest {
             filter.eTags == eventIds || filter.rootEventTags == eventIds || filter.qTags == eventIds
         })
     }
+
+    @Test
+    fun profilePubkeyFromSearchInput_opensNpubAndNprofile() {
+        val hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
+        val npub = com.nostr.torinos.crypto.hexToNpub(hex)
+        assertEquals(hex, profilePubkeyFromSearchInput(npub))
+        assertEquals(hex, profilePubkeyFromSearchInput("  nostr:$npub \n"))
+        assertEquals(hex, profilePubkeyFromSearchInput("@$npub"))
+        assertEquals(hex, profilePubkeyFromSearchInput(npub.uppercase()))
+        assertEquals(hex, profilePubkeyFromSearchInput("https://njump.me/$npub"))
+        // nprofile（公開鍵 + リレーの TLV）
+        val nprofile = com.nostr.torinos.crypto.Bech32.encode("nprofile", byteArrayOf(0, 32) + hex.hexBytes())
+        assertEquals(hex, profilePubkeyFromSearchInput(nprofile))
+    }
+
+    @Test
+    fun profilePubkeyFromSearchInput_leavesOtherTextToSearch() {
+        assertNull(profilePubkeyFromSearchInput("npub"))
+        assertNull(profilePubkeyFromSearchInput("npub1abc"))
+        assertNull(profilePubkeyFromSearchInput("#nostr"))
+        assertNull(profilePubkeyFromSearchInput("こんにちは npub1"))
+    }
+
+    private fun String.hexBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }

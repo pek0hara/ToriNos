@@ -47,6 +47,19 @@ class GroupLinkPreviewTest {
     }
 
     @Test
+    fun bareNaddrBecomesLinkWithKindLabel() {
+        val naddr = com.nostr.torinos.model.encodeNaddr(30311, "1".repeat(64), "live")
+        val inlines = listOf(MdInline.Text("配信 nostr:$naddr")).withAutolinks()
+        assertEquals(
+            listOf(MdInline.Text("配信 "), MdInline.Link("nostr:$naddr", "nostr:$naddr")),
+            inlines,
+        )
+        assertEquals("📺 ライブ配信", (inlines[1] as MdInline.Link).displayText())
+        // Markdown で名前を付けたリンクは、その名前のまま。
+        assertEquals("見てね", MdInline.Link("見てね", "nostr:$naddr").displayText())
+    }
+
+    @Test
     fun unsafeSchemesStayText() {
         val text = "spotify:search:foo bar"
         assertEquals(listOf(MdInline.Text(text)), listOf(MdInline.Text(text)).withAutolinks())

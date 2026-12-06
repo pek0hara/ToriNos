@@ -18,6 +18,7 @@ fun List<MdInline>.withAutolinks(): List<MdInline> = flatMap { inline ->
             is TextLink.Uri -> link.uri.takeIf { isSafeExternalLink(it) || isInAppInviteLink(it) }
             is TextLink.Group -> link.uri
             is TextLink.Profile -> "nostr:" + link.npub
+            is TextLink.Address -> "nostr:" + link.naddr
             is TextLink.Hashtag -> null
         } ?: return@mapNotNull null
         Triple(link.start, link.endExclusive, url)

@@ -2,6 +2,7 @@ package com.nostr.torinos.model
 
 import com.nostr.torinos.crypto.Bech32
 import com.nostr.torinos.crypto.fromHex
+import com.nostr.torinos.crypto.hexToNpub
 import com.nostr.torinos.crypto.toHex
 
 data class NostrEventReference(
@@ -32,25 +33,34 @@ private val nostrUriRegex = Regex(
     option = RegexOption.IGNORE_CASE,
 )
 
-private val npubReferenceRegex = Regex(
-    pattern = """\b(?:nostr:)?(npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)""",
+private val profileReferenceRegex = Regex(
+    pattern = """\b(?:nostr:)?((?:npub|nprofile|naddr)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+)""",
     option = RegexOption.IGNORE_CASE,
 )
 
+/**
+ * 本文中の人への参照。`npub`、`nprofile`、プロフィール（kind 0）を指す `naddr` を拾う。
+ * [NostrProfileReference.npub] は元の書き方によらず npub にそろえ、範囲は本文に書かれた文字全体を指す。
+ */
 fun extractNpubReferences(text: String): List<NostrProfileReference> =
-    npubReferenceRegex.findAll(text)
+    profileReferenceRegex.findAll(text)
         .mapNotNull { match ->
-            val npub = match.groupValues[1]
-            decodeNpub(npub)?.let { pubkey ->
-                NostrProfileReference(
-                    npub = npub,
-                    pubkey = pubkey,
-                    start = match.range.first,
-                    endExclusive = match.range.last + 1,
-                )
-            }
+            val value = match.groupValues[1]
+            val pubkey = when (value.substringBefore('1').lowercase()) {
+                "npub" -> decodeNpub(value)
+                "nprofile" -> decodeNprofile(value)
+                else -> decodeNaddr(value)?.takeIf { it.kind == PROFILE_METADATA_KIND }?.pubkey
+            } ?: return@mapNotNull null
+            NostrProfileReference(
+                npub = if (value.startsWith("npub", ignoreCase = true)) value else hexToNpub(pubkey),
+                pubkey = pubkey,
+                start = match.range.first,
+                endExclusive = match.range.last + 1,
+            )
         }
         .toList()
+
+private const val PROFILE_METADATA_KIND = 0
 
 fun extractNostrEventReferences(text: String): List<NostrEventReference> =
     nostrUriRegex.findAll(text)
@@ -174,14 +184,9 @@ fun decodeNprofile(bech32: String): String? = runCatching {
     null
 }.getOrNull()
 
-/** 本文中の `npub` / `nprofile` が指す公開鍵。 */
+/** 本文中の人への参照（[extractNpubReferences]）が指す公開鍵。 */
 fun extractMentionedPubkeys(text: String): Set<String> =
-    nostrUriRegex.findAll(text)
-        .mapNotNull { match ->
-            val value = match.groupValues[1]
-            decodeNpub(value) ?: decodeNprofile(value)
-        }
-        .toSet()
+    extractNpubReferences(text).mapTo(mutableSetOf()) { it.pubkey }
 
 fun encodeNevent(
     eventId: String,

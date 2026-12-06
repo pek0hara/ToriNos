@@ -1,5 +1,7 @@
 package com.nostr.torinos.chat
 
+import com.nostr.torinos.model.addressLinkLabel
+import com.nostr.torinos.model.addressLinkReference
 import com.nostr.torinos.model.countTextWithCustomEmojis
 import com.nostr.torinos.model.findRawEndForCustomEmojiLength
 import com.nostr.torinos.model.groupLinkLabel
@@ -21,6 +23,7 @@ fun MdInline.Link.displayText(): String {
     if (!bare) return text
     npubOfLink(url)?.let { return profileLinkLabel(it, null) }
     if (isGroupLinkUri(url)) return groupLinkLabel(url)
+    addressLinkReference(url)?.let { return addressLinkLabel(it.kind) }
     return shortenUrlForDisplay(url)
 }
 

@@ -48,6 +48,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.model.decodeNprofile
+import com.nostr.torinos.model.decodeNpub
 import com.nostr.torinos.ui.components.ProfileNameText
 import com.nostr.torinos.ui.components.DismissKeyboardOnLeave
 import com.nostr.torinos.ui.components.rememberDismissKeyboard
@@ -154,6 +156,11 @@ internal fun SearchContent(
 
     fun doSearch() {
         dismissKeyboard()
+        // npub / nprofile を貼って検索したら、全文検索ではなくその人のプロフィールを開く。
+        profilePubkeyFromSearchInput(inputText)?.let { pubkey ->
+            actions.onUserClick(pubkey)
+            return
+        }
         spotifySearchUriOrNull(inputText)?.let { uri ->
             uriHandler.openUri(uri)
             return
@@ -199,7 +206,7 @@ internal fun SearchContent(
                     value = inputText,
                     onValueChange = { inputText = it },
                     modifier = Modifier.weight(1f).avoidStaleAccessibilityFocus(),
-                    placeholder = { Text("キーワードまたは #タグ") },
+                    placeholder = { Text("キーワード・#タグ・npub") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { doSearch() }),
@@ -237,7 +244,7 @@ internal fun SearchContent(
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     state.query.isBlank() -> SearchMessage(
-                        text = "キーワードまたは #タグ を入力して検索",
+                        text = "キーワード・#タグ・npub を入力して検索",
                         modifier = Modifier.align(Alignment.Center),
                     )
                     selectedTab == SearchTab.Posts -> CompositionLocalProvider(LocalMatometrSelectionEnabled provides true) {
@@ -305,6 +312,23 @@ private fun UserSearchResults(
             }
         }
     }
+}
+
+private val searchProfileBech32Regex = Regex("""(?:npub|nprofile)1[02-9ac-hj-np-z]+""", RegexOption.IGNORE_CASE)
+
+/**
+ * 検索欄の入力が npub / nprofile ひとつだけなら、その公開鍵（hex）。
+ * `nostr:` や `@` を付けたもの、njump などの URL の末尾にあるものも受ける。ほかの文字と混ざっていたら null（全文検索に回す）。
+ */
+internal fun profilePubkeyFromSearchInput(input: String): String? {
+    var text = input.trim()
+    if (text.isEmpty() || text.any { it.isWhitespace() }) return null
+    text = text.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+    text = text.removePrefix("@")
+    if (text.startsWith("nostr:", ignoreCase = true)) text = text.substring("nostr:".length)
+    if (!searchProfileBech32Regex.matches(text)) return null
+    val lower = text.lowercase()
+    return if (lower.startsWith("npub")) decodeNpub(lower) else decodeNprofile(lower)
 }
 
 internal fun spotifySearchUriOrNull(input: String): String? {

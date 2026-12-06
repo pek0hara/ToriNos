@@ -115,6 +115,7 @@ internal fun MarkdownMessageBody(
     val uriHandler = LocalUriHandler.current
     // naddr のグループへのリンクは、フィードの本文と同じくチャットタブの参加シートで開く。
     val groupLinkHandler = com.nostr.torinos.ui.components.LocalGroupLinkHandler.current
+    val openCustomEmoji = com.nostr.torinos.ui.components.LocalCustomEmojiNavigator.current
     val openLink: (String) -> Unit = { url ->
         when {
             // 招待はブラウザに渡さず、チャットタブの参加シートで開く（docs/buzz-invite-link-design.md 5.7）。
@@ -125,6 +126,10 @@ internal fun MarkdownMessageBody(
                 when {
                     pubkey != null -> onMentionClick?.invoke(pubkey)
                     com.nostr.torinos.model.isGroupLinkUri(url) -> groupLinkHandler?.invoke(url)
+                    else -> com.nostr.torinos.model.addressLinkReference(url)?.let { reference ->
+                        val target = com.nostr.torinos.model.addressLinkTarget(url, reference)
+                        com.nostr.torinos.ui.components.openAddressLink(target, openCustomEmoji, uriHandler)
+                    }
                 }
             }
             com.nostr.torinos.chat.isSafeExternalLink(url) -> runCatching { uriHandler.openUri(url) }

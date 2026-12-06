@@ -182,6 +182,48 @@ class NostrUriTest {
     }
 
     @Test
+    fun extractNpubReferences_nprofile_returnsPubkeyAndWholeRange() {
+        // Amethyst などが書くメンション。リレーの TLV が付いている。
+        val nprofile = "nprofile1qqsfahefvf3dcf9r702xp3lku3tts5evgycqvu4kmupcna9zzsh88ggpr9mhxue69uhhyetvv9ujucn0wd68ytn0dekxjmn99uq3vamnwvaz7tmjv4kxz7fwdehhxarj9ehx2ap0qy2hwumn8ghj7un9d3shjtnyv9kh2uewd9hj73x5xqv"
+        val pubkey = "9edf296262dc24a3f3d460c7f6e456b8532c41300672b6df0389f4a2142e73a1"
+        val text = "cc nostr:$nprofile さん"
+        val refs = extractNpubReferences(text)
+        assertEquals(1, refs.size)
+        assertEquals(pubkey, refs[0].pubkey)
+        assertEquals(com.nostr.torinos.crypto.hexToNpub(pubkey), refs[0].npub)
+        assertEquals("nostr:$nprofile", text.substring(refs[0].start, refs[0].endExclusive))
+    }
+
+    @Test
+    fun extractNpubReferences_kind0Naddr_returnsPubkey() {
+        // lumilumi が書くプロフィールへの naddr。kind 0、識別子は空文字（NIP-19 どおり）。
+        val naddr = "naddr1qvzqqqqqqqpzqv33pxtldvmmdntqhv269r56zjadmhalpp660h3yc6gj8gxpuexvqyfhwue69uhnzv3h9cczuvpwxyarwdehxuqqq799qhr"
+        val text = "nostr:$naddr"
+        val refs = extractNpubReferences(text)
+        assertEquals(1, refs.size)
+        assertEquals("32310997f6b37b6cd60bb15a28e9a14badddfbf0875a7de24c69123a0c1e64cc", refs[0].pubkey)
+        assertEquals("npub1xgcsn9lkkdake4stk9dz36dpfwkam7lssad8mcjvdyfr5rq7vnxqq2sgy4", refs[0].npub)
+        assertEquals(0, refs[0].start)
+        assertEquals(text.length, refs[0].endExclusive)
+    }
+
+    @Test
+    fun extractNpubReferences_otherNaddrAndEvents_areNotProfiles() {
+        val article = encodeNaddr(NIP23_ARTICLE_KIND, zeroId, "a")
+        val live = encodeNaddr(30311, zeroId, "b")
+        val nevent = encodeNevent(zeroId, authorPubkey = zeroId)
+        assertTrue(extractNpubReferences("nostr:$article nostr:$live nostr:$nevent").isEmpty())
+    }
+
+    @Test
+    fun extractNpubReferences_mixed_keepsTextOrder() {
+        val npub = com.nostr.torinos.crypto.Bech32.encode("npub", zeroBytes)
+        val naddr = encodeNaddr(0, "1".repeat(64), "")
+        val refs = extractNpubReferences("$naddr と nostr:$npub")
+        assertEquals(listOf("1".repeat(64), zeroId), refs.map { it.pubkey })
+    }
+
+    @Test
     fun decode_invalidBech32_returnsNull() {
         assertNull(decodeNostrEventReference("not-bech32-at-all"))
     }
