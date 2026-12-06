@@ -102,6 +102,8 @@ class NotificationsViewModel(
     private var hasStoredFollowerList = false
     // フォロー検出(kind 3)を差分取得するための前回同期時刻。未保存なら全件取得する。
     private var followSyncedAt: Long? = null
+    // このプロセスでフォローを確認済みの時刻（同期の確定時刻、または Live を閉じた時刻）。Live を開き直すときの起点。
+    private var followCoveredAt: Long? = null
     private val knownFollowerPubkeys = linkedSetOf<String>()
     private var liveSubscriptionsStarted = false
     private var startupSyncActive = true
@@ -173,7 +175,7 @@ class NotificationsViewModel(
         val syncStartedAt = Clock.System.now().epochSeconds
         val result = syncCoordinator.sync(
             activityFilters(INITIAL_SYNC_LIMIT),
-            followSyncSince(hasStoredFollowerList, followSyncedAt).let { since ->
+            followSyncSince(hasStoredFollowerList, followSyncedAt, syncStartedAt).let { since ->
                 followFilter(ownPubkey, initialFollowSyncLimit(since), since)
             },
             syncStartedAt,
@@ -185,6 +187,7 @@ class NotificationsViewModel(
             hasStoredFollowerList = true
             LocalNotificationStore.saveFollowSyncedAt(ownPubkey, syncStartedAt)
             followSyncedAt = syncStartedAt
+            followCoveredAt = maxOf(followCoveredAt ?: 0L, syncStartedAt)
         }
         _state.update { it.copy(isInitialLoad = false) }
     }
@@ -196,10 +199,12 @@ class NotificationsViewModel(
         refreshOwnRecentPosts()
         liveSubscriptionJob?.cancel()
         liveSubscriptionJob = launch {
+            val now = Clock.System.now().epochSeconds
+            val since = followLiveSince(followCoveredAt, followSyncSince(hasStoredFollowerList, followSyncedAt, now), now)
             syncCoordinator.setVisible(
                 true, activityFilters(LIVE_SYNC_LIMIT),
-                followFilter(ownPubkey, LIVE_SYNC_LIMIT, followSyncSince(hasStoredFollowerList, followSyncedAt)),
-                Clock.System.now().epochSeconds,
+                followFilter(ownPubkey, LIVE_SYNC_LIMIT, since),
+                now,
             )
         }
     }
@@ -207,6 +212,8 @@ class NotificationsViewModel(
     fun stopLiveSubscriptions() {
         if (!liveSubscriptionsStarted) return
         liveSubscriptionsStarted = false
+        // 開いていた間のフォローは Live で受けている。次に開くときはここから取る。
+        followCoveredAt = Clock.System.now().epochSeconds
         liveSubscriptionJob?.cancel()
         liveSubscriptionJob = null
         if (!startupSyncActive) cancelAuxiliaryFetches()
@@ -570,12 +577,22 @@ internal fun followFilter(ownPubkey: String, limit: Int, since: Long?): NostrFil
 
 /**
  * 既知フォロワーの一覧と前回同期時刻が揃っているときだけ、その時刻(余裕つき)以降に絞る。
+ * 長く同期できていなくても [FOLLOW_SYNC_MAX_WINDOW_SECONDS] より前は取らない（kind 3 は1件が大きい）。
  * 一覧が未保存なら基準を作るため、従来どおり全件取得する。
  */
-internal fun followSyncSince(hasStoredFollowerList: Boolean, lastSyncedAt: Long?): Long? {
+internal fun followSyncSince(hasStoredFollowerList: Boolean, lastSyncedAt: Long?, now: Long): Long? {
     if (!hasStoredFollowerList || lastSyncedAt == null) return null
-    return (lastSyncedAt - FOLLOW_SYNC_OVERLAP_SECONDS).coerceAtLeast(0L)
+    return maxOf(lastSyncedAt - FOLLOW_SYNC_OVERLAP_SECONDS, now - FOLLOW_SYNC_MAX_WINDOW_SECONDS).coerceAtLeast(0L)
 }
+
+/**
+ * 通知を開いたときのフォローの Live の起点。確認済みの時刻があれば時計ずれの分だけ前から、
+ * なければ差分取得の位置から開く。過去の範囲を開くたびに取り直さない。
+ */
+internal fun followLiveSince(coveredAt: Long?, deltaSince: Long?, now: Long): Long =
+    coveredAt?.let { (it - FOLLOW_LIVE_SKEW_SECONDS).coerceAtLeast(0L) }
+        ?: deltaSince
+        ?: (now - FOLLOW_LIVE_SKEW_SECONDS).coerceAtLeast(0L)
 
 // リレーへの伝搬遅れやクライアントの時計ずれを吸収する。既知フォロワーは重複排除される。
 /**
@@ -588,4 +605,14 @@ internal fun initialFollowSyncLimit(since: Long?): Int =
 internal const val FOLLOW_BASELINE_LIMIT = 500
 internal const val FOLLOW_DELTA_LIMIT = 100
 
-internal const val FOLLOW_SYNC_OVERLAP_SECONDS = 24 * 60 * 60L
+/**
+ * フォローの差分取得で、前回の同期位置より前から重ねて取る幅。リレーへの届き遅れや時計ずれを吸収する。
+ * kind 3 は1件が大きいので1時間にとどめ、それより遅れて届いたフォローの通知は取りこぼす。
+ */
+internal const val FOLLOW_SYNC_OVERLAP_SECONDS = 60 * 60L
+
+/** フォローの差分取得で遡る上限。 */
+internal const val FOLLOW_SYNC_MAX_WINDOW_SECONDS = 2 * 24 * 60 * 60L
+
+/** Live を確認済みの時刻より少し前から開き、時計ずれを吸収する。 */
+internal const val FOLLOW_LIVE_SKEW_SECONDS = 10 * 60L

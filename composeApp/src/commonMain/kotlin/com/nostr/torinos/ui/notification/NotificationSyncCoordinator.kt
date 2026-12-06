@@ -13,7 +13,6 @@ import com.nostr.torinos.network.SubscriptionSession
 import com.nostr.torinos.network.SubscriptionSignal
 import com.nostr.torinos.network.SubscriptionSpec
 import com.nostr.torinos.network.fetchFiniteEvents
-import com.nostr.torinos.network.fetchFiniteRange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -28,7 +27,11 @@ internal data class NotificationSyncResult(
     val activity: FiniteFetchResult,
     val follows: FiniteFetchResult,
 ) {
-    val canCommitFollowerBaseline: Boolean get() = follows.rangeComplete
+    /**
+     * 応答したリレーが1つでもあれば、取れた分でフォロワー基準と同期位置を進める。
+     * 落ちたリレーや上限で取りきれなかった分は取りこぼしとして受け入れる（全部が失敗したときだけ進めない）。
+     */
+    val canCommitFollowerBaseline: Boolean get() = follows.anyAnswered
 }
 
 /** 初回Fetchと画面Liveの所有者を分ける。どちらかの終了で他方を閉じない。 */
@@ -56,7 +59,8 @@ internal class NotificationSyncCoordinator(
     ): NotificationSyncResult {
         mutex.withLock {
             check(!closed)
-            ensureLive(activityFilters, followsFilter, until)
+            // 同期開始時刻より前は下の Fetch が受け持つ。Live は時計ずれの分だけ前から開く。
+            ensureLive(activityFilters, followsFilter.copy(since = (until - FOLLOW_LIVE_SKEW_SECONDS).coerceAtLeast(0)), until)
             initialActive = true
             refactorTraceLog("Notification") { "sync-start initial=$initialActive visible=$visible live=${sessions.size}" }
         }
@@ -69,8 +73,10 @@ internal class NotificationSyncCoordinator(
                     )
                 }
                 val follows = async {
-                    fetchFiniteRange(
-                        spec("follows-fetch", listOf(followsFilter.copy(until = until))),
+                    // kind 3 は1件が大きいので、ページ送りせず limit を1リレーあたりの上限にする。
+                    // 打ち切ってもリレーは送り続けて受信量は変わらないので、EOSE まで長めに待って同期位置を進める。
+                    fetchFiniteEvents(
+                        spec("follows-fetch", listOf(followsFilter.copy(until = until)), FOLLOWS_FETCH_TIMEOUT_MS),
                         open = open, onEvent = { _, event -> onFollow(event) },
                     )
                 }
@@ -101,13 +107,15 @@ internal class NotificationSyncCoordinator(
         if (value) ensureLive(activityFilters, followsFilter, now) else closeIfUnused()
     }
 
+    /** [follows] の since は呼び出し元が決める（過去の範囲を Live で取り直さない）。 */
     private suspend fun ensureLive(activity: List<NostrFilter>, follows: NostrFilter, now: Long) {
         if (sessions.isNotEmpty()) return
         try {
-            val since = (now - FOLLOW_SYNC_OVERLAP_SECONDS).coerceAtLeast(0)
+            val since = (now - ACTIVITY_LIVE_OVERLAP_SECONDS).coerceAtLeast(0)
             liveSince = since
-            listOf(activity to onActivity, listOf(follows) to onFollow).forEachIndexed { index, (filters, callback) ->
-                val session = open(spec("live-$index", liveFilters(filters, since))
+            val followsLive = follows.copy(since = follows.since ?: since, until = null)
+            listOf(liveFilters(activity, since) to onActivity, listOf(followsLive) to onFollow).forEachIndexed { index, (filters, callback) ->
+                val session = open(spec("live-$index", filters)
                     .copy(behavior = SubscriptionBehavior.Live))
                 sessions += session
                 refactorTraceLog("Notification") { "live-open index=$index owned=${sessions.size}" }
@@ -122,7 +130,6 @@ internal class NotificationSyncCoordinator(
         }
     }
 
-    // フォロー差分が古い場合も、その範囲を切らない。
     private fun liveFilters(filters: List<NostrFilter>, since: Long) =
         filters.map { it.copy(since = minOf(it.since ?: since, since), until = null) }
 
@@ -143,9 +150,9 @@ internal class NotificationSyncCoordinator(
         )
     }
 
-    private fun spec(name: String, filters: List<NostrFilter>) = SubscriptionSpec(
+    private fun spec(name: String, filters: List<NostrFilter>, timeoutMillis: Long = 10_000) = SubscriptionSpec(
         id = "$idPrefix-$name-${sequence++}", filters = filters,
-        behavior = SubscriptionBehavior.Fetch(10_000),
+        behavior = SubscriptionBehavior.Fetch(timeoutMillis),
     )
 
     private suspend fun closeIfUnused() {
@@ -168,3 +175,12 @@ internal class NotificationSyncCoordinator(
         }
     }
 }
+
+/** フォロー(kind 3)の取得を待つ時間。 */
+internal const val FOLLOWS_FETCH_TIMEOUT_MS = 30_000L
+
+/**
+ * 活動の Live を遡る幅。Live を閉じていた間の返信・リアクションを拾うため、フォローの重ね取りより長く取る
+ * (活動は1件が小さい)。
+ */
+internal const val ACTIVITY_LIVE_OVERLAP_SECONDS = 24 * 60 * 60L
