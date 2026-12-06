@@ -1,6 +1,8 @@
 package com.nostr.torinos.ui.components
 
 import com.nostr.torinos.ui.theme.appSp
+import com.nostr.torinos.HeaderTabMenuButton
+import com.nostr.torinos.LocalHeaderTabMenu
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -71,7 +73,18 @@ fun AppTopBar(
                     title()
                 }
             },
-            navigationIcon = navigationIcon,
+            navigationIcon = {
+                // フッターを隠しているとき、タブの最上位の画面ではアバターの右に≡を出す（LocalHeaderTabMenu）。
+                val tabMenu = LocalHeaderTabMenu.current
+                if (tabMenu == null) {
+                    navigationIcon()
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        navigationIcon()
+                        HeaderTabMenuButton(tabMenu)
+                    }
+                }
+            },
             actions = actions,
             modifier = Modifier.height(60.dp),
             windowInsets = WindowInsets(0),

@@ -8,6 +8,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** フッターとメニューの間で移す（置き場所の指定は [FooterConfig.setPlacement]）。 */
+private fun FooterConfig.togglePlacement(item: FooterItem): FooterConfig =
+    setPlacement(item, if (isInMenu(item)) FooterPlacement.Bar else FooterPlacement.Menu)
+
 class FooterConfigTest {
     private val defaultBar = listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat)
     private val defaultMenu =
@@ -38,7 +42,7 @@ class FooterConfigTest {
 
     @Test
     fun feedStaysInTheBar() {
-        assertFalse(FooterItem.Feed.canMoveToMenu)
+        assertFalse(FooterItem.Feed.canLeaveBar)
         assertEquals(FooterConfig.Default, FooterConfig.Default.togglePlacement(FooterItem.Feed))
         assertEquals(listOf(FooterItem.Feed), FooterConfig.parse("v2:~home,~journal").barItems.take(1))
         assertFalse(FooterConfig.parse("v2:~home").isInMenu(FooterItem.Feed))
@@ -244,5 +248,193 @@ class FooterConfigTest {
         assertEquals("feed", FooterItem.Feed.route)
         assertEquals("journal", FooterItem.Journal.route)
         assertEquals("services", FooterItem.Chat.route)
+    }
+
+    // ---- 非表示 ----
+
+    @Test
+    fun setPlacementHidesAndRestoresToTheEndOfTheChosenSide() {
+        val hidden = FooterConfig.Default.setPlacement(FooterItem.Journal, FooterPlacement.Hidden)
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Chat), hidden.barItems)
+        assertEquals(defaultMenu, hidden.menuItems)
+        assertEquals(listOf(FooterItem.Journal), hidden.hiddenItems)
+        assertTrue(hidden.isHidden(FooterItem.Journal))
+        assertFalse(hidden.isInMenu(FooterItem.Journal))
+        assertEquals(FooterPlacement.Hidden, hidden.placementOf(FooterItem.Journal))
+
+        val toMenu = hidden.setPlacement(FooterItem.Journal, FooterPlacement.Menu)
+        assertEquals(defaultMenuPlus(FooterItem.Journal), toMenu.menuItems)
+        assertEquals(emptyList(), toMenu.hiddenItems)
+
+        val toBar = hidden.setPlacement(FooterItem.Journal, FooterPlacement.Bar)
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Chat, FooterItem.Journal), toBar.barItems)
+    }
+
+    @Test
+    fun hiddenItemsAreOrderedAfterTheMenuInTheOrderTheyWereHidden() {
+        val config = FooterConfig.Default
+            .setPlacement(FooterItem.Status, FooterPlacement.Hidden)
+            .setPlacement(FooterItem.Chat, FooterPlacement.Hidden)
+
+        assertEquals(listOf(FooterItem.Status, FooterItem.Chat), config.hiddenItems)
+        assertEquals(config.barItems + config.menuItems + config.hiddenItems, config.order)
+    }
+
+    @Test
+    fun feedCannotBeHiddenButSettingsCan() {
+        assertEquals(FooterConfig.Default, FooterConfig.Default.setPlacement(FooterItem.Feed, FooterPlacement.Hidden))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.setPlacement(FooterItem.Feed, FooterPlacement.Menu))
+
+        val config = FooterConfig.Default.setPlacement(FooterItem.Settings, FooterPlacement.Hidden)
+        assertEquals(defaultMenu.dropLast(1), config.menuItems)
+        assertEquals(listOf(FooterItem.Settings), config.hiddenItems)
+    }
+
+    @Test
+    fun settingIsTheSamePlacementAgainDoesNothing() {
+        assertEquals(FooterConfig.Default, FooterConfig.Default.setPlacement(FooterItem.Journal, FooterPlacement.Bar))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.setPlacement(FooterItem.Channels, FooterPlacement.Menu))
+    }
+
+    @Test
+    fun moveDoesNotCrossIntoOrOutOfHidden() {
+        val config = FooterConfig.Default
+            .setPlacement(FooterItem.Status, FooterPlacement.Hidden)
+            .setPlacement(FooterItem.Emojis, FooterPlacement.Hidden)
+
+        // メニュー末尾（設定の手前）の記事は、後ろの非表示とは入れ替わらない。
+        assertEquals(config, config.move(FooterItem.Articles, 1))
+        val swapped = config.move(FooterItem.Status, 1)
+        assertEquals(listOf(FooterItem.Emojis, FooterItem.Status), swapped.hiddenItems)
+        assertEquals(config.menuItems, swapped.menuItems)
+    }
+
+    @Test
+    fun serializeRoundTripsHiddenItems() {
+        val config = FooterConfig.Default
+            .setPlacement(FooterItem.Status, FooterPlacement.Hidden)
+            .setPlacement(FooterItem.Journal, FooterPlacement.Hidden)
+        val stored = config.serialize()
+
+        assertEquals("v2:home,chat,~channels,~articles,~emojis,~settings,!status,!journal", stored)
+        assertEquals(config, FooterConfig.parse(stored))
+    }
+
+    @Test
+    fun parseReadsBothMarkersAsHiddenAndNeverHidesFeed() {
+        val config = FooterConfig.parse("v2:!home,journal,~!chat,!~status")
+
+        assertEquals(FooterItem.Feed, config.barItems.first())
+        assertFalse(config.isHidden(FooterItem.Feed))
+        assertTrue(config.isHidden(FooterItem.Chat))
+        assertTrue(config.isHidden(FooterItem.Status))
+        assertFalse(config.isInMenu(FooterItem.Chat))
+    }
+
+    @Test
+    fun legacyHiddenMarkerStillMeansMenu() {
+        val config = FooterConfig.parse("home,!journal")
+
+        assertEquals(emptyList(), config.hiddenItems)
+        assertTrue(config.isInMenu(FooterItem.Journal))
+    }
+
+    @Test
+    fun hiddenServiceTabsCanStillBeOpenedFromLinks() {
+        val config = FooterConfig.Default.setPlacement(FooterItem.Chat, FooterPlacement.Hidden)
+
+        assertTrue(ServiceTab.Chat in config.serviceTabs)
+    }
+
+    @Test
+    fun hiddenLastTabIsNotReopenedAtLaunch() {
+        val config = FooterConfig.Default.setPlacement(FooterItem.Chat, FooterPlacement.Hidden)
+
+        assertEquals(FooterItem.Feed, config.launchItem(FooterItem.Chat))
+        assertEquals(FooterItem.Journal, config.launchItem(FooterItem.Journal))
+    }
+
+    // ---- フッターを隠しているとき ----
+
+    @Test
+    fun visibleItemsAreBarThenMenu() {
+        val config = FooterConfig.Default.setPlacement(FooterItem.Status, FooterPlacement.Hidden)
+
+        assertEquals(
+            listOf(
+                FooterItem.Feed, FooterItem.Journal, FooterItem.Chat,
+                FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Settings,
+            ),
+            config.visibleItems,
+        )
+    }
+
+    @Test
+    fun moveVisibleWithinOneSideIsTheSameAsMove() {
+        assertEquals(FooterConfig.Default.move(FooterItem.Chat, -1), FooterConfig.Default.moveVisible(FooterItem.Chat, -1))
+        assertEquals(FooterConfig.Default.move(FooterItem.Articles, 1), FooterConfig.Default.moveVisible(FooterItem.Articles, 1))
+    }
+
+    @Test
+    fun moveVisibleAcrossTheBoundarySwapsPlacementsAndKeepsTheBarSize() {
+        // フッター末尾のチャットとメニュー先頭のチャンネル。
+        val down = FooterConfig.Default.moveVisible(FooterItem.Chat, 1)
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Channels), down.barItems)
+        assertEquals(
+            listOf(FooterItem.Chat, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings),
+            down.menuItems,
+        )
+
+        val up = FooterConfig.Default.moveVisible(FooterItem.Channels, -1)
+        assertEquals(down, up)
+        assertEquals(FooterConfig.Default, down.moveVisible(FooterItem.Chat, -1))
+    }
+
+    @Test
+    fun moveVisibleKeepsSettingsLastAndIgnoresEndsAndHidden() {
+        assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Settings, -1))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Status, 1))
+        assertEquals(FooterConfig.Default, FooterConfig.Default.moveVisible(FooterItem.Feed, -1))
+        assertFalse(FooterConfig.Default.canMoveVisible(FooterItem.Feed, -1))
+        assertTrue(FooterConfig.Default.canMoveVisible(FooterItem.Chat, 1))
+
+        val hidden = FooterConfig.Default.setPlacement(FooterItem.Status, FooterPlacement.Hidden)
+        assertEquals(hidden, hidden.moveVisible(FooterItem.Status, -1))
+    }
+
+    @Test
+    fun moveVisibleWhenTheMenuIsEmptyMovesInTheBar() {
+        val config = defaultMenu.fold(FooterConfig.Default) { acc, item -> acc.togglePlacement(item) }
+
+        assertEquals(config.move(FooterItem.Settings, -1), config.moveVisible(FooterItem.Settings, -1))
+    }
+
+    @Test
+    fun headerMenuListsVisibleItemsWithSettingsSeparated() {
+        val config = FooterConfig.Default.setPlacement(FooterItem.Emojis, FooterPlacement.Hidden)
+        val menu = config.headerMenu()
+
+        assertEquals(
+            listOf(FooterItem.Feed, FooterItem.Journal, FooterItem.Chat, FooterItem.Channels, FooterItem.Articles, FooterItem.Status),
+            menu.entries,
+        )
+        assertEquals(listOf(FooterItem.Settings), menu.trailingEntries)
+    }
+
+    @Test
+    fun headerMenuKeepsSettingsInPlaceWhenItIsInTheBar() {
+        // フッター側へ移した設定は、一覧でもその位置に並べる（区切りの下へは移さない）。
+        val config = FooterConfig.Default.setPlacement(FooterItem.Settings, FooterPlacement.Bar)
+
+        assertEquals(FooterItem.Settings, config.headerMenu().entries[3])
+        assertEquals(emptyList(), config.headerMenu().trailingEntries)
+    }
+
+    @Test
+    fun headerMenuIsEmptyWhenOnlyFeedIsVisible() {
+        val config = FooterItem.entries.fold(FooterConfig.Default) { acc, item -> acc.setPlacement(item, FooterPlacement.Hidden) }
+
+        assertEquals(listOf(FooterItem.Feed), config.visibleItems)
+        assertTrue(config.headerMenu().isEmpty)
     }
 }

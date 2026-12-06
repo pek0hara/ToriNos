@@ -100,6 +100,7 @@ fun SettingsScreen(
     val useFooterComposer by DisplayPreferencesStore.useFooterComposer.collectAsState()
     val fontScale by DisplayPreferencesStore.fontScale.collectAsState()
     val footerConfig by DisplayPreferencesStore.footerConfig.collectAsState()
+    val showFooterBar by DisplayPreferencesStore.showFooterBar.collectAsState()
     val timelineReplyKind by DisplayPreferencesStore.timelineReplyKind.collectAsState()
     // プロフィールの詳細は署名できるアカウントのときだけ出す。
     val hasAccountSession = com.nostr.torinos.account.LocalAccountSession.current != null
@@ -156,6 +157,8 @@ fun SettingsScreen(
                 FooterSettingsSection(
                     config = footerConfig,
                     onConfigChange = DisplayPreferencesStore::setFooterConfig,
+                    showFooterBar = showFooterBar,
+                    onShowFooterBarChange = DisplayPreferencesStore::setShowFooterBar,
                 )
                 HorizontalDivider()
             }
@@ -856,7 +859,7 @@ private fun ZapSettingsSection(ownPubkey: String?) {
 }
 
 @Composable
-private fun DisplayToggleRow(
+internal fun DisplayToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,

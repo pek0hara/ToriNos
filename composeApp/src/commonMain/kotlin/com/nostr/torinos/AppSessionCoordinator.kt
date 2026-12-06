@@ -339,6 +339,7 @@ internal fun AppSessionCoordinator(
         /** 通常の投稿などから開いたグループへのリンク。チャットタブが受け取って消す。 */
         var pendingGroupLink by remember { mutableStateOf<String?>(null) }
         val footerConfig by DisplayPreferencesStore.footerConfig.collectAsState()
+        val showFooterBar by DisplayPreferencesStore.showFooterBar.collectAsState()
         // 記事タブの絞り込み。リレー切り替えでは維持し、アカウント切り替えとアプリ再起動で既定値へ戻る。
         var articleAuthorFilter by remember { mutableStateOf(ArticleAuthorFilter.Following) }
         var articleTopic by remember { mutableStateOf<String?>(null) }
@@ -786,7 +787,9 @@ internal fun AppSessionCoordinator(
         val hasBottomBar = currentRoute in bottomBarRoutes || isChannelThreadRoute || isProfileRoute
         val isWideLayout = LocalIsWideLayout.current
         val density = LocalDensity.current
-        val bottomBarHeight = appNavigationBarHeight()
+        // 縦長の画面でフッターを隠しているとき。下端の余白（ホームインジケーターなど）だけを空け、画面の切り替えはヘッダーの≡で行う。
+        val isFooterBarHidden = !showFooterBar && !isWideLayout
+        val bottomBarHeight = if (isFooterBarHidden) appBottomInsetHeight() else appNavigationBarHeight()
         val bottomBarHeightPx = with(density) { bottomBarHeight.toPx() }.toInt()
         val isFeedRoute = currentRoute == "feed"
         val isNewPostRoute = currentRoute == "feed" || currentRoute == "journal"
@@ -1360,6 +1363,14 @@ internal fun AppSessionCoordinator(
             // 広い画面のレールは下端に設定を固定で置くので、フッターの設定に従う並びからは除く。
             val railDestinations = footerConfig.barItems.filter { it != FooterItem.Settings }.map(::footerDestination)
             val railMenuEntries = footerMenuEntries
+            // フッターを隠しているときのヘッダーの≡。フッターとメニューの項目をまとめて並べ、非表示の項目は出さない。
+            val headerTabMenu = if (isFooterBarHidden) {
+                footerConfig.headerMenu().takeUnless { it.isEmpty }?.let { menu ->
+                    HeaderTabMenu(menu.entries.map(::footerDestination), menu.trailingEntries.map(::footerDestination))
+                }
+            } else {
+                null
+            }
             AppScaffold(
                 // Web はページ遷移でレールが出入りすると本文の位置がずれるため、詳細画面でも常に出す。
                 navigationRail = if (isWideLayout && (hasBottomBar || isWebPlatform)) {
@@ -1534,7 +1545,8 @@ internal fun AppSessionCoordinator(
                     } else if (hasBottomBar && !isWideLayout) {
                         // ジャーナルは一覧の下に余白を取っているため、ずらすのではなく高さごと縮めて一覧を広げる。
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = !(currentRoute == "journal" && journalFooterHidden),
+                            // フッターを隠しているときの下端の余白は縮めない（本文が操作領域に潜るため）。
+                            visible = !(currentRoute == "journal" && journalFooterHidden && !isFooterBarHidden),
                             enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top),
                             exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top),
                         ) {
@@ -1547,7 +1559,8 @@ internal fun AppSessionCoordinator(
                                     }
                                     .background(MaterialTheme.colorScheme.background),
                             ) {
-                                AppBottomBarRow(
+                                // フッターを隠しているときは、下端の余白の分だけ空けて、本文が操作領域に潜らないようにする。
+                                if (!isFooterBarHidden) AppBottomBarRow(
                                     destinations = footerDestinations,
                                     menuEntries = footerMenuEntries,
                                     menuTrailingEntries = footerMenuTrailingEntries,
@@ -1578,6 +1591,8 @@ internal fun AppSessionCoordinator(
                     animateTransitions = { isLaunchScreenSettled },
                 ) {
                     composable("feed") {
+                        // フッターを隠しているときは、タブの最上位の画面のヘッダーに≡を出す。詳細画面には渡さない。
+                        androidx.compose.runtime.CompositionLocalProvider(LocalHeaderTabMenu provides headerTabMenu) {
                         FeedScreen(
                             onOpenSettings = { openSettings() },
                             onLogin = ::openLogin,
@@ -1616,8 +1631,11 @@ internal fun AppSessionCoordinator(
                             // 簡易投稿欄が開いている間は、下部クロームを表示状態に固定する。
                             chromeCollapseEnabled = composer.presentation != ComposerPresentation.FeedInline,
                         )
+                        }
                     }
                     composable("services") {
+                        // フッターを隠しているときは、タブの最上位の画面のヘッダーに≡を出す。詳細画面には渡さない。
+                        androidx.compose.runtime.CompositionLocalProvider(LocalHeaderTabMenu provides headerTabMenu) {
                         // コンテンツの切り替えは、フィードやジャーナルへのタブ切り替えと同じフェードにする。
                         // 左右スワイプでは切り替えない（本文の横スクロールやフィードのスワイプと揃えて混同を避ける）。
                         // リンクから開くときは、フッターの設定がまだ反映されていなくてもチャットタブを開けるようにする。
@@ -1754,6 +1772,7 @@ internal fun AppSessionCoordinator(
                                 }
                             }
                         }
+                        }
                     }
                     // フッターでステータスを隠していても、マイプロフィールから開ける単独の画面。
                     composable(StatusPageRoute) {
@@ -1873,6 +1892,8 @@ internal fun AppSessionCoordinator(
                         )
                     }
                     composable("journal") {
+                        // フッターを隠しているときは、タブの最上位の画面のヘッダーに≡を出す。詳細画面には渡さない。
+                        androidx.compose.runtime.CompositionLocalProvider(LocalHeaderTabMenu provides headerTabMenu) {
                         JournalScreen(
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             toggleCalendarRequest = composer.journalToggleCalendarRequest,
@@ -1889,6 +1910,7 @@ internal fun AppSessionCoordinator(
                                 requestRelaySettings()
                             },
                         )
+                        }
                     }
                     composable<GroupChatRoute> { backStack ->
                         val route = backStack.toRoute<GroupChatRoute>()

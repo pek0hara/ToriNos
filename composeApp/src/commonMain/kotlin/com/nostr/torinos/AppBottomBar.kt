@@ -31,11 +31,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,11 @@ internal fun appNavigationBarHeight(): Dp =
     AppNavigationBarContentHeight +
         WindowInsets.systemBars.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
 
+/** フッターを隠しているときに、フッターの代わりに空ける下端の余白（ホームインジケーター・ジェスチャーバー）の高さ。 */
+@Composable
+internal fun appBottomInsetHeight(): Dp =
+    WindowInsets.systemBars.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding()
+
 internal class MainDestination(
     val icon: ImageVector,
     val label: String,
@@ -76,6 +83,33 @@ internal class MainDestination(
 )
 
 internal const val FooterMenuLabel = "メニュー"
+
+/** フッターを隠しているときに、各タブのヘッダーの≡から開く一覧。[trailingEntries] は区切り線の下に並べる。 */
+internal class HeaderTabMenu(
+    val entries: List<MainDestination>,
+    val trailingEntries: List<MainDestination>,
+)
+
+/**
+ * 各タブの最上位の画面にだけ渡す≡の一覧。値があれば `AppTopBar` がアバターの右に≡を出す。
+ * 詳細画面には渡さないので、戻るボタンの右に≡が並ぶことはない。
+ */
+internal val LocalHeaderTabMenu = compositionLocalOf<HeaderTabMenu?> { null }
+
+/** ヘッダーの≡。押すとフッターの「メニュー」と同じ一覧を、ボタンの下に開く。 */
+@Composable
+internal fun HeaderTabMenuButton(menu: HeaderTabMenu) {
+    FooterMenuButton(
+        entries = menu.entries,
+        trailingEntries = menu.trailingEntries,
+        // ヘッダーの左端から下へ開く。
+        offset = DpOffset(x = 4.dp, y = 0.dp),
+    ) { _, _, onClick ->
+        IconButton(onClick = onClick) {
+            Icon(Icons.Default.Menu, contentDescription = FooterMenuLabel)
+        }
+    }
+}
 
 /**
  * フッターの項目を1段に並べ、右端に [menuEntries] をまとめた「メニュー」を置く。
@@ -150,6 +184,8 @@ internal fun FooterMenuButton(
     entries: List<MainDestination>,
     modifier: Modifier = Modifier,
     trailingEntries: List<MainDestination> = emptyList(),
+    // フッターの右端から開くときは、画面の端に貼り付いて影が切れて見えないよう少し離す。
+    offset: DpOffset = DpOffset(x = (-8).dp, y = (-4).dp),
     button: @Composable (selected: Boolean, expanded: Boolean, onClick: () -> Unit) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -158,8 +194,7 @@ internal fun FooterMenuButton(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            // ボタンが画面の右端にあると一覧も端に貼り付き、影が切れて見えるので少し離す。
-            offset = DpOffset(x = (-8).dp, y = (-4).dp),
+            offset = offset,
             shape = RoundedCornerShape(12.dp),
             // 灰色がかった既定の色だと白い本文と見分けにくいので、本文と同じ色にして影で浮かせる。
             containerColor = MaterialTheme.colorScheme.surface,

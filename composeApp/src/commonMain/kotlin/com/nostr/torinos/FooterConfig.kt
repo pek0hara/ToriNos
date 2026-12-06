@@ -33,10 +33,10 @@ internal enum class FooterItem(
     ;
 
     /**
-     * フィードはメニューへ移せない。URLから開いた画面や、最上位の Back の戻り先になるため。
+     * フィードはメニューへ移せず、隠せない。URLから開いた画面や、最上位の Back の戻り先になるため。
      * 起動時の画面はフッターの並び順ではなく、前回最後に開いていたタブ（[FooterConfig.launchItem]）。
      */
-    val canMoveToMenu: Boolean get() = this != Feed
+    val canLeaveBar: Boolean get() = this != Feed
 
     /** この項目を選んだときのナビゲーションのルート。サービスのタブは "services" の中で切り替える。 */
     val route: String
@@ -52,75 +52,141 @@ internal enum class FooterItem(
     }
 }
 
+/** 項目の置き場所。 */
+internal enum class FooterPlacement { Bar, Menu, Hidden }
+
+/**
+ * フッター（フッターを隠しているときはヘッダーの≡）の一覧の中身。[trailingEntries]（メニューに入れた設定）は区切り線の下に並べる。
+ */
+internal data class FooterHeaderMenu(val entries: List<FooterItem>, val trailingEntries: List<FooterItem>) {
+    /** フィードしか選べないときは切り替え先が無いので、ボタンを出さない。 */
+    val isEmpty: Boolean get() = (entries + trailingEntries).all { it == FooterItem.Feed }
+}
+
 /**
  * フッターと「メニュー」に並べる項目とその順。端末単位の表示設定として保存する。
- * 項目はどちらか一方に必ず入り、隠すことはない。[order] の順で、[menu] に入るものはメニューに、残りはフッターに並ぶ。
+ * 項目はフッター・メニュー・非表示のどれか1つに入る。[order] の順で、[menu] に入るものはメニューに、[hidden] に入るものはどこにも出さず、
+ * 残りはフッターに並ぶ。
  */
 internal data class FooterConfig(
     val order: List<FooterItem>,
     val menu: Set<FooterItem>,
+    val hidden: Set<FooterItem> = emptySet(),
 ) {
     /** フッターに並べる項目。「メニュー」はその右端に置く。 */
-    val barItems: List<FooterItem> get() = order.filterNot { it in menu }
+    val barItems: List<FooterItem> get() = order.filter { placementOf(it) == FooterPlacement.Bar }
 
     /** 「メニュー」に並べる項目。 */
     val menuItems: List<FooterItem> get() = order.filter { it in menu }
 
-    /** 起動時に開く項目。前回最後に開いていたタブ [lastOpened] を開き直す。記録が無いときはフィード。設定はタブではないので開かない。 */
-    fun launchItem(lastOpened: FooterItem?): FooterItem =
-        lastOpened?.takeIf { it != FooterItem.Settings } ?: FooterItem.Feed
+    /** どこにも出さない項目。画面そのものはリンクなど別の入口から開ける。 */
+    val hiddenItems: List<FooterItem> get() = order.filter { it in hidden }
 
-    /** サービス画面で切り替えられるタブ。フッターとメニューのどちらからも開けるので全部。 */
+    /** 表示中の項目。フッターを隠しているときは、この順でヘッダーの≡の一覧と設定画面に並べる。 */
+    val visibleItems: List<FooterItem> get() = barItems + menuItems
+
+    /**
+     * 起動時に開く項目。前回最後に開いていたタブ [lastOpened] を開き直す。記録が無いときはフィード。
+     * 設定はタブではないので開かない。非表示のタブは、リンクから開いて最後にいただけなので開き直さない。
+     */
+    fun launchItem(lastOpened: FooterItem?): FooterItem =
+        lastOpened?.takeIf { it != FooterItem.Settings && it !in hidden } ?: FooterItem.Feed
+
+    /** サービス画面で切り替えられるタブ。非表示のタブもリンクから開けるので全部。 */
     val serviceTabs: List<ServiceTab> get() = order.mapNotNull { it.serviceTab }
 
     fun isInMenu(item: FooterItem): Boolean = item in menu
 
-    /** [item] をフッターとメニューの間で移す。移した先の末尾に並べる。フィードは移さない。 */
-    fun togglePlacement(item: FooterItem): FooterConfig = when {
-        item in menu -> of(order - item + item, menu - item)
-        item.canMoveToMenu -> of(order - item + item, menu + item)
-        else -> this
+    fun isHidden(item: FooterItem): Boolean = item in hidden
+
+    fun placementOf(item: FooterItem): FooterPlacement = when (item) {
+        in menu -> FooterPlacement.Menu
+        in hidden -> FooterPlacement.Hidden
+        else -> FooterPlacement.Bar
+    }
+
+    /** [item] を [placement] へ移し、移した先の末尾に並べる。フィードはフッターから動かさない。 */
+    fun setPlacement(item: FooterItem, placement: FooterPlacement): FooterConfig {
+        if (placementOf(item) == placement) return this
+        if (placement != FooterPlacement.Bar && !item.canLeaveBar) return this
+        return of(
+            order - item + item,
+            if (placement == FooterPlacement.Menu) menu + item else menu - item,
+            if (placement == FooterPlacement.Hidden) hidden + item else hidden - item,
+        )
     }
 
     /**
-     * [item] を、同じ側（フッターかメニュー）の [delta] 方向の隣と入れ替える。端を越える移動は無視する。
+     * [item] を、同じ置き場所の [delta] 方向の隣と入れ替える。端を越える移動は無視する。
      * メニューの設定は末尾に固定なので動かさず、ほかの項目も設定の後ろへは行かない。
      */
     fun move(item: FooterItem, delta: Int): FooterConfig {
-        val group = if (item in menu) menuItems - FooterItem.Settings else barItems
-        val index = group.indexOf(item)
-        val neighbor = group.getOrNull(index + delta)
-        if (index < 0 || neighbor == null) return this
-        val from = order.indexOf(item)
-        val to = order.indexOf(neighbor)
-        val moved = order.toMutableList()
-        moved[from] = neighbor
-        moved[to] = item
-        return of(moved, menu)
+        val group = when (placementOf(item)) {
+            FooterPlacement.Bar -> barItems
+            FooterPlacement.Menu -> menuItems - FooterItem.Settings
+            FooterPlacement.Hidden -> hiddenItems
+        }
+        val neighbor = group.neighborOf(item, delta) ?: return this
+        return of(order.swapped(item, neighbor), menu, hidden)
     }
 
     fun canMove(item: FooterItem, delta: Int): Boolean = move(item, delta) != this
 
+    /**
+     * フッターを隠しているときの並べ替え。表示中の項目（[visibleItems]）の中で隣と入れ替える。
+     * フッターとメニューの境目をまたぐときは置き場所も入れ替え、≡の一覧の順を見たとおりに変えつつ、
+     * フッターに置く項目の数（広い画面のレールの並び）は変えない。メニューの設定とは入れ替えない。
+     */
+    fun moveVisible(item: FooterItem, delta: Int): FooterConfig {
+        if (item in hidden) return this
+        val group = visibleItems.filterNot { it == FooterItem.Settings && it in menu }
+        val neighbor = group.neighborOf(item, delta) ?: return this
+        if (placementOf(item) == placementOf(neighbor)) return move(item, delta)
+        // 境目をまたぐ: 並びを入れ替え、置き場所も入れ替える。フィードはフッターから出さない。
+        if (!item.canLeaveBar || !neighbor.canLeaveBar) return this
+        val swappedMenu = if (item in menu) menu - item + neighbor else menu - neighbor + item
+        return of(order.swapped(item, neighbor), swappedMenu, hidden)
+    }
+
+    fun canMoveVisible(item: FooterItem, delta: Int): Boolean = moveVisible(item, delta) != this
+
+    /** フッターを隠しているときの≡の一覧。メニューに入れた設定だけ区切り線の下に分ける（今のメニューと同じ）。 */
+    fun headerMenu(): FooterHeaderMenu {
+        val trailing = menuItems.filter { it == FooterItem.Settings }
+        return FooterHeaderMenu(visibleItems - trailing.toSet(), trailing)
+    }
+
     fun serialize(): String =
         FormatPrefix + order.joinToString(",") { item ->
-            if (item in menu) "$MenuMarker${item.storageId}" else item.storageId
+            when (placementOf(item)) {
+                FooterPlacement.Bar -> item.storageId
+                FooterPlacement.Menu -> "$MenuMarker${item.storageId}"
+                FooterPlacement.Hidden -> "$HiddenMarker${item.storageId}"
+            }
         }
 
     companion object {
         /** 今の保存形式の印。これが無い保存値は、メニューが無かった頃の形式（"!" が非表示）として読む。 */
         private const val FormatPrefix = "v2:"
         private const val MenuMarker = "~"
+        /** 今の形式での非表示。旧形式（[FormatPrefix] の無い値）の "!" は非表示だったがメニューへ寄せて読む。 */
+        private const val HiddenMarker = "!"
         private const val LegacyHiddenMarker = "!"
 
         /**
-         * [order] をフッターの項目、メニューの項目の順に並べ直す。同じ並びの設定が同じ値になるようにする。
+         * [order] をフッターの項目、メニューの項目、非表示の項目の順に並べ直す。同じ並びの設定が同じ値になるようにする。
          * 設定はタブではないので、メニューでは区切り線の下、末尾に置く。
          */
-        private fun of(order: List<FooterItem>, menu: Set<FooterItem>): FooterConfig =
-            FooterConfig(
-                order.filterNot { it in menu } + order.filter { it in menu }.sortedBy { it == FooterItem.Settings },
+        private fun of(order: List<FooterItem>, menu: Set<FooterItem>, hidden: Set<FooterItem> = emptySet()): FooterConfig {
+            val hiddenOnly = hidden - menu
+            return FooterConfig(
+                order.filterNot { it in menu || it in hiddenOnly } +
+                    order.filter { it in menu }.sortedBy { it == FooterItem.Settings } +
+                    order.filter { it in hiddenOnly },
                 menu,
+                hiddenOnly,
             )
+        }
 
         private val DefaultMenu =
             listOf(FooterItem.Channels, FooterItem.Articles, FooterItem.Emojis, FooterItem.Status, FooterItem.Settings)
@@ -139,14 +205,20 @@ internal data class FooterConfig(
             if (!value.startsWith(FormatPrefix)) return parseLegacy(value)
             val order = mutableListOf<FooterItem>()
             val menu = mutableSetOf<FooterItem>()
+            val hidden = mutableSetOf<FooterItem>()
             value.removePrefix(FormatPrefix).split(',').forEach { token ->
-                val inMenu = token.startsWith(MenuMarker)
-                val item = FooterItem.fromStorageId(token.removePrefix(MenuMarker).trim()) ?: return@forEach
+                // 印は "~" と "!" のどちらが先でも読む。両方あれば非表示。
+                val marks = token.takeWhile { it.toString() == MenuMarker || it.toString() == HiddenMarker }
+                val item = FooterItem.fromStorageId(token.drop(marks.length).trim()) ?: return@forEach
                 if (item in order) return@forEach
                 order += item
-                if (inMenu && item.canMoveToMenu) menu += item
+                if (!item.canLeaveBar) return@forEach
+                when {
+                    HiddenMarker in marks -> hidden += item
+                    MenuMarker in marks -> menu += item
+                }
             }
-            return withMissingItems(order, menu)
+            return withMissingItems(order, menu, hidden)
         }
 
         /**
@@ -161,7 +233,7 @@ internal data class FooterConfig(
                 val item = FooterItem.fromStorageId(token.removePrefix(LegacyHiddenMarker).trim()) ?: return@forEach
                 if (item in order || item in DefaultMenu) return@forEach
                 order += item
-                if (hidden && item.canMoveToMenu) menu += item
+                if (hidden && item.canLeaveBar) menu += item
             }
             // メニューは既定の項目を先に、元は隠していた項目を後に並べる。
             val legacyHidden = order.filter { it in menu }
@@ -171,17 +243,20 @@ internal data class FooterConfig(
             return withMissingItems(order, menu)
         }
 
-        private fun withMissingItems(order: MutableList<FooterItem>, menu: MutableSet<FooterItem>): FooterConfig {
+        private fun withMissingItems(
+            order: MutableList<FooterItem>,
+            menu: MutableSet<FooterItem>,
+            hidden: Set<FooterItem> = emptySet(),
+        ): FooterConfig {
             Default.order.filterNot { it in order }.forEach { item ->
                 order += item
                 if (item in Default.menu) menu += item
             }
-            return of(order, menu)
+            return of(order, menu, hidden)
         }
     }
 }
 
-/** [current] がページにないとき（非表示にした・URLから開いた）は、表示中の最初のコンテンツに寄せる。 */
 /** タブの最上位の画面が、フッターのどの項目か。タブに属さない画面（設定・詳細など）は null。 */
 internal fun footerItemOf(route: String?, serviceTab: ServiceTab): FooterItem? = when (route) {
     "feed" -> FooterItem.Feed
@@ -190,8 +265,23 @@ internal fun footerItemOf(route: String?, serviceTab: ServiceTab): FooterItem? =
     else -> null
 }
 
+/** [current] がページにないときは、最初のコンテンツに寄せる。 */
 internal fun resolveServiceTab(current: ServiceTab, pages: List<ServiceTab>): ServiceTab? =
     current.takeIf { it in pages } ?: pages.firstOrNull()
+
+private fun List<FooterItem>.neighborOf(item: FooterItem, delta: Int): FooterItem? {
+    val index = indexOf(item)
+    return if (index < 0) null else getOrNull(index + delta)
+}
+
+private fun List<FooterItem>.swapped(a: FooterItem, b: FooterItem): List<FooterItem> {
+    val result = toMutableList()
+    val i = indexOf(a)
+    val j = indexOf(b)
+    result[i] = b
+    result[j] = a
+    return result
+}
 
 internal data class FooterItemLayout(val itemWidth: Dp, val scrollable: Boolean)
 

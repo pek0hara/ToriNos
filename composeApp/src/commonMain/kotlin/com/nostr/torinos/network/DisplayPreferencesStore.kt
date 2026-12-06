@@ -22,6 +22,7 @@ object DisplayPreferencesStore {
     private const val FontScaleKey = "display_pref_font_scale_v1"
     private const val FooterItemsKey = "display_pref_footer_items_v1"
     private const val LastOpenedTabKey = "display_pref_last_opened_tab_v1"
+    private const val FooterBarVisibleKey = "display_pref_footer_bar_visible_v1"
     private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
@@ -50,6 +51,13 @@ object DisplayPreferencesStore {
     /** フッターの並び順と表示する項目。 */
     private val _footerConfig = MutableStateFlow(FooterConfig.Default)
     internal val footerConfig: StateFlow<FooterConfig> = _footerConfig.asStateFlow()
+
+    /**
+     * 縦長の画面で下部のフッターを出すか。出さないときは、各タブのヘッダーのアバターの右に≡を出す。
+     * 広い画面のレールはこの設定に関係なく出す。項目の並び（[footerConfig]）とは別の値で、「初期設定に戻す」では変えない。
+     */
+    private val _showFooterBar = MutableStateFlow(true)
+    internal val showFooterBar: StateFlow<Boolean> = _showFooterBar.asStateFlow()
 
     /** フッター設定と最後に開いていたタブを読み終えたか。起動時の画面はこれを待って決める。 */
     private val _footerConfigLoaded = MutableStateFlow(false)
@@ -83,6 +91,7 @@ object DisplayPreferencesStore {
             _fontScale.value = AppFontScale.fromStorage(LocalSettingsStorage.getString(FontScaleKey))
             _footerConfig.value = FooterConfig.parse(LocalSettingsStorage.getString(FooterItemsKey))
             _lastOpenedTab.value = LocalSettingsStorage.getString(LastOpenedTabKey)?.let(FooterItem::fromStorageId)
+            _showFooterBar.value = LocalSettingsStorage.getString(FooterBarVisibleKey)?.toBooleanStrictOrNull() ?: true
             _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
             _footerConfigLoaded.value = true
         }
@@ -106,6 +115,11 @@ object DisplayPreferencesStore {
     internal fun setFooterConfig(value: FooterConfig) {
         _footerConfig.value = value
         scope.launch { LocalSettingsStorage.putString(FooterItemsKey, value.serialize()) }
+    }
+
+    internal fun setShowFooterBar(value: Boolean) {
+        _showFooterBar.value = value
+        scope.launch { LocalSettingsStorage.putString(FooterBarVisibleKey, value.toString()) }
     }
 
     internal fun setLastOpenedTab(value: FooterItem) {
