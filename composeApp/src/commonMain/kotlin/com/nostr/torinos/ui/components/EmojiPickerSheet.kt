@@ -41,13 +41,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -191,6 +194,12 @@ internal fun StandardEmojiPickerSheet(
     community: CommunityEmojiPickerSource? = null,
     /** 送れる項目か。グループのリレーが拒否するものを出さない。フィードからは渡さない。 */
     isSendable: (ReactionOption) -> Boolean = { true },
+    /**
+     * 投稿欄から開くときだけ渡す。「ないしょ話」ボタン（🥟）を出す。ないしょ話の間は絵文字のタップで
+     * 運ぶ絵文字（入力欄の左端）を切り替え、入力欄右の送信ボタンでその絵文字に文字を埋め込んで本文に入れる。
+     * 入れられなかった（文字数の上限を超える）ときは false を返す。
+     */
+    onSelectWithHiddenText: ((ReactionOption, String) -> Boolean)? = null,
 ) {
     DismissKeyboardOnLeave()
     val accountSession = LocalAccountSession.current
@@ -216,12 +225,28 @@ internal fun StandardEmojiPickerSheet(
     }
     val currentDefault = remember(emojiPreferences) { emojiPreferences.defaultReactionOption() }
     var selectingDefault by remember { mutableStateOf(defaultReactionMode == DefaultReactionPickerMode.SelectOnly) }
+    val dismissKeyboard = rememberDismissKeyboard()
+    var hiddenTextMode by remember { mutableStateOf(false) }
+    var hiddenText by remember { mutableStateOf("") }
+    var hiddenTextTooLong by remember { mutableStateOf(false) }
+    // ないしょ話を運ぶ絵文字。Nostr では 🥟 に隠すのが慣例なので最初は 🥟。
+    var hiddenTextCarrier by remember { mutableStateOf<ReactionOption>(ReactionOption.Unicode(HIDDEN_TEXT_DEFAULT_CARRIER)) }
+    val sendHiddenText: () -> Unit = {
+        if (hiddenText.isNotBlank() && onSelectWithHiddenText != null) {
+            hiddenTextTooLong = !onSelectWithHiddenText(hiddenTextCarrier, hiddenText)
+        }
+    }
     val onTileClick: (ReactionOption?) -> Unit = { option ->
         if (selectingDefault) {
             accountSession.setDefaultReaction(option)
             if (defaultReactionMode == DefaultReactionPickerMode.SelectOnly) onDismiss() else selectingDefault = false
         } else if (option != null) {
-            onSelect(option)
+            if (hiddenTextMode && onSelectWithHiddenText != null) {
+                hiddenTextCarrier = option
+                hiddenTextTooLong = false
+            } else {
+                onSelect(option)
+            }
         }
     }
     var query by remember { mutableStateOf("") }
@@ -333,11 +358,63 @@ internal fun StandardEmojiPickerSheet(
                             null
                         },
                     )
-                } else if (showEmojiSetsButton) {
-                    EmojiSetsButton(
-                        onClick = openEmojiSets,
+                } else if (showEmojiSetsButton || onSelectWithHiddenText != null) {
+                    Row(
                         modifier = Modifier.align(Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onSelectWithHiddenText != null) {
+                            HiddenTextButton(
+                                active = hiddenTextMode,
+                                onClick = { hiddenTextMode = !hiddenTextMode },
+                            )
+                        }
+                        if (showEmojiSetsButton) EmojiSetsButton(onClick = openEmojiSets)
+                    }
+                }
+                if (hiddenTextMode && onSelectWithHiddenText != null) {
+                    OutlinedTextField(
+                        value = hiddenText,
+                        onValueChange = {
+                            hiddenText = it
+                            hiddenTextTooLong = false
+                        },
+                        modifier = Modifier.fillMaxWidth().avoidStaleAccessibilityFocus(),
+                        placeholder = { Text("ないしょの話") },
+                        // 左端は運ぶ絵文字。下の一覧で絵文字をタップすると切り替わる。
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier.semantics {
+                                    contentDescription = "運ぶ絵文字 ${hiddenTextCarrier.defaultReactionLabel()}"
+                                },
+                            ) {
+                                ReactionOptionIcon(hiddenTextCarrier, emojiSize = 22.sp, imageSize = 24.dp)
+                            }
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = sendHiddenText,
+                                enabled = hiddenText.isNotBlank(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "本文に入れる",
+                                )
+                            }
+                        },
+                        isError = hiddenTextTooLong,
+                        supportingText = if (hiddenTextTooLong) {
+                            { Text("投稿の文字数の上限を超えるため入れられません") }
+                        } else {
+                            null
+                        },
+                        // 改行を入れられると Return でキーボードを閉じられないので、1行にして「完了」で閉じる。
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+                        shape = RoundedCornerShape(14.dp),
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
                 OutlinedTextField(
                     value = query,
@@ -361,6 +438,8 @@ internal fun StandardEmojiPickerSheet(
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    // 打つたびに絞り込むので、「検索」キーはキーボードを閉じるだけにする。
+                    keyboardActions = KeyboardActions(onSearch = { dismissKeyboard() }),
                     shape = RoundedCornerShape(14.dp),
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -400,7 +479,11 @@ internal fun StandardEmojiPickerSheet(
                         ) { option ->
                             EmojiPickerGridTile(
                                 option = option,
-                                selected = selectingDefault && option.key == currentDefault?.key,
+                                selected = if (hiddenTextMode && onSelectWithHiddenText != null) {
+                                    option.key == hiddenTextCarrier.key
+                                } else {
+                                    selectingDefault && option.key == currentDefault?.key
+                                },
                                 onSelect = onTileClick,
                                 onLongPress = toggleFavorite.takeIf { !selectingDefault },
                             )
@@ -572,6 +655,28 @@ internal fun EmojiSetsButton(onClick: () -> Unit, modifier: Modifier = Modifier)
         )
         Spacer(modifier = Modifier.size(4.dp))
         Text("絵文字セット", style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+internal const val HIDDEN_TEXT_DEFAULT_CARRIER = "🥟"
+
+@Composable
+private fun HiddenTextButton(active: Boolean, onClick: () -> Unit) {
+    // 隠し機能らしく 🥟 だけを置く（Nostr では 🥟 に隠すのが慣例）。使っていない間は薄く、使っている間は丸い背景を付けてはっきり出す。
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = if (active) "ないしょ話をやめる" else "ないしょ話" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = HIDDEN_TEXT_DEFAULT_CARRIER,
+            fontSize = 18.sp,
+            modifier = Modifier.alpha(if (active) 1f else 0.45f),
+        )
     }
 }
 

@@ -3,6 +3,8 @@ package com.nostr.torinos.ui.post
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
 import com.nostr.torinos.model.NoteContext
 import com.nostr.torinos.model.ReactionOption
+import com.nostr.torinos.model.decodeHiddenTexts
+import com.nostr.torinos.model.encodeHiddenText
 import com.nostr.torinos.emoji.CustomEmoji
 import com.nostr.torinos.emoji.customEmojiTagsForContent
 import kotlin.test.Test
@@ -54,6 +56,21 @@ class DraftCustomEmojisTest {
         val unicode = insertDraftEmoji("ab", 2, 0, ReactionOption.Unicode("🎉"), emptyList())
         assertEquals(DraftEmojiInsertion("🎉", 2, null), unicode)
         assertNull(insertDraftEmoji("abc", 3, 3, ReactionOption.Unicode("🎉"), emptyList(), maxLength = 4))
+    }
+
+    @Test
+    fun insertingEmojiWithHiddenTextPutsTheHiddenBytesRightAfterTheEmoji() {
+        val hidden = encodeHiddenText("ひみつ")
+        val unicode = insertDraftEmoji("ab", 1, 1, ReactionOption.Unicode("🥟"), emptyList(), hiddenText = "ひみつ")
+        assertEquals(DraftEmojiInsertion("a🥟${hidden}b", 3 + hidden.length, null), unicode)
+        assertEquals(listOf("ひみつ"), decodeHiddenTexts(unicode!!.text))
+
+        val custom = insertDraftEmoji("", 0, 0, ReactionOption.Custom(bird.shortcode, bird.imageUrl), emptyList(), hiddenText = "x")
+        assertEquals(":bird:${encodeHiddenText("x")}", custom?.text)
+        assertEquals(bird, custom?.customEmoji)
+
+        // 隠し文字は1バイトで2文字使う。上限を超えるなら入れない。
+        assertNull(insertDraftEmoji("", 0, 0, ReactionOption.Unicode("🥟"), emptyList(), maxLength = 5, hiddenText = "ab"))
     }
 
     @Test

@@ -478,7 +478,6 @@ internal fun NoteCardContent(
                             onHashtagClick = onHashtagClick,
                         )
                     }
-                    HiddenTextContent(text = event.content)
                     if (parsedContent.imageUrls.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         if (showImagePreviews || imagePreviewRevealed) {

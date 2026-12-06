@@ -4,7 +4,12 @@ import com.nostr.torinos.model.*
 
 import com.nostr.torinos.emoji.CustomEmojiCodeRegex
 import com.nostr.torinos.emoji.findStandaloneShortcodes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -80,9 +85,19 @@ fun LinkedText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    /** 渡すと、隠し文字の直前の絵文字をタップで開け閉めできるようにする。 */
+    hiddenTexts: HiddenTextReveal? = null,
 ) {
     val openCustomEmoji = LocalCustomEmojiNavigator.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val toggleHiddenText by rememberUpdatedState(hiddenTexts?.onToggle)
+    val hiddenTextsEnabled = hiddenTexts != null
+    val hiddenRuns = remember(text, hiddenTextsEnabled) {
+        if (hiddenTextsEnabled) findHiddenTextRuns(text) else emptyList()
+    }
+    val revealedHiddenTexts = hiddenTexts?.revealed.orEmpty()
+    val hiddenCarrierBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+    val revealedCarrierBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     // NIP-30: 画像にするのはイベントの emoji タグにある絵文字だけ。閲覧者の登録絵文字は使わない（決定事項 D1）。
     val emojiMap = customEmojis
     val density = LocalDensity.current
@@ -114,15 +129,25 @@ fun LinkedText(
         )
     }
 
-    val emojiSegments = remember(text, emojiMap) {
+    val emojiSegments = remember(text, emojiMap, hiddenRuns) {
         if (emojiMap.isEmpty()) return@remember emptyList()
         CustomEmojiCodeRegex.findAll(text)
             .mapNotNull { match ->
                 val shortcode = match.groupValues[1]
                 val imageUrl = emojiMap[shortcode] ?: return@mapNotNull null
-                EmojiSegment(match.range.first, match.range.last + 1, shortcode, imageUrl)
+                val end = match.range.last + 1
+                val hiddenIndex = hiddenRuns.indexOfFirst { it.start == end }.takeIf { it >= 0 }
+                EmojiSegment(match.range.first, end, shortcode, imageUrl, hiddenIndex)
             }
             .toList()
+    }
+    // カスタム絵文字が運ぶものは画像側で扱うので、ここでは文字の絵文字が運ぶものだけ。
+    val hiddenCarrierSegments = remember(hiddenRuns, emojiSegments) {
+        hiddenRuns.mapIndexedNotNull { index, run ->
+            val carrierStart = run.carrierStart ?: return@mapIndexedNotNull null
+            if (emojiSegments.any { it.hiddenIndex == index }) return@mapIndexedNotNull null
+            HiddenCarrierSegment(carrierStart, run.end, index)
+        }
     }
 
     // 画像の分からないコードは、絵文字リンクを有効にした表示でだけ設定画面への検索リンクにする。
@@ -138,12 +163,16 @@ fun LinkedText(
         .joinToString(separator = "|") { link ->
             profiles[link.pubkey]?.bestName?.takeIf { it.isNotBlank() }.orEmpty()
         }
-    val annotated = remember(text, links, emojiSegments, unregisteredEmojiSegments, profileLabelKey, linkColor, onProfileClick, onHashtagClick, groupLinkHandler, openCustomEmoji, uriHandler) {
+    val annotated = remember(
+        text, links, emojiSegments, unregisteredEmojiSegments, hiddenCarrierSegments, revealedHiddenTexts,
+        profileLabelKey, linkColor, onProfileClick, onHashtagClick, groupLinkHandler, openCustomEmoji, uriHandler,
+    ) {
         buildAnnotatedString {
             val allSegments: List<Segment> = (
                 links.map { Segment.Link(it) } +
                 emojiSegments.map { Segment.Emoji(it) } +
-                unregisteredEmojiSegments.map { Segment.UnregisteredEmoji(it) }
+                unregisteredEmojiSegments.map { Segment.UnregisteredEmoji(it) } +
+                hiddenCarrierSegments.map { Segment.HiddenCarrier(it) }
             ).sortedBy { it.start }
             var cursor = 0
             for (segment in allSegments) {
@@ -208,9 +237,25 @@ fun LinkedText(
                         }
                     }
                     is Segment.Emoji -> appendInlineContent(
-                        id = ":${segment.data.shortcode}:",
+                        id = segment.data.inlineContentId,
                         alternateText = ":${segment.data.shortcode}:",
                     )
+                    is Segment.HiddenCarrier -> {
+                        val index = segment.data.hiddenIndex
+                        pushLink(
+                            LinkAnnotation.Clickable(
+                                tag = "hidden-text:$index",
+                                styles = TextLinkStyles(
+                                    style = SpanStyle(
+                                        background = if (index in revealedHiddenTexts) revealedCarrierBackground else hiddenCarrierBackground,
+                                    ),
+                                ),
+                                linkInteractionListener = { toggleHiddenText?.invoke(index) },
+                            ),
+                        )
+                        append(text.substring(segment.start, segment.end))
+                        pop()
+                    }
                     is Segment.UnregisteredEmoji -> appendInlineContent(
                         id = unregisteredEmojiInlineContentId(segment.data.shortcode),
                         alternateText = ":${segment.data.shortcode}:",
@@ -231,11 +276,13 @@ fun LinkedText(
         style,
         enableCustomEmojiLinks,
         emojiDecodeSizePx,
+        revealedHiddenTexts,
     ) {
         buildMap {
-            emojiSegments.distinctBy { it.shortcode }.forEach { emoji ->
+            emojiSegments.distinctBy { it.inlineContentId }.forEach { emoji ->
+                val hiddenIndex = emoji.hiddenIndex
                 put(
-                    ":${emoji.shortcode}:",
+                    emoji.inlineContentId,
                     InlineTextContent(
                         Placeholder(
                             width = 1.2f.em,
@@ -250,9 +297,22 @@ fun LinkedText(
                             maxDecodeSizePx = emojiDecodeSizePx,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(
+                                    if (hiddenIndex != null) {
+                                        Modifier.background(
+                                            if (hiddenIndex in revealedHiddenTexts) revealedCarrierBackground else hiddenCarrierBackground,
+                                            RoundedCornerShape(4.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 .clipToBounds()
                                 .then(
-                                    if (enableCustomEmojiLinks) {
+                                    // 隠し文字を運ぶ絵文字は、絵文字の画面ではなく隠し文字を開く。
+                                    if (hiddenIndex != null) {
+                                        Modifier.clickable { toggleHiddenText?.invoke(hiddenIndex) }
+                                    } else if (enableCustomEmojiLinks) {
                                         Modifier.clickable {
                                             openCustomEmoji(CustomEmojiOpenRequest.of(emoji.shortcode, emoji.imageUrl))
                                         }
@@ -326,11 +386,24 @@ fun ProfileNameText(
     )
 }
 
+/** 開いている隠し文字（本文の中での順番）と、開け閉めする処理。 */
+class HiddenTextReveal(val revealed: Set<Int>, val onToggle: (Int) -> Unit)
+
 private data class EmojiSegment(
     val start: Int,
     val end: Int,
     val shortcode: String,
     val imageUrl: String,
+    /** すぐ後ろに隠し文字があるとき、その順番。 */
+    val hiddenIndex: Int? = null,
+) {
+    val inlineContentId: String get() = if (hiddenIndex == null) ":$shortcode:" else ":$shortcode:#hidden$hiddenIndex"
+}
+
+private data class HiddenCarrierSegment(
+    val start: Int,
+    val end: Int,
+    val hiddenIndex: Int,
 )
 
 private data class UnregisteredEmojiSegment(
@@ -352,6 +425,10 @@ private sealed class Segment {
         override val end get() = data.end
     }
     class UnregisteredEmoji(val data: UnregisteredEmojiSegment) : Segment() {
+        override val start get() = data.start
+        override val end get() = data.end
+    }
+    class HiddenCarrier(val data: HiddenCarrierSegment) : Segment() {
         override val start get() = data.start
         override val end get() = data.end
     }

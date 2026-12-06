@@ -45,6 +45,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +67,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import com.nostr.torinos.ui.components.dashedBorder
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -79,6 +90,7 @@ import kotlin.math.max
 import com.nostr.torinos.ui.components.avoidStaleAccessibilityFocus
 
 internal const val MAX_POST_CHARS = 800
+private const val HIDDEN_TEXT_NOTICE_MILLIS = 1_600L
 
 /**
  * 投稿本文の入力欄・使用中の絵文字タグ・添付画像・ツールバー(画像/絵文字/リレー)。
@@ -111,6 +123,21 @@ internal fun ColumnScope.ComposerBodyEditor(
     }
     val accountSession = LocalAccountSession.current
     var showCustomEmojiPicker by remember { mutableStateOf(false) }
+    // ないしょ話（隠し文字）を入れた直後に一瞬だけ出す。
+    var hiddenTextNoticeKey by remember { mutableIntStateOf(0) }
+    var showHiddenTextNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(hiddenTextNoticeKey) {
+        if (hiddenTextNoticeKey == 0) return@LaunchedEffect
+        showHiddenTextNotice = true
+        delay(HIDDEN_TEXT_NOTICE_MILLIS)
+        showHiddenTextNotice = false
+    }
+    // 本文の 🥟（隠し文字を運ぶ絵文字）をタップしたときに出す、その中身。
+    var hiddenTextPreview by remember { mutableStateOf<HiddenTextRun?>(null) }
+    val hiddenCarrierBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+    val hiddenCarrierTransformation = remember(hiddenCarrierBackground) {
+        hiddenCarrierHighlight(hiddenCarrierBackground)
+    }
     var showImageSourceMenu by remember { mutableStateOf(false) }
     var expandedImageData by remember { mutableStateOf<Any?>(null) }
     // 画像データ自体を保持せず、投稿・破棄・画像削除後は拡大表示の参照も外す。
@@ -126,8 +153,9 @@ internal fun ColumnScope.ComposerBodyEditor(
         }
     }
 
-    fun insertEmoji(option: ReactionOption) {
-        if (state.isFrozen || accountSession?.inputFrozen?.value == true) return
+    /** 入れられたら true。文字数の上限を超えるときは何もしない。 */
+    fun insertEmoji(option: ReactionOption, hiddenText: String = ""): Boolean {
+        if (state.isFrozen || accountSession?.inputFrozen?.value == true) return false
         val inserted = insertDraftEmoji(
             text = textValue.text,
             selectionStart = textValue.selection.start,
@@ -135,7 +163,8 @@ internal fun ColumnScope.ComposerBodyEditor(
             option = option,
             retained = state.customEmojis,
             maxLength = MAX_POST_CHARS,
-        ) ?: return
+            hiddenText = hiddenText,
+        ) ?: return false
         onCursorChange(inserted.cursor, inserted.cursor)
         textValue = TextFieldValue(
             text = inserted.text,
@@ -149,6 +178,9 @@ internal fun ColumnScope.ComposerBodyEditor(
             onTextChange(inserted.text)
         }
         showCustomEmojiPicker = false
+        if (hiddenText.isNotEmpty()) hiddenTextNoticeKey++
+        hiddenTextPreview = null
+        return true
     }
 
     BasicTextField(
@@ -157,6 +189,12 @@ internal fun ColumnScope.ComposerBodyEditor(
         onValueChange = {
             if (!state.isFrozen && accountSession?.inputFrozen?.value != true) {
             onCursorChange(it.selection.start, it.selection.end)
+            // 文字を変えずにカーソルだけ動いた（タップした）ときだけ、そこにある隠し文字を出す。打っている間は閉じる。
+            if (it.text != textValue.text) {
+                hiddenTextPreview = null
+            } else if (it.selection != textValue.selection) {
+                hiddenTextPreview = if (it.selection.collapsed) draftHiddenTextAt(it.text, it.selection.start) else null
+            }
             if (it.text.length <= MAX_POST_CHARS) {
                 textValue = it
                 onTextChange(it.text)
@@ -180,6 +218,7 @@ internal fun ColumnScope.ComposerBodyEditor(
             color = MaterialTheme.colorScheme.onSurface,
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        visualTransformation = hiddenCarrierTransformation,
         maxLines = Int.MAX_VALUE,
         decorationBox = { innerTextField ->
             Box(
@@ -198,6 +237,14 @@ internal fun ColumnScope.ComposerBodyEditor(
             }
         },
     )
+
+    hiddenTextPreview?.let { run ->
+        HiddenTextPreview(
+            carrier = textValue.text.substring(run.carrierStart ?: run.start, run.start),
+            message = run.message,
+            onDismiss = { hiddenTextPreview = null },
+        )
+    }
 
     if (state.customEmojis.isNotEmpty()) {
         Text(
@@ -274,6 +321,14 @@ internal fun ColumnScope.ComposerBodyEditor(
         )
     }
     extraMessages()
+    AnimatedVisibility(visible = showHiddenTextNotice, enter = fadeIn(), exit = fadeOut()) {
+        Text(
+            text = "こっそり仕込みました🥟",
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -403,8 +458,9 @@ internal fun ColumnScope.ComposerBodyEditor(
     if (showCustomEmojiPicker) {
         StandardEmojiPickerSheet(
             onDismiss = { showCustomEmojiPicker = false },
-            onSelect = ::insertEmoji,
+            onSelect = { insertEmoji(it) },
             onOpenCustomEmojiSettings = onOpenCustomEmojiSettings,
+            onSelectWithHiddenText = ::insertEmoji,
             // 下書きを守って開けない入力欄（チャンネル作成など）では出さない。
             showEmojiSetsButton = onOpenCustomEmojiSettings != null,
         )
@@ -423,6 +479,44 @@ internal fun ColumnScope.ComposerBodyEditor(
                 expandedImageId = null
             },
         )
+    }
+}
+
+/** 本文で隠し文字を運ぶ絵文字に薄い背景を付けて、タップできると分かるようにする。文字の位置は変えない。 */
+private fun hiddenCarrierHighlight(background: Color) = VisualTransformation { text ->
+    val runs = draftHiddenTextRuns(text.text)
+    if (runs.isEmpty()) return@VisualTransformation TransformedText(text, OffsetMapping.Identity)
+    val highlighted = buildAnnotatedString {
+        append(text)
+        runs.forEach { run -> addStyle(SpanStyle(background = background), run.carrierStart!!, run.start) }
+    }
+    TransformedText(highlighted, OffsetMapping.Identity)
+}
+
+/** 本文の 🥟 をタップしたときに入力欄の下に出す、隠し文字の中身。 */
+@Composable
+private fun HiddenTextPreview(carrier: String, message: String, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .dashedBorder(MaterialTheme.colorScheme.outline)
+            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Text(
+                text = "$carrier のないしょ話",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(text = message, style = MaterialTheme.typography.bodyMedium)
+        }
+        IconButton(onClick = onDismiss) {
+            Icon(Icons.Default.Close, contentDescription = "ないしょ話のプレビューを閉じる", modifier = Modifier.size(18.dp))
+        }
     }
 }
 

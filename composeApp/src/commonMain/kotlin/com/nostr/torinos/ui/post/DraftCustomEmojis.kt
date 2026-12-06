@@ -3,6 +3,7 @@ package com.nostr.torinos.ui.post
 import com.nostr.torinos.emoji.CustomEmoji
 import com.nostr.torinos.emoji.customEmojiTagsForContent
 import com.nostr.torinos.model.ReactionOption
+import com.nostr.torinos.model.encodeHiddenText
 
 /** Resolve newly typed codes once; retain the draft's URLs for existing codes. */
 internal fun resolveDraftEmojis(
@@ -53,11 +54,13 @@ internal fun insertDraftEmoji(
     option: ReactionOption,
     retained: List<CustomEmoji>,
     maxLength: Int = Int.MAX_VALUE,
+    /** 絵文字のすぐ後ろに埋め込む隠し文字。空なら付けない。 */
+    hiddenText: String = "",
 ): DraftEmojiInsertion? {
     val customEmoji = (option as? ReactionOption.Custom)?.let {
         uniqueDraftEmoji(CustomEmoji(it.shortcode, it.imageUrl), retained, text)
     }
-    val insertion = customEmoji?.let { ":${it.shortcode}:" } ?: option.eventContent
+    val insertion = (customEmoji?.let { ":${it.shortcode}:" } ?: option.eventContent) + encodeHiddenText(hiddenText)
     val start = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
     val end = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
     val newText = text.replaceRange(start, end, insertion)

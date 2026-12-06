@@ -153,7 +153,6 @@ internal fun QuotePreview(
                     onHashtagClick = null,
                 )
             }
-            HiddenTextContent(text = event.content)
             if (parsedContent.imageUrls.isNotEmpty()) {
                 if (showImagePreview || imagePreviewRevealed) {
                     ImagePreviewGrid(
@@ -194,8 +193,14 @@ internal fun CollapsibleNoteText(
     var hasHiddenLines by remember(text) { mutableStateOf(false) }
     // 画像にするのはイベントのタグにある絵文字だけなので、1文字として数えるのもそれだけ。
     val customEmojiShortcodes = customEmojis.keys
-    val collapsedTextLength = remember(text, customEmojiShortcodes) {
-        countTextWithCustomEmojis(text, customEmojiShortcodes)
+    val hiddenRuns = remember(text) { findHiddenTextRuns(text) }
+    var revealedHiddenTexts by remember(text) { mutableStateOf(emptySet<Int>()) }
+    val toggleHiddenText: (Int) -> Unit = { index ->
+        revealedHiddenTexts = if (index in revealedHiddenTexts) revealedHiddenTexts - index else revealedHiddenTexts + index
+    }
+    // 見えない隠し文字は、折りたたむかどうかの文字数に入れない。
+    val collapsedTextLength = remember(text, customEmojiShortcodes, hiddenRuns) {
+        countTextWithCustomEmojis(text, customEmojiShortcodes) - hiddenRuns.sumOf { it.end - it.start }
     }
     val exceedsCharacterLimit = collapsedTextLength > CollapsedTextCharacterLimit
     val displayedText = if (!expanded && exceedsCharacterLimit) {
@@ -217,6 +222,7 @@ internal fun CollapsibleNoteText(
         profiles = profiles,
         onHashtagClick = onHashtagClick,
         enableCustomEmojiLinks = true,
+        hiddenTexts = HiddenTextReveal(revealedHiddenTexts, toggleHiddenText),
         maxLines = if (expanded) Int.MAX_VALUE else CollapsedTextMaxVisibleLines,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { result ->
@@ -230,6 +236,9 @@ internal fun CollapsibleNoteText(
             label = if (expanded) "閉じる" else "もっと見る",
             onClick = { expanded = !expanded },
         )
+    }
+    if (hiddenRuns.isNotEmpty()) {
+        HiddenTextContent(text, revealedHiddenTexts, toggleHiddenText, customEmojis)
     }
 }
 
