@@ -135,6 +135,11 @@ kotlin {
         val iosSimulatorArm64Test by getting
         iosArm64Test.dependsOn(iosTest)
         iosSimulatorArm64Test.dependsOn(iosTest)
+        // Compose の画面部品の操作を確かめるテスト（ヘッダーのアバターの長押しなど）。iOS シミュレータで動かす。
+        iosTest.dependencies {
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)

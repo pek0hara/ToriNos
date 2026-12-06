@@ -921,6 +921,10 @@ internal fun AppSessionCoordinator(
             DrawerBackHandler(onBack = drawerCoordinator::handleSystemBack)
         }
 
+        // 渡す関数はアカウントが変わるまで作り直さない（変わるたびに、ヘッダーを表示している画面が全部作り直されるため）。
+        // showAccountSwitcher はアカウントごとに作り直すので、同じ鍵で覚え直す（古い状態へ書き込まないように）。
+        val openAccountSwitcher: () -> Unit = remember(ownPubkey) { { showAccountSwitcher = true } }
+
         if (showAccountSwitcher) {
             AccountSwitcherSheet(
                 ownPubkey = ownPubkey,
@@ -1582,6 +1586,8 @@ internal fun AppSessionCoordinator(
                 // タップが届くため、戻るの直後に同じ位置を押すと2回戻ってスタックが空になり、真っ白になる。
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.nostr.torinos.ui.components.LocalGroupLinkHandler provides groupLinkHandler,
+                    // 各タブのヘッダーのアバターを長押ししたら、プロフィールを経ずにアカウント切り替えシートを開く。
+                    com.nostr.torinos.ui.components.LocalOpenAccountSwitcher provides openAccountSwitcher,
                 ) {
                 AppNavigationGraph(
                     navController = nav,

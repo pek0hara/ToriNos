@@ -271,7 +271,7 @@ fun ChatTabScreen(
                 AppTopBar(
                     navigationIcon = {
                         if (ownPubkey != null) {
-                            IconButton(onClick = onOpenProfile) {
+                            com.nostr.torinos.ui.components.HeaderAccountButton(onClick = onOpenProfile) {
                                 ChatAvatar(pubkey = ownPubkey, name = ownProfile?.bestName, pictureUrl = ownProfile?.picture, size = 32)
                             }
                         } else {

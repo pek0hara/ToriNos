@@ -153,7 +153,7 @@ fun JournalScreen(
                             )
                         }
                     } else if (ownPubkey != null) {
-                        IconButton(onClick = { onUserClick(ownPubkey) }) {
+                        com.nostr.torinos.ui.components.HeaderAccountButton(onClick = { onUserClick(ownPubkey) }) {
                             AvatarCircle(
                                 pubkey = ownPubkey,
                                 name = ownProfile?.bestName,

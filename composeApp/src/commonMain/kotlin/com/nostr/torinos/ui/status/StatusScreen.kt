@@ -152,7 +152,7 @@ fun StatusScreen(
                                 )
                             }
                         } else if (ownPubkey != null) {
-                            IconButton(onClick = onOpenProfile) {
+                            com.nostr.torinos.ui.components.HeaderAccountButton(onClick = onOpenProfile) {
                                 AvatarCircle(
                                     pubkey = ownPubkey,
                                     name = ownProfile?.bestName,
