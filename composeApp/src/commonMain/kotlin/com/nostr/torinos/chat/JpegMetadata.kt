@@ -8,9 +8,11 @@ package com.nostr.torinos.chat
  * P3 の画像(スクリーンショットなど)には ICC プロファイルも必ず入れるので、送る前に外す。
  * ICC を外すと P3 の色は sRGB として表示され、わずかに色味が変わることがある。
  *
+ * [keepIcc] が true なら ICC プロファイル(APP2 の `ICC_PROFILE`)は残す。色味を変えたくない、Buzz 以外への送信で使う。
+ *
  * JPEG として読めないとき(途中で切れているなど)は null を返す。
  */
-fun stripJpegMetadata(bytes: ByteArray): ByteArray? {
+fun stripJpegMetadata(bytes: ByteArray, keepIcc: Boolean = false): ByteArray? {
     fun u(i: Int) = bytes[i].toInt() and 0xFF
     if (bytes.size < 4 || u(0) != 0xFF || u(1) != 0xD8) return null
     val out = ByteArray(bytes.size)
@@ -43,6 +45,7 @@ fun stripJpegMetadata(bytes: ByteArray): ByteArray? {
         val keep = when (marker) {
             0xE0 -> isCanonicalJfif(bytes.copyOfRange(i + 2, end))
             0xEE -> length - 2 == 12 && bytes.copyOfRange(i + 2, i + 7).decodeToString() == "Adobe"
+            0xE2 -> keepIcc && length - 2 >= 12 && bytes.copyOfRange(i + 2, i + 14).decodeToString() == "ICC_PROFILE\u0000"
             in 0xE1..0xEF, 0xFE -> false
             else -> true
         }

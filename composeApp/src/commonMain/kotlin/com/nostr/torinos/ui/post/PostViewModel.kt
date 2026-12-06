@@ -767,15 +767,18 @@ internal fun nextMemoUpdatedAt(now: Long, previousUpdatedAt: Long?): Long =
 internal fun contentWarningTags(enabled: Boolean): List<List<String>> =
     if (enabled) listOf(listOf("content-warning")) else emptyList()
 
+/** 送る時点で終わっているミラーの URL は `fallback` に入れる。終わっていないミラーは待たない。 */
 internal fun imetaTagsForAttachments(
     content: String,
     attachments: List<ImageAttachment>,
+    mirrors: com.nostr.torinos.network.MediaMirrorRegistry = com.nostr.torinos.network.MediaMirrorRegistry.shared,
 ): List<List<String>> = attachments
     .mapNotNull { attachment ->
         val url = attachment.uploadedUrl ?: return@mapNotNull null
         if (!content.contains(url)) return@mapNotNull null
         attachment.mediaMetadata
             ?.takeIf { it.url == url }
+            ?.let(mirrors::withCompleted)
             ?.toImetaTag()
             ?.takeIf { it.size > 2 }
     }

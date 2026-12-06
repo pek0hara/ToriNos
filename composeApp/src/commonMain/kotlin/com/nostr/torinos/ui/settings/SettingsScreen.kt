@@ -103,6 +103,7 @@ fun SettingsScreen(
     val timelineReplyKind by DisplayPreferencesStore.timelineReplyKind.collectAsState()
     // プロフィールの詳細は署名できるアカウントのときだけ出す。
     val hasAccountSession = com.nostr.torinos.account.LocalAccountSession.current != null
+    val uploadSession = com.nostr.torinos.account.LocalAccountSession.current
 
     LaunchedEffect(accountViewModel) {
         accountViewModel?.secretKeyEvent?.collect { nsec = it }
@@ -193,6 +194,12 @@ fun SettingsScreen(
                     onNgWordClick = onNgWordClick,
                 )
                 HorizontalDivider()
+            }
+            if (uploadSession != null) {
+                item(key = "upload-servers-${uploadSession.pubkey}") {
+                    UploadServerSettingsSection(session = uploadSession)
+                    HorizontalDivider()
+                }
             }
             if (hasAccountSession) {
                 item {
