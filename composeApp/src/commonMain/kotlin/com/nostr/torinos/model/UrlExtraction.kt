@@ -164,8 +164,9 @@ internal fun findRawEndForCustomEmojiLength(
     return (cursor + (maxLength - count)).coerceAtMost(text.length)
 }
 
+// `…` は折りたたんだ本文の末尾に付ける記号（[truncateTextPreservingWebUrls]）。URL に含めると開く先が変わる。
 private fun String.trimUrlBoundary(): String =
-    trimEnd('.', ',', ';', ':', ')', ']', '}', '>', '"', '\'')
+    trimEnd('.', ',', ';', ':', ')', ']', '}', '>', '"', '\'', '…')
 
 private fun String.trimSpotifySearchBoundary(): String =
     trimEnd('.', ',', ';', ')', ']', '}', '>', '"', '\'')

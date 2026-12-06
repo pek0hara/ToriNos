@@ -105,4 +105,13 @@ class UrlExtractionTest {
         val truncated = truncateTextPreservingWebUrlsAndCustomEmojis(text, maxLength = 20, customEmojiShortcodes = emptySet())
         assertEquals("参加してね nostr:$naddr…", truncated)
     }
+
+    @Test
+    fun collapsedTextLinkDoesNotIncludeEllipsis() {
+        val url = "https://bitchat.free/invite?v=1&n=%E3%81%9F&k=" + "A".repeat(200)
+        val collapsed = truncateTextPreservingWebUrlsAndCustomEmojis(url, 140, emptySet())
+
+        assertEquals("$url…", collapsed)
+        assertEquals(listOf(url), extractClickableUriMatches(collapsed).map { it.uri })
+    }
 }
