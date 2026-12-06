@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.settings
 
+import com.nostr.torinos.model.TimelineReplyKind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -99,6 +100,7 @@ fun SettingsScreen(
     val useFooterComposer by DisplayPreferencesStore.useFooterComposer.collectAsState()
     val fontScale by DisplayPreferencesStore.fontScale.collectAsState()
     val footerConfig by DisplayPreferencesStore.footerConfig.collectAsState()
+    val timelineReplyKind by DisplayPreferencesStore.timelineReplyKind.collectAsState()
     // プロフィールの詳細は署名できるアカウントのときだけ出す。
     val hasAccountSession = com.nostr.torinos.account.LocalAccountSession.current != null
 
@@ -166,6 +168,12 @@ fun SettingsScreen(
                     onFontScaleChange = DisplayPreferencesStore::setFontScale,
                     useFooterComposer = useFooterComposer,
                     onUseFooterComposerChange = DisplayPreferencesStore::setUseFooterComposer,
+                    replyAsComment = timelineReplyKind == TimelineReplyKind.Comment,
+                    onReplyAsCommentChange = { asComment ->
+                        DisplayPreferencesStore.setTimelineReplyKind(
+                            if (asComment) TimelineReplyKind.Comment else TimelineReplyKind.Note,
+                        )
+                    },
                 )
                 HorizontalDivider()
             }
@@ -721,6 +729,8 @@ private fun DisplaySection(
     onFontScaleChange: (AppFontScale) -> Unit,
     useFooterComposer: Boolean,
     onUseFooterComposerChange: (Boolean) -> Unit,
+    replyAsComment: Boolean,
+    onReplyAsCommentChange: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -752,6 +762,13 @@ private fun DisplaySection(
             description = "＋を押したとき、全画面ではなく画面下に入力欄を開きます",
             checked = useFooterComposer,
             onCheckedChange = onUseFooterComposerChange,
+        )
+        // kind 1111 を読まないクライアントでは返信が見えなくなるので、既定はオフ（kind 1）にしている。
+        DisplayToggleRow(
+            label = "返信を kind 1111 で送る",
+            description = "オフのときは kind 1 で返信します。kind 1111 に対応していないクライアントでは、返信が表示されません",
+            checked = replyAsComment,
+            onCheckedChange = onReplyAsCommentChange,
         )
     }
 }

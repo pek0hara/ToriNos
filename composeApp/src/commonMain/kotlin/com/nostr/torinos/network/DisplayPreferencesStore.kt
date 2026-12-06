@@ -2,6 +2,7 @@ package com.nostr.torinos.network
 
 import com.nostr.torinos.FooterConfig
 import com.nostr.torinos.FooterItem
+import com.nostr.torinos.model.TimelineReplyKind
 import com.nostr.torinos.ui.theme.AppFontScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ object DisplayPreferencesStore {
     private const val FontScaleKey = "display_pref_font_scale_v1"
     private const val FooterItemsKey = "display_pref_footer_items_v1"
     private const val LastOpenedTabKey = "display_pref_last_opened_tab_v1"
+    private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
     private const val defaultUseFooterComposer = false
@@ -54,6 +56,10 @@ object DisplayPreferencesStore {
     internal val footerConfigLoaded: StateFlow<Boolean> = _footerConfigLoaded.asStateFlow()
 
     /** 最後に開いていたフッターのタブ。次の起動でこのタブを開く（Web 版は URL で決まるので使わない）。 */
+    /** kind 1 のノートへの返信を kind 1 で出すか kind 1111 で出すか。 */
+    private val _timelineReplyKind = MutableStateFlow(TimelineReplyKind.Default)
+    val timelineReplyKind: StateFlow<TimelineReplyKind> = _timelineReplyKind.asStateFlow()
+
     private val _lastOpenedTab = MutableStateFlow<FooterItem?>(null)
     internal val lastOpenedTab: StateFlow<FooterItem?> = _lastOpenedTab.asStateFlow()
 
@@ -77,6 +83,7 @@ object DisplayPreferencesStore {
             _fontScale.value = AppFontScale.fromStorage(LocalSettingsStorage.getString(FontScaleKey))
             _footerConfig.value = FooterConfig.parse(LocalSettingsStorage.getString(FooterItemsKey))
             _lastOpenedTab.value = LocalSettingsStorage.getString(LastOpenedTabKey)?.let(FooterItem::fromStorageId)
+            _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
             _footerConfigLoaded.value = true
         }
     }
@@ -106,6 +113,11 @@ object DisplayPreferencesStore {
         _lastOpenedTab.value = value
         // 保存は並行して走るので、渡された値ではなくその時点の最新を書く（順序が入れ替わっても古い値で上書きしない）。
         scope.launch { _lastOpenedTab.value?.let { LocalSettingsStorage.putString(LastOpenedTabKey, it.storageId) } }
+    }
+
+    fun setTimelineReplyKind(value: TimelineReplyKind) {
+        _timelineReplyKind.value = value
+        scope.launch { LocalSettingsStorage.putString(TimelineReplyKindKey, value.storageValue) }
     }
 
     fun setShowXPreviews(value: Boolean) {

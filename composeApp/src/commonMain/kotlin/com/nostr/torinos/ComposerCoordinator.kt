@@ -6,7 +6,10 @@ import androidx.compose.runtime.setValue
 import com.nostr.torinos.model.NoteContext
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.ReplyTarget
+import com.nostr.torinos.model.TimelineReplyKind
 import com.nostr.torinos.model.toReplyTarget
+import com.nostr.torinos.model.withTimelineReplyKind
+import com.nostr.torinos.network.DisplayPreferencesStore
 import com.nostr.torinos.ui.channel.ComposerRelayContext
 import com.nostr.torinos.ui.post.PostMemoData
 import com.nostr.torinos.ui.post.PostSheetInitialState
@@ -62,6 +65,8 @@ internal class PendingComposerRequestHolder {
 /** 投稿、返信、引用にまたがる一時状態の唯一の所有者。 */
 internal class ComposerCoordinator(
     val pendingRequests: PendingComposerRequestHolder = PendingComposerRequestHolder(),
+    /** kind 1 のノートへの返信の kind。返信を始めるときに読む。 */
+    private val timelineReplyKind: () -> TimelineReplyKind = { DisplayPreferencesStore.timelineReplyKind.value },
 ) {
     var presentation by mutableStateOf(ComposerPresentation.Hidden)
         private set
@@ -175,7 +180,7 @@ internal class ComposerCoordinator(
         quoteToPubkey = null
         quoteToPreview = null
         quoteToArticle = null
-        replyTarget = target
+        replyTarget = target.withTimelineReplyKind(timelineReplyKind())
         replyToPreview = preview
         replyNoteContext = noteContext
     }

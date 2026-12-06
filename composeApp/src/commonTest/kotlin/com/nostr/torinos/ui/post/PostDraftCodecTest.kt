@@ -77,6 +77,30 @@ class PostDraftCodecTest {
         assertTrue(reply.tags().none { it.firstOrNull() == "E" })
     }
 
+    @Test fun kind1ReplyDraftRoundTripsAsKind1() {
+        val memo = PostMemoPayload(text = "reply", replyToId = "parent", replyToPubkey = "parent-author", noteKind = 1,
+            replyRootId = "root", replyRootKind = 1, replyRootPubkey = "root-author", replyParentKind = 1, updatedAt = 100)
+        val encoded = encodePostDraft(memo, "owner")
+        val json = memoJson.parseToJsonElement(encoded).jsonObject
+        assertEquals(1, json["kind"]!!.jsonPrimitive.int)
+        assertEquals(memo, decodePostDraft(encoded, wrapper("1")))
+        val reply = assertNotNull(memo.toPostMemoData().restoreReplyTarget(NoteContext.Timeline))
+        assertEquals(1, reply.eventKind)
+        assertTrue(listOf("e", "parent", "", "reply", "parent-author") in reply.tags())
+
+        val external = PostDraftEvent("owner", 100, 1, reply.tags(), "reply")
+        val restored = assertNotNull(decodePostDraft(memoJson.encodeToString(external), wrapper("1")))
+        assertEquals(reply.tags(), restored.toPostMemoData().restoreReplyTarget(NoteContext.Timeline)?.tags())
+    }
+
+    @Test fun kind1111ReplyDraftStaysKind1111() {
+        val memo = PostMemoPayload(text = "reply", replyToId = "parent", replyToPubkey = "parent-author",
+            noteKind = COMMENT_EVENT_KIND, replyRootId = "root", replyRootKind = 1, replyRootPubkey = "root-author",
+            replyParentKind = 1, updatedAt = 100)
+        assertEquals(COMMENT_EVENT_KIND, memo.toPostMemoData().restoreReplyTarget(NoteContext.Timeline)?.eventKind)
+        assertEquals(memo, decodePostDraft(encodePostDraft(memo, "owner"), wrapper("1111")))
+    }
+
     @Test fun inconsistentExtensionFallsBackToCanonicalContent() {
         val encoded = encodePostDraft(PostMemoPayload(text = "hello", updatedAt = 100), "owner")
         val altered = JsonObject(memoJson.parseToJsonElement(encoded).jsonObject + ("content" to JsonPrimitive("canonical")))

@@ -242,7 +242,9 @@ internal fun PostMemoData.restoreReplyTarget(noteContext: NoteContext): ReplyTar
                 if (parent.kind != 1) return null
                 parent
             }
-            ReplyTarget.Timeline(root = root, parent = parent)
+            // 保存時の kind を守る。設定を後から変えても、下書きは保存したときの形で出す。
+            val replyKind = if (noteKind == 1) TimelineReplyKind.Note else TimelineReplyKind.Comment
+            ReplyTarget.Timeline(root = root, parent = parent, replyKind = replyKind)
         }
     }
 }

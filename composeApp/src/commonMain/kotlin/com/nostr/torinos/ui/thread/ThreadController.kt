@@ -29,6 +29,9 @@ import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.NoteContext
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
+import com.nostr.torinos.model.TimelineReplyKind
+import com.nostr.torinos.model.withTimelineReplyKind
+import com.nostr.torinos.network.DisplayPreferencesStore
 import com.nostr.torinos.model.CustomReaction
 import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.model.UnicodeReaction
@@ -65,6 +68,8 @@ internal class ThreadController(
     private val autoStart: Boolean = true,
     /** 付随情報のイベント集合。フィードと共有する。 */
     private val engagementStore: EngagementStore = EngagementStore.shared,
+    /** kind 1 のノートへの返信の kind。送るときに読む。 */
+    private val timelineReplyKind: () -> TimelineReplyKind = { DisplayPreferencesStore.timelineReplyKind.value },
 ) {
     private val safeCoroutineLauncher = SafeCoroutineLauncher(scope, "ThreadController")
     private fun launch(block: suspend CoroutineScope.() -> Unit): Job =
@@ -245,7 +250,7 @@ internal class ThreadController(
         if (text.isBlank()) return
         _state.value = _state.value.copy(isReplying = true, replyError = null)
         launch {
-            val target = resolveReplyTarget(root, noteContext) ?: run {
+            val target = resolveReplyTarget(root, noteContext)?.withTimelineReplyKind(timelineReplyKind()) ?: run {
                 _state.value = _state.value.copy(
                     isReplying = false,
                     replyError = "返信元のスレッド情報を取得できませんでした",

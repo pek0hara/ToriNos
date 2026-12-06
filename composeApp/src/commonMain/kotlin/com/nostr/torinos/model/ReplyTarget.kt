@@ -15,13 +15,35 @@ sealed interface ReplyTarget {
     val eventKind: Int
     fun tags(): List<List<String>>
 
+    /**
+     * 通常タイムラインの返信。kind 1 のノートへの返信は [replyKind] に従って kind 1（NIP-10）か kind 1111（NIP-22）で出す。
+     * 記事などへのコメントや kind 1111 への返信は、選択にかかわらず kind 1111 にする。
+     */
     data class Timeline(
         val root: ReplyEventReference,
         override val parent: ReplyEventReference,
+        val replyKind: TimelineReplyKind = TimelineReplyKind.Comment,
     ) : ReplyTarget {
-        override val eventKind: Int = COMMENT_EVENT_KIND
+        private val asNote: Boolean
+            get() = replyKind == TimelineReplyKind.Note &&
+                root.kind == 1 && parent.kind == 1 &&
+                root.address == null && parent.address == null &&
+                root.id.isNotBlank()
 
-        override fun tags(): List<List<String>> = buildList {
+        override val eventKind: Int get() = if (asNote) 1 else COMMENT_EVENT_KIND
+
+        override fun tags(): List<List<String>> = if (asNote) noteTags() else commentTags()
+
+        /** NIP-10 の印付き e タグ。返信先の作者を先に、スレッドの作者を後に p タグへ入れる。 */
+        private fun noteTags(): List<List<String>> = buildList {
+            add(markedEventTag(root, "root"))
+            if (parent.id != root.id) add(markedEventTag(parent, "reply"))
+            listOf(parent, root).map { it.pubkey }.filter { it.isNotBlank() }.distinct().forEach { pubkey ->
+                add(listOf("p", pubkey))
+            }
+        }
+
+        private fun commentTags(): List<List<String>> = buildList {
             root.address?.let { add(addressTag("A", it, root)) }
             if (root.id.isNotBlank()) add(eventTag("E", root))
             else require(root.address != null) { "返信のルートにはIDまたはaddressが必要です" }
@@ -161,6 +183,29 @@ internal fun NostrEvent.timelineRootHint(): ReplyRootHint? = when (kind) {
     }
     else -> null
 }
+
+/** kind 1 のノートへの返信をどちらの kind で出すか。既定は多くのクライアントで見える kind 1。 */
+enum class TimelineReplyKind(val storageValue: String) {
+    /** kind 1（NIP-10）。 */
+    Note("kind1"),
+
+    /** kind 1111（NIP-22）。 */
+    Comment("kind1111"),
+    ;
+
+    companion object {
+        val Default = Note
+
+        fun fromStorage(value: String?): TimelineReplyKind = entries.firstOrNull { it.storageValue == value } ?: Default
+    }
+}
+
+/** 通常タイムラインの返信なら [kind] を選ぶ。チャンネルの返信はそのまま。 */
+fun ReplyTarget.withTimelineReplyKind(kind: TimelineReplyKind): ReplyTarget =
+    if (this is ReplyTarget.Timeline) copy(replyKind = kind) else this
+
+private fun markedEventTag(reference: ReplyEventReference, marker: String): List<String> =
+    listOf("e", reference.id, reference.relayUrl.orEmpty(), marker, reference.pubkey)
 
 private fun addressTag(name: String, address: String, reference: ReplyEventReference): List<String> =
     listOf(name, address, reference.relayUrl.orEmpty())
