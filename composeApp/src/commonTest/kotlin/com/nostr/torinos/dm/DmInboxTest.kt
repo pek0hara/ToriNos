@@ -46,12 +46,15 @@ class DmInboxTest {
         /** 遅いリレー（認証待ちなど）の分。[gate] が開くまで届かない。gift wrap の取得だけに当てる。 */
         val lateEvents = mutableListOf<NostrEvent>()
         var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+        /** kind 10050 の取得を止めておく（遅いリレーの答え待ち）。 */
+        var lookupGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
         override suspend fun fetch(
             relays: Set<String>,
             filters: List<NostrFilter>,
             onEvent: suspend (NostrEvent) -> Unit,
         ): List<NostrEvent> {
             calls += relays to filters
+            if (filters.any { DM_RELAY_LIST_KIND in it.kinds.orEmpty() }) lookupGate?.await()
             val now = events.filter { event -> filters.any { it.matches(event) } }
             now.forEach { onEvent(it) }
             val isWrapFetch = filters.any { GIFT_WRAP_KIND in it.kinds.orEmpty() }
@@ -75,9 +78,19 @@ class DmInboxTest {
         val sent = mutableListOf<Pair<NostrEvent, Set<String>>>()
         /** 受理しないリレー。 */
         val down = mutableSetOf<String>()
-        override suspend fun publish(event: NostrEvent, relays: Set<String>): Set<String> {
+        /** 答えの遅いリレー（タイムアウト待ちなど）。[slowGate] が開くまで答えない。 */
+        val slow = mutableSetOf<String>()
+        val slowGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        override suspend fun publish(event: NostrEvent, relays: Set<String>, onAccepted: (String) -> Unit) {
             sent += event to relays
-            return relays - down
+            kotlinx.coroutines.coroutineScope {
+                relays.forEach { relay ->
+                    launch {
+                        if (relay in slow) slowGate.await()
+                        if (relay !in down) onAccepted(relay)
+                    }
+                }
+            }
         }
     }
 
@@ -414,5 +427,148 @@ class DmInboxTest {
         f.inbox.refresh()
         // 1件に2回の復号（gift wrap と seal）だけ。
         assertEquals(2, f.signer.decrypts)
+    }
+
+    @Test
+    fun sentAsSoonAsOnePeerRelayAcceptsWithoutWaitingForSlowRelays() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example", "wss://my-dead.example")
+        f.fetcher.events += peerRelayList(bobKey, "wss://bob-dm.example", "wss://bob-dead.example")
+        f.inbox.refresh()
+        // 相手の遅いリレーと、自分宛ての写しの遅いリレーが答えないまま。
+        f.publisher.slow += setOf("wss://bob-dead.example", "wss://my-dead.example")
+
+        val result = f.inbox.send(listOf(bob.pubkey), "hi")
+        val sent = assertIs<DmSendResult.Sent>(result)
+        assertEquals(DmSendStatus.Sent, f.inbox.sendStatus.value[sent.rumorId])
+        assertFalse(f.publisher.slowGate.isCompleted)
+
+        // 残りのリレーにも送り続けていて、答えが来ても状態は送信済みのまま。
+        f.publisher.slowGate.complete(Unit)
+        runCurrent()
+        assertEquals(DmSendStatus.Sent, f.inbox.sendStatus.value[sent.rumorId])
+    }
+
+    @Test
+    fun noteToSelfIsSentAsSoonAsOneOwnRelayAccepts() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example", "wss://my-dead.example")
+        f.inbox.refresh()
+        f.publisher.slow += "wss://my-dead.example"
+        assertIs<DmSendResult.Sent>(f.inbox.send(listOf(me), "memo"))
+        assertFalse(f.publisher.slowGate.isCompleted)
+    }
+
+    @Test
+    fun failsOnlyAfterEveryPeerRelayHasAnswered() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.fetcher.events += peerRelayList(bobKey, "wss://bob-dm.example", "wss://bob-slow.example")
+        f.inbox.refresh()
+        f.publisher.down += setOf("wss://bob-dm.example", "wss://bob-slow.example")
+        f.publisher.slow += "wss://bob-slow.example"
+
+        var result: DmSendResult? = null
+        launch { result = f.inbox.send(listOf(bob.pubkey), "hi") }
+        runCurrent()
+        // 断ったリレーが1つあっても、まだ答えていないリレーがあれば送信中のまま。
+        assertEquals(null, result)
+        assertEquals(DmSendStatus.Sending, f.inbox.sendStatus.value.values.single())
+
+        f.publisher.slowGate.complete(Unit)
+        runCurrent()
+        assertIs<DmSendResult.Failed>(result)
+        assertIs<DmSendStatus.Failed>(f.inbox.sendStatus.value.values.single())
+    }
+
+    @Test
+    fun deliveryContinuesWhenTheCallerIsCancelled() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.fetcher.events += peerRelayList(bobKey, "wss://bob-slow.example")
+        f.inbox.refresh()
+        f.publisher.slow += "wss://bob-slow.example"
+
+        // 会話画面のスコープ。送信中に画面を閉じると取り消される。
+        val screen = launch { f.inbox.send(listOf(bob.pubkey), "hi") }
+        runCurrent()
+        screen.cancel()
+        runCurrent()
+        assertEquals(DmSendStatus.Sending, f.inbox.sendStatus.value.values.single())
+
+        f.publisher.slowGate.complete(Unit)
+        runCurrent()
+        assertEquals(DmSendStatus.Sent, f.inbox.sendStatus.value.values.single())
+    }
+
+    @Test
+    fun onQueuedIsCalledWhenTheMessageIsShownBeforeDelivery() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.fetcher.events += peerRelayList(bobKey, "wss://bob-slow.example")
+        f.inbox.refresh()
+        f.publisher.slow += "wss://bob-slow.example"
+
+        var queued = false
+        val job = launch { f.inbox.send(listOf(bob.pubkey), "hi", onQueued = { queued = true }) }
+        runCurrent()
+        assertTrue(queued)
+        assertEquals("hi", f.inbox.state.value.lists.conversations.single().last.content)
+        f.publisher.slowGate.complete(Unit)
+        job.join()
+    }
+
+    @Test
+    fun onQueuedIsNotCalledWhenNothingIsSent() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.inbox.refresh()
+        var queued = false
+        f.inbox.send(listOf(bob.pubkey), "hi", onQueued = { queued = true })
+        assertFalse(queued)
+    }
+
+    @Test
+    fun preparingSurvivesLeavingTheScreenAndTheSendCompletes() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.fetcher.events += peerRelayList(bobKey, "wss://bob-dm.example")
+        f.inbox.refresh()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        f.fetcher.lookupGate = gate
+        val key = dmConversationKey(setOf(bob.pubkey))
+
+        val screen = launch { f.inbox.send(listOf(bob.pubkey), "hi") }
+        runCurrent()
+        assertEquals(setOf(key), f.inbox.preparing.value)
+        // 相手の kind 10050 を待っている間に画面を閉じる。開き直した画面でも、まだ送信の準備中と分かる。
+        screen.cancel()
+        runCurrent()
+        assertEquals(setOf(key), f.inbox.preparing.value)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(emptySet(), f.inbox.preparing.value)
+        assertEquals("hi", f.inbox.state.value.lists.conversations.single().last.content)
+        assertEquals(DmSendStatus.Sent, f.inbox.sendStatus.value.values.single())
+    }
+
+    @Test
+    fun preparingIsClearedWhenNothingIsSent() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.inbox.refresh()
+        assertIs<DmSendResult.NoRelayList>(f.inbox.send(listOf(bob.pubkey), "hi"))
+        assertEquals(emptySet(), f.inbox.preparing.value)
+    }
+
+    @Test
+    fun noteToSelfIsPreparedUnderTheSelfConversationKey() = runTest {
+        val f = fixture()
+        f.fetcher.events += relayList("wss://my-dm.example")
+        f.inbox.refresh()
+        val keys = mutableListOf<Set<String>>()
+        f.inbox.send(listOf(me), "memo", onQueued = { keys += f.inbox.preparing.value })
+        assertEquals(listOf(setOf(dmConversationKey(setOf(me)))), keys)
     }
 }

@@ -115,10 +115,10 @@ class AccountSession internal constructor(
             },
             settings = com.nostr.torinos.dm.LocalDmSettings,
             // 相手の DM リレーは利用者のリレー設定に無いことが多いので、一時接続で送る。read 専用の設定には縛られない。
-            publisher = com.nostr.torinos.dm.DmPublisher { event, relays ->
+            publisher = com.nostr.torinos.dm.DmPublisher { event, relays, onAccepted ->
                 com.nostr.torinos.network.NostrRepository.publishToRelaysWithResult(
-                    event, relays, awaitAcceptance = true, respectRelayWritePolicy = false,
-                ).succeededRelays
+                    event, relays, awaitAcceptance = true, respectRelayWritePolicy = false, onRelaySucceeded = onAccepted,
+                )
             },
             // 相手の kind 10050 は、相手の NIP-65 の書き込みリレーにも探しに行く（端末に控えがあるときだけ）。
             peerHintRelays = { peer ->

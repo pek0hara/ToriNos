@@ -1258,6 +1258,8 @@ object NostrRepository {
         relayUrls: Collection<String>,
         awaitAcceptance: Boolean = false,
         respectRelayWritePolicy: Boolean = true,
+        /** 送信できた（[awaitAcceptance] なら受理された）リレーを、全リレーの答えを待たずに知らせる。 */
+        onRelaySucceeded: (String) -> Unit = {},
     ): RelayPublishResult = coroutineScope {
         val requestedTargets = relayUrls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val (targets, rejectedTargets) = requestedTargets.partition { url ->
@@ -1322,6 +1324,8 @@ object NostrRepository {
                     } else {
                         throw error
                     }
+                }.onSuccess {
+                    onRelaySucceeded(url)
                 }.onFailure { error ->
                     appLog("[Repo] publish failed for $url: ${error::class.simpleName}: ${error.message}")
                 }

@@ -7,7 +7,10 @@ import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.network.normalizeRelayUrl
 import com.nostr.torinos.ui.chat.decodeLastRead
 import com.nostr.torinos.ui.chat.encodeLastRead
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,9 +32,9 @@ fun interface DmEventFetcher {
     suspend fun fetch(relays: Set<String>, filters: List<NostrFilter>, onEvent: suspend (NostrEvent) -> Unit): List<NostrEvent>
 }
 
-/** 署名済みの gift wrap を指定したリレーへ送り、受理したリレーを返す。 */
+/** 署名済みの gift wrap を指定したリレーへ送る。受理したリレーは届いたそばから [onAccepted] で知らせ、全リレーが答えたら戻る。 */
 fun interface DmPublisher {
-    suspend fun publish(event: NostrEvent, relays: Set<String>): Set<String>
+    suspend fun publish(event: NostrEvent, relays: Set<String>, onAccepted: (String) -> Unit)
 }
 
 /** 送ったメッセージの状態（§7.1-5）。 */
@@ -127,6 +131,13 @@ class DmInbox internal constructor(
     /** 送ったメッセージ（rumor の ID）の状態。 */
     val sendStatus: StateFlow<Map<String, DmSendStatus>> = _sendStatus.asStateFlow()
 
+    private val _preparing = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * 送る準備中（相手の kind 10050 の確認、暗号化と署名）の会話のキー（[dmConversationKey]）。
+     * この間は入力欄を止める。画面を閉じて開き直しても分かるよう、画面ではなく受信箱で持つ。
+     */
+    val preparing: StateFlow<Set<String>> = _preparing.asStateFlow()
+
     private class Delivery(val recipient: String, val wrap: NostrEvent, val relays: Set<String>)
 
     /** 初回だけ読み込みを始め、フォロー・ミュートの変化で一覧を作り直す。 */
@@ -205,14 +216,40 @@ class DmInbox internal constructor(
 
     /**
      * [peers] に [content] を送る（§7.1）。相手宛てと自分宛ての写しを包み、それぞれの DM リレーへ送る。
-     * 送ったメッセージは受理を待たずに会話へ出し、状態を [sendStatus] で示す。
+     * 送ったメッセージは受理を待たずに会話へ出して [onQueued] を呼び、状態を [sendStatus] で示す。
+     * 送信は受信箱のスコープで進めるので、呼び出し側（会話画面）が取り消されても止まらない。
+     * 会話へ出すまでの間は、その会話を [preparing] に入れておく。
      */
-    suspend fun send(peers: List<String>, content: String): DmSendResult {
+    suspend fun send(peers: List<String>, content: String, onQueued: () -> Unit = {}): DmSendResult {
         if (content.isBlank()) return DmSendResult.Empty
         val recipients = peers.distinct()
+        val key = dmConversationKey((recipients.toSet() - me).ifEmpty { setOf(me) })
+        _preparing.update { it + key }
+        val prepared = scope.async {
+            try {
+                when (val prepared = prepare(recipients, content)) {
+                    is Prepared.Done -> CompletableDeferred(prepared.result)
+                    // 送り始めてから知らせる。呼び出し側がここで取り消されても、送信は受信箱で続く。
+                    is Prepared.Queued -> startDelivery(prepared.rumorId).also { onQueued() }
+                }
+            } finally {
+                // 同じ会話の送信は入力欄を止めて重ねないので、数えずに外す。
+                _preparing.update { it - key }
+            }
+        }.await()
+        return prepared.await()
+    }
+
+    private sealed interface Prepared {
+        data class Done(val result: DmSendResult) : Prepared
+        data class Queued(val rumorId: String) : Prepared
+    }
+
+    /** 相手の DM リレーを確かめ、包んで会話に出す。 */
+    private suspend fun prepare(recipients: List<String>, content: String): Prepared {
         val relaysByPeer = recipients.filter { it != me }.associateWith { peerRelays(it) }
         val missing = relaysByPeer.filterValues { it.isEmpty() }.keys.toList()
-        if (missing.isNotEmpty()) return DmSendResult.NoRelayList(missing)
+        if (missing.isNotEmpty()) return Prepared.Done(DmSendResult.NoRelayList(missing))
         val selfRelays = peerRelays(me)
 
         val rumor = buildDmRumor(me, recipients, content, now())
@@ -220,7 +257,7 @@ class DmInbox internal constructor(
             relaysByPeer.map { (peer, relays) -> Delivery(peer, wrapRumor(rumor, peer, signer, now(), random), relays) } +
                 listOfNotNull(selfRelays.takeIf { it.isNotEmpty() }?.let { Delivery(me, wrapRumor(rumor, me, signer, now(), random), it) })
         } catch (e: SignerException) {
-            return DmSendResult.Refused(e.message ?: "署名器が断りました")
+            return Prepared.Done(DmSendResult.Refused(e.message ?: "署名器が断りました"))
         }
         dataLock.withLock {
             opened[rumor.id] = rumor.toDmMessage()
@@ -229,26 +266,57 @@ class DmInbox internal constructor(
             deliveries[rumor.id] = list
         }
         rebuild()
-        return deliver(rumor.id)
+        return Prepared.Queued(rumor.id)
     }
 
     /** 失敗したメッセージを、同じ gift wrap で送り直す（作り直すと相手に2通届く）。 */
     fun retry(rumorId: String) {
-        scope.launch { deliver(rumorId) }
+        scope.launch { startDelivery(rumorId) }
     }
 
-    private suspend fun deliver(rumorId: String): DmSendResult {
-        val list = dataLock.withLock { deliveries[rumorId] } ?: return DmSendResult.Failed(rumorId, "送信の控えがありません")
+    /**
+     * 宛先ごとの gift wrap をそれぞれの DM リレーへ送り始める（§7.1-5）。相手全員の DM リレーのどれかが受理した時点で
+     * 送信済みに決まる（相手がいない自分へのメモは、写しの受理で決める）。残りのリレーと自分宛ての写しへの送信は
+     * 受信箱のスコープで続けるので、遅いリレーのタイムアウトを待たず、会話画面を閉じても止まらない。
+     */
+    private suspend fun startDelivery(rumorId: String): Deferred<DmSendResult> {
+        val list = dataLock.withLock { deliveries[rumorId] }
+            ?: return CompletableDeferred(DmSendResult.Failed(rumorId, "送信の控えがありません"))
         _sendStatus.update { it + (rumorId to DmSendStatus.Sending) }
-        val accepted = coroutineScope {
-            list.map { delivery -> async { delivery to runCatching { publisher.publish(delivery.wrap, delivery.relays) }.getOrDefault(emptySet()) } }.awaitAll()
+        val needed = list.filter { it.recipient != me }.ifEmpty { list }.toSet()
+        val decided = CompletableDeferred<DmSendResult>()
+        fun decide(result: DmSendResult) {
+            if (!decided.complete(result)) return
+            val status = if (result is DmSendResult.Failed) DmSendStatus.Failed(result.reason) else DmSendStatus.Sent
+            _sendStatus.update { it + (rumorId to status) }
         }
-        // 相手全員の DM リレーのどれかが受理したら送信済み。相手がいない（自分へのメモ）なら写しの受理で決める。
-        val needed = accepted.filter { (delivery, _) -> delivery.recipient != me }.ifEmpty { accepted }
-        val ok = needed.isNotEmpty() && needed.all { (_, relays) -> relays.isNotEmpty() }
-        val status = if (ok) DmSendStatus.Sent else DmSendStatus.Failed("相手の DM リレーが受理しませんでした")
-        _sendStatus.update { it + (rumorId to status) }
-        return if (ok) DmSendResult.Sent(rumorId) else DmSendResult.Failed(rumorId, (status as DmSendStatus.Failed).reason)
+        // 受理の知らせは複数のリレーの接続から同時に来うるので、CAS で数える。
+        val acceptedDeliveries = MutableStateFlow<Set<Delivery>>(emptySet())
+        scope.launch {
+            try {
+                coroutineScope {
+                    list.forEach { delivery ->
+                        launch {
+                            try {
+                                publisher.publish(delivery.wrap, delivery.relays) {
+                                    if (delivery in needed && acceptedDeliveries.updateAndGet { it + delivery }.containsAll(needed)) {
+                                        decide(DmSendResult.Sent(rumorId))
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // 1つの宛先の送信が失敗しても、ほかの宛先には送り続ける。
+                            }
+                        }
+                    }
+                }
+            } finally {
+                // 全リレーが答えても（受信箱が閉じても）決まっていなければ失敗。
+                decide(DmSendResult.Failed(rumorId, "相手の DM リレーが受理しませんでした"))
+            }
+        }
+        return decided
     }
 
     /**

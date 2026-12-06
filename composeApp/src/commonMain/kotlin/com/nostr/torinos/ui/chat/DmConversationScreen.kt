@@ -86,6 +86,15 @@ fun DmConversationScreen(conversationKey: String, onBack: () -> Unit) {
         if (draft.isEmpty()) draft = stored.text
     }
     var sending by remember { mutableStateOf(false) }
+    // 送る準備中（相手の DM リレーの確認・暗号化）は受信箱が覚えている。画面を開き直しても入力欄を止めたままにする。
+    val preparing by (inbox?.preparing ?: remember { MutableStateFlow(emptySet<String>()) }).collectAsState()
+    val isPreparing = conversationKey in preparing
+    var wasPreparing by remember { mutableStateOf(isPreparing) }
+    LaunchedEffect(isPreparing) {
+        // 準備が終わったら、下書きを読み直す（会話に出たなら消えている、送れなかったなら残っている）。
+        if (wasPreparing && !isPreparing) draft = drafts?.draft(draftKey)?.text.orEmpty()
+        wasPreparing = isPreparing
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val muted = session?.muteStore?.mutedPubkeys?.collectAsState()?.value.orEmpty()
@@ -138,11 +147,16 @@ fun DmConversationScreen(conversationKey: String, onBack: () -> Unit) {
                     sending = true
                     scope.launch {
                         try {
-                            when (val result = inbox?.send(peers, text)) {
-                                is DmSendResult.Sent, is DmSendResult.Failed -> {
+                            // 会話に出た時点で入力欄を空けて次を書けるようにする。届いたかどうかはメッセージの下に出す。
+                            val onQueued = {
+                                if (draft == text) {
                                     draft = ""
                                     drafts?.clear(draftKey)
                                 }
+                                sending = false
+                            }
+                            when (val result = inbox?.send(peers, text, onQueued)) {
+                                is DmSendResult.Sent, is DmSendResult.Failed -> Unit
                                 is DmSendResult.NoRelayList -> notice = "この人は DM の受け取り先（kind 10050）を設定していないため、送れません"
                                 is DmSendResult.Refused -> notice = "送れませんでした: ${result.message}"
                                 DmSendResult.Empty, null -> Unit
@@ -154,7 +168,7 @@ fun DmConversationScreen(conversationKey: String, onBack: () -> Unit) {
                 },
                 placeholder = "メッセージ",
                 enabled = inbox != null,
-                isSending = sending,
+                isSending = sending || isPreparing,
                 maxLength = MAX_POST_CHARS,
             )
         }
