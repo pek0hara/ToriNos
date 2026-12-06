@@ -34,6 +34,8 @@ class FeedViewModel(
     startupTraceName: String? = null,
     /** 反応タブ（docs/reaction-feed-design.md 第2版）。 */
     reactionTimeline: Boolean = false,
+    /** 当時のタイムライン（docs/timeline-at-post-design.md）。この時刻から過去へ読み、新着は取らない。 */
+    historyUntil: Long? = null,
 ) : SafeViewModel() {
     enum class InitialFeedState {
         Loading,
@@ -106,6 +108,7 @@ class FeedViewModel(
         feedEventKinds = feedEventKinds,
         startupTraceName = startupTraceName,
         reactionTimeline = reactionTimeline,
+        historyUntil = historyUntil,
     )
     val state: StateFlow<UiState> = controller.state
 

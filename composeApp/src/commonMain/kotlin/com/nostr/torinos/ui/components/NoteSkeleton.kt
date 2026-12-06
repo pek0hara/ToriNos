@@ -1,6 +1,5 @@
 package com.nostr.torinos.ui.components
 
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +48,6 @@ internal fun timelinePlaceholder(hasEvents: Boolean, initialFeedState: InitialFe
 
 internal const val NoteSkeletonRowCount = 6
 private const val SkeletonPulsePeriodMillis = 1_800L
-private const val SkeletonFadeOutMillis = 150
 private const val SkeletonDescription = "投稿を読み込み中"
 
 /** 点滅の透明度（0.5〜1.0）。フレームの時刻から決めるので、別の画面のスケルトンとも明るさがそろう。 */
@@ -114,7 +112,11 @@ private fun SkeletonBar(color: Color, height: Dp, modifier: Modifier) {
     Box(modifier.height(height).clip(RoundedCornerShape(4.dp)).background(color))
 }
 
-/** 一覧の項目としてスケルトンを並べる。投稿に替わるときはフェードで消し、投稿のフェードと重ねる。 */
+/**
+ * 一覧の項目としてスケルトンを並べる。投稿に替わるときはその場で消す。
+ * フェード（animateItem の fadeOut）で消すと、消えていく行の絵は一覧の側で描かれ続け、その間に一覧が
+ * スクロールや先頭への移動で動くと、絵が片付かずに投稿の後ろへ残ることがある（docs/timeline-at-post-design.md T4）。
+ */
 internal fun LazyListScope.noteSkeletonItems(pulse: State<Float>) {
     items(
         count = NoteSkeletonRowCount,
@@ -124,11 +126,6 @@ internal fun LazyListScope.noteSkeletonItems(pulse: State<Float>) {
         NoteSkeletonRow(
             pulse = pulse,
             describe = index == 0,
-            modifier = Modifier.animateItem(
-                fadeInSpec = null,
-                placementSpec = null,
-                fadeOutSpec = tween(SkeletonFadeOutMillis),
-            ),
         )
     }
 }

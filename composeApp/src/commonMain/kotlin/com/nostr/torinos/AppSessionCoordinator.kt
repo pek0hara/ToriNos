@@ -188,6 +188,8 @@ import kotlin.time.Clock
     val imageUrl: String = "",
     val setAddress: String = "",
 )
+/** 当時のタイムライン（docs/timeline-at-post-design.md）。 */
+@Serializable data class TimelineAtRoute(val eventId: String, val createdAt: Long)
 @Serializable data class ThreadRoute(
     val eventId: String,
     val initialTab: String = "auto",
@@ -969,6 +971,11 @@ internal fun AppSessionCoordinator(
                 if (!isAlreadyOpen) nav.navigate(route)
             }
         }
+        // どの画面のカードからも、その投稿のころのフォローのタイムラインを開く（docs/timeline-at-post-design.md T8）。
+        // プロフィール・通知のドロワーの中のカードからも開くので、ドロワーを閉じてから中央の画面に出す。
+        val openTimelineAt: (com.nostr.torinos.model.NostrEvent) -> Unit = { event ->
+            drawerCoordinator.closeDrawersAndThen { nav.navigate(TimelineAtRoute(event.id, event.createdAt)) }
+        }
         // 記事一覧の「投稿フィードに共有」。投稿の引用と同じく、記事を引用した投稿シートを開く。
         val articleShareHandler = { quote: com.nostr.torinos.ui.post.PostQuote ->
             cancelPendingReplyResolution()
@@ -1220,6 +1227,7 @@ internal fun AppSessionCoordinator(
                     LocalQuotePostHandler provides quotePostHandler,
                     LocalArticleNavigator provides articleNavigator,
                     LocalMatometrActions provides matometrActions,
+                    com.nostr.torinos.ui.components.LocalOpenTimelineAt provides openTimelineAt,
                 ) {
                     // 閉じるアニメーション中は、最後に表示していたプロフィールを出し続ける。
                     SlidingSidePanel(value = drawerCoordinator.profileDestination) { displayed ->
@@ -1233,6 +1241,7 @@ internal fun AppSessionCoordinator(
                     LocalQuotePostHandler provides quotePostHandler,
                     LocalArticleNavigator provides articleNavigator,
                     LocalMatometrActions provides matometrActions,
+                    com.nostr.torinos.ui.components.LocalOpenTimelineAt provides openTimelineAt,
                 ) {
                     SidePanelHost(sidePanelNavigator) { destination ->
                         sidePanelScreen(destination)
@@ -1245,6 +1254,7 @@ internal fun AppSessionCoordinator(
             LocalQuotePostHandler provides quotePostHandler,
             LocalArticleNavigator provides articleNavigator,
                     LocalMatometrActions provides matometrActions,
+            com.nostr.torinos.ui.components.LocalOpenTimelineAt provides openTimelineAt,
         ) {
         AppModalNavigationDrawer(
             drawerState = profileDrawerState,
@@ -1982,6 +1992,21 @@ internal fun AppSessionCoordinator(
                                 nav.navigate(ThreadRoute(eventId, "reposts", ThreadSourceChannel, route.channelId))
                             },
                             ownPubkey = ownPubkey,
+                        )
+                    }
+                    composable<TimelineAtRoute> { backStack ->
+                        val route = backStack.toRoute<TimelineAtRoute>()
+                        com.nostr.torinos.ui.feed.TimelineAtScreen(
+                            eventId = route.eventId,
+                            createdAt = route.createdAt,
+                            ownPubkey = ownPubkey,
+                            onBack = dropUnlessResumed { nav.popBackStack() },
+                            onUserClick = ::openProfileDrawer,
+                            onReply = { event, preview -> openReplyComposer(event, preview, NoteContext.Timeline) },
+                            onOpenReplies = { eventId -> nav.navigate(ThreadRoute(eventId)) },
+                            onOpenLikes = { eventId -> nav.navigate(ThreadRoute(eventId, "likes")) },
+                            onOpenReposts = { eventId -> nav.navigate(ThreadRoute(eventId, "reposts")) },
+                            onHashtagClick = { tag -> openSearch("#$tag") },
                         )
                     }
                     composable<ThreadRoute> { backStack ->

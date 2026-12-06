@@ -35,11 +35,14 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -118,6 +121,8 @@ internal fun NoteCardContent(
     val onHide = actions.onHide
     val isMuted = model.isMuted
     val onReport = actions.onReport
+    val onMute = actions.onMute
+    val onUnmute = actions.onUnmute
     val onNoteClick = actions.onNoteClick
     val onQuotedNoteClick = actions.onQuotedNoteClick
     val onReplyParentClick = actions.onReplyParentClick
@@ -222,9 +227,12 @@ internal fun NoteCardContent(
     }
 
     // 「⋯」と長押しのメニューで同じ項目を使う（docs/note-long-press-menu-design.md L3）。
-    val showModerationGroup = (isOwnPost && onDelete != null) || onHide != null ||
-        (!isOwnPost && onReport != null)
-    val noteActionMenuItems: @Composable (closeMenu: () -> Unit) -> Unit = { closeMenu ->
+    // ミュートと通報は「⋯」だけに出す（長押しは手早い操作に絞る）。
+    val canToggleMute = !isOwnPost && (if (isMuted) onUnmute != null else onMute != null)
+    val openTimelineAt = LocalOpenTimelineAt.current
+    val noteActionMenuItems: @Composable (closeMenu: () -> Unit, fromLongPress: Boolean) -> Unit = { closeMenu, fromLongPress ->
+        val showModerationGroup = (isOwnPost && onDelete != null) || onHide != null ||
+            (!fromLongPress && (canToggleMute || (!isOwnPost && onReport != null)))
         // よく使う操作
         if (onQuote != null) {
             ActionDropdownMenuItem("投稿を引用", Icons.Outlined.FormatQuote, compact = true, onClick = {
@@ -246,6 +254,13 @@ internal fun NoteCardContent(
         if (isOwnPost && event.kind == 1 && pinnedNotes != null) {
             PinMenuItem(event.id, pinnedNotes, closeMenu)
         }
+        // 当時のタイムラインは「⋯」と長押しの両方に出す（docs/timeline-at-post-design.md T1）。
+        if (openTimelineAt != null) {
+            ActionDropdownMenuItem("当時のタイムライン", Icons.Outlined.History, compact = true, onClick = {
+                closeMenu()
+                openTimelineAt(event)
+            })
+        }
         ActionDropdownMenuItem("データを表示", Icons.Outlined.DataObject, compact = true, onClick = {
             closeMenu()
             showDetails = true
@@ -259,7 +274,20 @@ internal fun NoteCardContent(
             })
         }
         // ユーザーのブロックはプロフィールから行う（投稿のメニューには出さない）。
-        if (!isOwnPost) {
+        if (!fromLongPress && canToggleMute) {
+            if (isMuted) {
+                ActionDropdownMenuItem("ミュートを解除", Icons.AutoMirrored.Outlined.VolumeUp, compact = true, onClick = {
+                    closeMenu()
+                    onUnmute?.invoke()
+                })
+            } else {
+                ActionDropdownMenuItem("ユーザーをミュート", Icons.AutoMirrored.Outlined.VolumeOff, compact = true, onClick = {
+                    closeMenu()
+                    onMute?.invoke()
+                })
+            }
+        }
+        if (!isOwnPost && !fromLongPress) {
             if (onReport != null) {
                 ActionDropdownMenuItem("通報", Icons.Outlined.Flag, destructive = true, compact = true, onClick = {
                     closeMenu()
@@ -288,7 +316,7 @@ internal fun NoteCardContent(
                 if (ownEmojiReactionEventIds.containsKey(option.key)) onEmojiUnreact?.invoke(option) else onEmojiReact?.invoke(option)
             },
             onOpenStandardEmojiPicker = { showStandardEmojiPicker = true },
-            actionItems = noteActionMenuItems,
+            actionItems = { closeMenu -> noteActionMenuItems(closeMenu, true) },
         )
         Row(
             modifier = Modifier
@@ -417,7 +445,7 @@ internal fun NoteCardContent(
                                     expanded = showMenu,
                                     onDismissRequest = { showMenu = false },
                                 ) {
-                                    noteActionMenuItems { showMenu = false }
+                                    noteActionMenuItems({ showMenu = false }, false)
                                 }
                             }
                     }
@@ -624,12 +652,11 @@ internal fun NoteCardContent(
                                     isReposted -> Color(0xFF2BAE66)
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                onClick = onRepost,
-                                // 長押しでリポストと引用リポストを選べるようにする。
-                                onLongClick = if (onRepost != null && onQuote != null) {
+                                // 押したらリポストと引用リポストを選ぶメニューを出す。引用できない画面ではそのままリポストする。
+                                onClick = if (onRepost != null && onQuote != null) {
                                     { showRepostMenu = true }
                                 } else {
-                                    null
+                                    onRepost
                                 },
                                 onCountClick = if (repostCount > 0) {
                                     {

@@ -157,6 +157,11 @@ internal class FeedController(
      * 最後に反応した時刻で並べる。リポスト（kind 6）と同じ経路で反応先を取る。
      */
     private val reactionTimeline: Boolean = false,
+    /**
+     * 当時のタイムライン（docs/timeline-at-post-design.md）。この時刻から過去へ読み、ライブ購読・復帰時の
+     * 差分取得をしない。null なら今から読み、新着も受ける。
+     */
+    private val historyUntil: Long? = null,
 ) {
     /** 反応タブの見出し（反応した人）のもと。 */
     private val reactionHeaders = ReactionHeaderBook()
@@ -634,6 +639,8 @@ internal class FeedController(
     /** 長時間のバックグラウンド復帰時に、フィード固有のメモリ状態だけを破棄する。 */
     fun resetToLatest(request: Int): Boolean {
         if (closed) return false
+        // 時刻を決めて開いた一覧は、最新に戻す意味がない（T5）。
+        if (historyUntil != null) return false
         if (request <= 0 || request <= handledLatestResetRequest) return false
         handledLatestResetRequest = request
         resetFeedState()
@@ -790,6 +797,13 @@ internal class FeedController(
                 relayHistoryCoordinator?.resume()
                 // 手動更新は、拒否や再試行待ちで止まっているリレーにもすぐ問い合わせ直す。
                 if (refreshing) relayHistoryCoordinator?.retryStalledRelays()
+                if (historyUntil != null) {
+                    // 当時のタイムラインは新着を取らない（T5）。
+                    trace.log { "start: 再開（時刻指定のためライブ・差分取得なし） refresh=$refreshing" }
+                    if (refreshing) clearRefreshIndicator()
+                    engagementFetcher.resubscribe(retryPartialHistory = true)
+                    return@launch
+                }
                 val nowSec = Clock.System.now().epochSeconds
                 // 時計のずれた未来の投稿を基準にすると、差分を取り損ねる。
                 val gapSince = eventSortTimes.values.filter { it <= nowSec }.maxOrNull()
@@ -896,9 +910,9 @@ internal class FeedController(
 
         relayHistoryCoordinator?.close()
         historyOwnsRefresh = false
-        val historyFloor = Clock.System.now().epochSeconds
+        val historyFloor = historyUntil ?: Clock.System.now().epochSeconds
         initialHistoryRequested = true
-        subscribeLiveFeed(since = historyFloor)
+        if (historyUntil == null) subscribeLiveFeed(since = historyFloor)
         val targetRelays = subscriptions.targetRelayUrls(relayTarget)
         startupMark("historyStart") { "relays=${targetRelays.size} authors=${authorPubkeys?.size ?: "all"}" }
         // 初回は表示境界が決まるまで過去分を出さない。先に返ったリレーの深い投稿を

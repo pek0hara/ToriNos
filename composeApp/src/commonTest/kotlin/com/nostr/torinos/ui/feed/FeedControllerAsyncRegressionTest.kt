@@ -2831,6 +2831,73 @@ class FeedControllerAsyncRegressionTest {
         controller.close()
     }
 
+    // --- 当時のタイムライン（docs/timeline-at-post-design.md） ---
+
+    private fun kotlinx.coroutines.test.TestScope.anchoredController(gateway: FakeGateway, until: Long = 1_000L) = FeedController(
+        authorPubkeys = listOf(FOLLOW_A, FOLLOW_B),
+        includeRepostsInFeed = true,
+        historyUntil = until,
+        computeDispatcher = Dispatchers.Unconfined,
+        scope = backgroundScope,
+        subscriptions = gateway,
+        engagementStore = EngagementStore(),
+    )
+
+    @Test
+    fun anchoredTimelineReadsBackFromTheGivenTimeWithoutLive() = runTest {
+        val gateway = FakeGateway()
+        val controller = anchoredController(gateway, until = 1_000L)
+        runCurrent()
+
+        val historyFilters = gateway.feedFetchSessions.first().filters
+        assertTrue(historyFilters.isNotEmpty())
+        assertTrue(historyFilters.all { it.until == 1_000L && it.authors == listOf(FOLLOW_A, FOLLOW_B) }, "$historyFilters")
+        assertTrue(gateway.liveSessions.none { it.id.startsWith("feed-") }, "ライブ購読を開いた")
+
+        gateway.feedFetchSessions.first().event(event("past", 900, pubkey = FOLLOW_A))
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+        assertEquals(listOf("past"), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun anchoredTimelineDoesNotOpenLiveOrSyncWhenResumedOrRefreshed() = runTest {
+        val gateway = FakeGateway()
+        val controller = anchoredController(gateway)
+        runCurrent()
+        gateway.feedFetchSessions.first().event(event("past", 900, pubkey = FOLLOW_A))
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+
+        controller.stopSubscriptions()
+        runCurrent()
+        controller.startSubscriptions()
+        runCurrent()
+        controller.refresh()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue(gateway.liveSessions.none { it.id.startsWith("feed-") }, "ライブ購読を開いた")
+        assertTrue(gateway.feedFetchSessions.none { "-sync-" in it.id }, "差分取得を始めた")
+        assertEquals(listOf("past"), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun anchoredTimelineIgnoresTheLongBackgroundReset() = runTest {
+        val gateway = FakeGateway()
+        val controller = anchoredController(gateway)
+        runCurrent()
+        gateway.feedFetchSessions.first().event(event("past", 900, pubkey = FOLLOW_A))
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+
+        assertFalse(controller.resetToLatest(request = 1))
+        assertEquals(listOf("past"), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
     // --- 反応タブ（docs/reaction-feed-design.md 第2版） ---
 
     private fun kotlinx.coroutines.test.TestScope.reactionController(gateway: FakeGateway, session: AccountSession? = ownSession()) = FeedController(

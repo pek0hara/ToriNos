@@ -80,6 +80,8 @@ import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.ui.profile.AvatarCircle
 import com.nostr.torinos.util.StartupTrace
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -702,7 +704,7 @@ private fun FeedTabRow(
 }
 
 @Composable
-private fun FeedTimelinePane(
+internal fun FeedTimelinePane(
     viewModelKey: String,
     authorPubkey: String?,
     authorPubkeys: List<String>?,
@@ -730,6 +732,13 @@ private fun FeedTimelinePane(
     onRefresh: (() -> Unit)? = null,
     isActive: Boolean = true,
     longBackgroundResetRequest: Int = 0,
+    /** 当時のタイムライン（docs/timeline-at-post-design.md）。この時刻から過去へ読み、新着は取らない。 */
+    historyUntil: Long? = null,
+    /**
+     * 一覧の一番古い投稿がこの時刻より古くなるまで、続きを自動で読む（当時のタイムラインで、対象の投稿まで
+     * 届かせるため。docs/timeline-at-post-design.md T4）。読むのは [AUTO_LOAD_OLDER_MAX_PAGES] ページまで。
+     */
+    loadOlderThan: Long? = null,
 ) {
     val viewModel: FeedViewModel = accountSessionViewModel(
         key = viewModelKey,
@@ -745,10 +754,29 @@ private fun FeedTimelinePane(
             filterMutedUsers = filterMutedUsers,
             startupTraceName = startupTraceName,
             reactionTimeline = reactionTimeline,
+            historyUntil = historyUntil,
         )
     }
     if (startupTraceName != null) {
         LaunchedEffect(Unit) { StartupTrace.mark("$startupTraceName.paneComposed") }
+    }
+    if (loadOlderThan != null) {
+        LaunchedEffect(viewModel, loadOlderThan) {
+            var requested = 0
+            viewModel.state
+                .map { state ->
+                    // リポストは元の投稿の時刻を持つので、一覧の位置の目安にしない。
+                    val oldestAt = state.events.lastOrNull { it.id !in state.repostedByPubkeys }?.createdAt
+                    AutoLoadOlderState(state.isInitialLoad, state.isLoadingMore, state.canLoadMore, oldestAt)
+                }
+                .distinctUntilChanged()
+                .collect { s ->
+                    if (s.initialLoad || s.loadingMore || !s.canLoadMore || s.oldestAt == null) return@collect
+                    if (s.oldestAt < loadOlderThan || requested >= AUTO_LOAD_OLDER_MAX_PAGES) return@collect
+                    requested++
+                    viewModel.loadMore()
+                }
+        }
     }
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -838,6 +866,15 @@ private fun FeedTimelinePane(
         )
     }
 }
+
+private data class AutoLoadOlderState(
+    val initialLoad: Boolean,
+    val loadingMore: Boolean,
+    val canLoadMore: Boolean,
+    val oldestAt: Long?,
+)
+
+private const val AUTO_LOAD_OLDER_MAX_PAGES = 10
 
 /** 投稿したばかりの投稿を一覧で見せる要求。[sequence] は要求ごとに増やす。 */
 data class ShowPostRequest(val sequence: Int, val eventId: String)

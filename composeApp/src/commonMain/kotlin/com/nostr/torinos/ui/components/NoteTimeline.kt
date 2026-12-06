@@ -314,10 +314,14 @@ fun NoteTimeline(
     // 一覧を作ったときにすでにあった要求は扱わない（戻ってきたときに動かない）。
     var handledShowPostRequest by rememberSaveable { mutableStateOf(showPostRequest?.sequence ?: 0) }
     val currentState = rememberUpdatedState(state)
+    val currentReveal = rememberUpdatedState(initialReveal)
     LaunchedEffect(showPostRequest) {
         val request = showPostRequest ?: return@LaunchedEffect
         if (request.sequence <= handledShowPostRequest) return@LaunchedEffect
         handledShowPostRequest = request.sequence
+        // 投稿を表示するまで待つ。スケルトンだけの一覧を動かすと、そこで止まって対象の投稿まで届かず、
+        // 消えていくスケルトンの絵が投稿の後ろに残ることがある（docs/timeline-at-post-design.md T4）。
+        snapshotFlow { currentReveal.value.isContentVisible }.first { it }
         // 先頭へ戻ると、読んでいる間に止めていた新着が一覧に出る。自分の投稿はその中に入る。
         timelineListState.animateScrollToItem(0)
         val index = kotlinx.coroutines.withTimeoutOrNull(ShowPostWaitMillis) {
