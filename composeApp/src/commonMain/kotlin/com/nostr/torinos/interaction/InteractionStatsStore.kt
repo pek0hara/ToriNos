@@ -3,7 +3,7 @@ package com.nostr.torinos.interaction
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.network.LocalSettingsStorage
 import com.nostr.torinos.util.SynchronousLock
-import com.nostr.torinos.util.platformLog
+import com.nostr.torinos.util.interactionTraceLog
 import com.nostr.torinos.util.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,7 +157,6 @@ internal class InteractionStatsStore(
             rememberAuthors(resolved)
             val authors = authorsSnapshot()
             val counted = countInteractions(result.events, subject, authors)
-            val unresolved = interactionTargetsToResolve(result.events, subject, authors).size
             val summary = InteractionSummary(
                 subject = subject,
                 byPerson = trimmed(counted),
@@ -174,11 +173,13 @@ internal class InteractionStatsStore(
                 mutableSummaries.update { it + (subject to summary) }
                 mutex.withLock { saveLocked(summary) }
             }
-            platformLog(
-                "[Interaction] subject=${subject.take(8)} events=${result.events.size} people=${counted.size} " +
+            interactionTraceLog {
+                // 確かめられなかった数は、ログを出すときだけ数える。
+                val unresolved = interactionTargetsToResolve(result.events, subject, authors).size
+                "subject=${subject.take(8)} events=${result.events.size} people=${counted.size} " +
                     "resolveAsked=${missing.size} resolved=${resolved.size} unresolved=$unresolved " +
-                    "complete=${result.complete} elapsedMs=${started.elapsedNow().inWholeMilliseconds} relays=[${result.relaySummary}]",
-            )
+                    "complete=${result.complete} elapsedMs=${started.elapsedNow().inWholeMilliseconds} relays=[${result.relaySummary}]"
+            }
         } finally {
             partialJob?.cancel()
         }

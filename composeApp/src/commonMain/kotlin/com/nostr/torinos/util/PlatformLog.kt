@@ -96,6 +96,18 @@ internal inline fun bookmarkTraceLog(message: () -> String) {
     }
 }
 
+/**
+ * trueにするとやりとりの集計（docs/interaction-ranking-design.md）の取得件数・作者の確かめ・所要時間と、
+ * 2人のやりとりの画面の取得結果をログ出力する。計測用。
+ */
+internal const val isInteractionTraceEnabled = false
+
+internal inline fun interactionTraceLog(message: () -> String) {
+    if (isInteractionTraceEnabled) {
+        platformLog("[Interaction] ${message()}")
+    }
+}
+
 /** 経過ミリ秒を測る。計測ログ用。 */
 internal class TraceStopwatch {
     private val mark = kotlin.time.TimeSource.Monotonic.markNow()

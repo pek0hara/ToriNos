@@ -15,7 +15,7 @@ import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.ui.SafeViewModel
-import com.nostr.torinos.util.platformLog
+import com.nostr.torinos.util.interactionTraceLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,10 +73,10 @@ class InteractionTimelineViewModel internal constructor(
                 .orEmpty()
             val referenced = known + fetched.associateBy { it.id }
             val items = interactionsBetween(events, subject, other, referenced.mapValues { it.value.pubkey })
-            platformLog(
-                "[Interaction] pair subject=${subject.take(8)} other=${other.take(8)} events=${events.size} " +
-                    "refsAsked=${referenceIds.size} refsFetched=${fetched.size} items=${items.size}",
-            )
+            interactionTraceLog {
+                "pair subject=${subject.take(8)} other=${other.take(8)} events=${events.size} " +
+                    "refsAsked=${referenceIds.size} refsFetched=${fetched.size} items=${items.size}"
+            }
             _state.update { it.copy(isLoading = false, items = items, referencedEvents = referenced) }
             watchProfiles(referenced.values.mapTo(mutableSetOf()) { it.pubkey })
         } catch (e: kotlinx.coroutines.CancellationException) {
