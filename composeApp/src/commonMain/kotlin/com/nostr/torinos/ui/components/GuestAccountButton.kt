@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 internal fun GuestAccountButton(
     onLogin: () -> Unit,
     onOpenSettings: () -> Unit,
-    size: Int = 32,
+    size: Int = HeaderAccountAvatarSize,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {

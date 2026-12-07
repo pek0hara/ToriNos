@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.bookmark
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -144,7 +145,7 @@ internal fun BookmarksTabScreen(
     val accountButton: @Composable () -> Unit = {
         if (ownPubkey != null) {
             HeaderAccountButton(onClick = onOpenProfile) {
-                AvatarCircle(pubkey = ownPubkey, name = ownProfile?.bestName, pictureUrl = ownProfile?.picture, size = 32)
+                AvatarCircle(pubkey = ownPubkey, name = ownProfile?.bestName, pictureUrl = ownProfile?.picture, size = HeaderAccountAvatarSize)
             }
         } else {
             GuestAccountButton(onLogin = onLogin, onOpenSettings = onOpenSettings)

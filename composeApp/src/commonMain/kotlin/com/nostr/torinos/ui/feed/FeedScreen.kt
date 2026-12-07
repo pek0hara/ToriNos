@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.feed
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import com.nostr.torinos.ui.components.AppTab
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -486,7 +487,7 @@ fun FeedScreen(
                                     pubkey = ownPubkey,
                                     name = ownProfile?.bestName,
                                     pictureUrl = ownProfile?.picture,
-                                    size = 32,
+                                    size = HeaderAccountAvatarSize,
                                 )
                             }
                         } else if (authorPubkey == null) {

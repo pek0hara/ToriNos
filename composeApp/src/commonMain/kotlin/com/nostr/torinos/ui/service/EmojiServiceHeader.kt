@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.service
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.collectAsState
@@ -33,7 +34,7 @@ fun EmojiServiceHeader(
                             pubkey = ownPubkey,
                             name = ownProfile?.bestName,
                             pictureUrl = ownProfile?.picture,
-                            size = 32,
+                            size = HeaderAccountAvatarSize,
                         )
                     }
                 } else {

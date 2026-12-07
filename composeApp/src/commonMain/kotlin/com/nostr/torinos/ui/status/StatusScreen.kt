@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.status
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -157,7 +158,7 @@ fun StatusScreen(
                                     pubkey = ownPubkey,
                                     name = ownProfile?.bestName,
                                     pictureUrl = ownProfile?.picture,
-                                    size = 32,
+                                    size = HeaderAccountAvatarSize,
                                 )
                             }
                         } else {

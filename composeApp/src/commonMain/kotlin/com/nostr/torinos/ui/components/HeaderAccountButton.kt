@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.dp
  */
 internal val LocalOpenAccountSwitcher = compositionLocalOf<(() -> Unit)?> { null }
 
+/** ヘッダー左端の自分のアバターの大きさ（dp）。押せる範囲（48dp）いっぱいに近づけて見やすくする。 */
+internal const val HeaderAccountAvatarSize = 40
+
 /** 長押しの読み上げ用の説明。 */
 internal const val HeaderAccountLongClickLabel = "アカウント切り替え"
 
@@ -42,10 +45,10 @@ internal fun HeaderAccountButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .size(40.dp)
+            .size(HeaderAccountAvatarSize.dp)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 20.dp),
+                indication = ripple(bounded = false, radius = (HeaderAccountAvatarSize / 2).dp),
                 role = Role.Button,
                 onClickLabel = "プロフィール",
                 // 長押しの指定が無いと、長押しして離したときもタップとして動く（今の IconButton と同じ）。

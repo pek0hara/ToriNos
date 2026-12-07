@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.channel
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import com.nostr.torinos.ui.components.ActionDropdownMenu
 import com.nostr.torinos.ui.components.ActionDropdownMenuItem
 import com.nostr.torinos.ui.components.ActionDropdownMenuDivider
@@ -187,7 +188,7 @@ fun ChannelListScreen(
                                     pubkey = ownPubkey,
                                     name = ownProfile?.bestName,
                                     pictureUrl = ownProfile?.picture,
-                                    size = 32,
+                                    size = HeaderAccountAvatarSize,
                                 )
                             }
                         } else {

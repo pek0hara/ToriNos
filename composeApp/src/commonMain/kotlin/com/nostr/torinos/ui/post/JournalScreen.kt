@@ -174,7 +174,7 @@ fun JournalScreen(
                                 pubkey = ownPubkey,
                                 name = ownProfile?.bestName,
                                 pictureUrl = ownProfile?.picture,
-                                size = 34,
+                                size = HeaderAccountAvatarSize,
                             )
                         }
                     } else {

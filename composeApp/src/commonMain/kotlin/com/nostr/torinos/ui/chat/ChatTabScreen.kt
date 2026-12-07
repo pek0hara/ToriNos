@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.chat
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.unit.em
@@ -272,7 +273,7 @@ fun ChatTabScreen(
                     navigationIcon = {
                         if (ownPubkey != null) {
                             com.nostr.torinos.ui.components.HeaderAccountButton(onClick = onOpenProfile) {
-                                ChatAvatar(pubkey = ownPubkey, name = ownProfile?.bestName, pictureUrl = ownProfile?.picture, size = 32)
+                                ChatAvatar(pubkey = ownPubkey, name = ownProfile?.bestName, pictureUrl = ownProfile?.picture, size = HeaderAccountAvatarSize)
                             }
                         } else {
                             GuestAccountButton(onLogin = onLogin, onOpenSettings = onOpenSettings)

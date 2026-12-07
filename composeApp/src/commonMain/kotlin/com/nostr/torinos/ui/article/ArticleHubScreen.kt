@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.article
 
+import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import com.nostr.torinos.ui.post.PostQuote
 import com.nostr.torinos.ui.post.articleQuote
 import com.nostr.torinos.model.MATOMETR_TOPIC
@@ -137,7 +138,7 @@ fun ArticleHubScreen(
                                     pubkey = ownPubkey,
                                     name = ownProfile?.bestName,
                                     pictureUrl = ownProfile?.picture,
-                                    size = 32,
+                                    size = HeaderAccountAvatarSize,
                                 )
                             }
                         } else {
