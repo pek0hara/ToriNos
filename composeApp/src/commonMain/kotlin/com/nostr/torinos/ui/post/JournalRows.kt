@@ -26,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nostr.torinos.emoji.customEmojiMap
 import com.nostr.torinos.journal.activityTargetId
+import com.nostr.torinos.yo.claimsProfileReaction
+import com.nostr.torinos.yo.isYo
 import com.nostr.torinos.model.*
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
@@ -46,6 +48,8 @@ import com.nostr.torinos.ui.profile.AvatarCircle
  * 左に種類のアイコン、上の段にアバター（リアクションはその絵文字を右下に重ねる）と時刻、
  * 次の段に「〇〇 がリポスト」「〇〇 がリアクション」、その下に対象ポストの冒頭。
  * いいね（`+`）も「がリアクション」と出す（絵文字と分けない）。
+ * プロフィール（kind 0）へのリアクション（nostr-yo の Yo など）は、通知と同じく「からYo!」「がプロフィールにリアクション」とし、
+ * 対象の kind 0 の中身（JSON）は出さない。押したらリアクションした人を開く。
  */
 @Composable
 internal fun JournalActivityRow(
@@ -57,13 +61,16 @@ internal fun JournalActivityRow(
     onOpenThread: (String) -> Unit,
 ) {
     val isRepost = event.kind in listOf(6, 16)
+    val isProfileReaction = !isRepost && (event.claimsProfileReaction() || targetEvent?.kind == 0)
     val targetId = event.activityTargetId()
     val accent = if (isRepost) Color(0xFF2BAE66) else Color(0xFFE17055)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = targetId != null) { targetId?.let(onOpenThread) }
+            .clickable(enabled = isProfileReaction || targetId != null) {
+                if (isProfileReaction) onUserClick(event.pubkey) else targetId?.let(onOpenThread)
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -104,7 +111,7 @@ internal fun JournalActivityRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     softWrap = false,
                 )
-                MatometrSelectionCheckbox(targetEvent)
+                MatometrSelectionCheckbox(targetEvent.takeUnless { isProfileReaction })
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -121,7 +128,12 @@ internal fun JournalActivityRow(
                         .clickable { onUserClick(event.pubkey) },
                 )
                 Text(
-                    text = if (isRepost) " がリポスト" else " がリアクション",
+                    text = when {
+                        isRepost -> " がリポスト"
+                        isProfileReaction && event.isYo() -> " からYo!"
+                        isProfileReaction -> " がプロフィールにリアクション"
+                        else -> " がリアクション"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -130,7 +142,7 @@ internal fun JournalActivityRow(
                     softWrap = false,
                 )
             }
-            LinkedText(
+            if (!isProfileReaction) LinkedText(
                 text = targetPreviewText(targetEvent, targetProfile),
                 modifier = Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
