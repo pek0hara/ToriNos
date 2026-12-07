@@ -496,30 +496,18 @@ internal fun NoteCardContent(
                         onReveal = { sensitiveContentRevealed = true },
                     )
                 } else {
-                    if (parsedContent.textContent.isNotBlank()) {
-                        CollapsibleNoteText(
-                            text = parsedContent.textContent,
-                            style = MaterialTheme.typography.bodyMedium,
-                            customEmojis = event.tags.customEmojiMap(),
-                            onProfileClick = onUserClick,
-                            profiles = profiles,
-                            onHashtagClick = onHashtagClick,
-                        )
-                    }
-                    if (parsedContent.imageUrls.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        if (showImagePreviews || imagePreviewRevealed) {
-                            ImagePreviewGrid(
-                                images = parsedContent.images,
-                                onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
-                            )
-                        } else {
-                            PreviewLoadPlaceholder(
-                                label = "画像 ${parsedContent.imageUrls.size}枚",
-                                onReveal = { imagePreviewRevealed = true },
-                            )
-                        }
-                    }
+                    NoteTextAndImages(
+                        blocks = parsedContent.bodyBlocks,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        customEmojis = event.tags.customEmojiMap(),
+                        onProfileClick = onUserClick,
+                        profiles = profiles,
+                        onHashtagClick = onHashtagClick,
+                        showImages = showImagePreviews || imagePreviewRevealed,
+                        onRevealImages = { imagePreviewRevealed = true },
+                        onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
+                        imageSpacing = 8.dp,
+                    )
                     parsedContent.playableMedia.forEach { media ->
                         Spacer(modifier = Modifier.height(8.dp))
                         InlineMediaPlayer(

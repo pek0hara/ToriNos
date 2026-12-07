@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -143,31 +145,20 @@ internal fun QuotePreview(
                 onReveal = { sensitiveContentRevealed = true },
             )
         } else {
-            if (parsedContent.textContent.isNotBlank()) {
-                CollapsibleNoteText(
-                    text = parsedContent.textContent,
-                    style = MaterialTheme.typography.bodySmall,
-                    customEmojis = event.tags.customEmojiMap(),
-                    onProfileClick = { onNoteClick?.invoke(event.id) },
-                    profiles = profiles,
-                    onHashtagClick = null,
-                )
-            }
-            if (parsedContent.imageUrls.isNotEmpty()) {
-                if (showImagePreview || imagePreviewRevealed) {
-                    ImagePreviewGrid(
-                        images = parsedContent.images,
-                        singleImageMaxHeight = 180.dp,
-                        fillWidthWhenHeightCapped = true,
-                        onImageClick = onImageClick,
-                    )
-                } else {
-                    PreviewLoadPlaceholder(
-                        label = "画像 ${parsedContent.imageUrls.size}枚",
-                        onReveal = { imagePreviewRevealed = true },
-                    )
-                }
-            }
+            NoteTextAndImages(
+                blocks = parsedContent.bodyBlocks,
+                textStyle = MaterialTheme.typography.bodySmall,
+                customEmojis = event.tags.customEmojiMap(),
+                onProfileClick = { onNoteClick?.invoke(event.id) },
+                profiles = profiles,
+                onHashtagClick = null,
+                showImages = showImagePreview || imagePreviewRevealed,
+                onRevealImages = { imagePreviewRevealed = true },
+                onImageClick = onImageClick,
+                imageSpacing = 0.dp,
+                singleImageMaxHeight = 180.dp,
+                fillWidthWhenHeightCapped = true,
+            )
             parsedContent.playableMedia.forEach { media ->
                 InlineMediaPlayer(
                     media = media,
@@ -175,6 +166,64 @@ internal fun QuotePreview(
                     showPoster = showImagePreview || imagePreviewRevealed,
                     maxHeight = 180.dp,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 本文の文章と画像を、書かれた順に並べる。文章の後に画像が続くだけの投稿は、これまでどおり文章の下に画像が1つのグリッドで出る。
+ * 画像を隠す設定のときは、画像のまとまりごとに「画像 n枚」を出し、どれかを押すと全部を出す。
+ */
+@Composable
+internal fun NoteTextAndImages(
+    blocks: List<NoteBodyBlock>,
+    textStyle: androidx.compose.ui.text.TextStyle,
+    customEmojis: Map<String, String>,
+    onProfileClick: (pubkey: String) -> Unit,
+    profiles: Map<String, NostrProfile>,
+    onHashtagClick: ((tag: String) -> Unit)?,
+    showImages: Boolean,
+    onRevealImages: () -> Unit,
+    onImageClick: (List<String>, Int) -> Unit,
+    /** 画像のまとまりの上に空ける間。親の Column が間を空けるときは 0。 */
+    imageSpacing: androidx.compose.ui.unit.Dp,
+    singleImageMaxHeight: androidx.compose.ui.unit.Dp = 400.dp,
+    fillWidthWhenHeightCapped: Boolean = false,
+) {
+    // 拡大表示では、どのまとまりから開いても投稿の全画像をめくれるようにする。
+    val allImageUrls = remember(blocks) {
+        blocks.filterIsInstance<NoteBodyBlock.Images>().flatMap { block -> block.images.map { it.url } }
+    }
+    blocks.forEachIndexed { index, block ->
+        when (block) {
+            is NoteBodyBlock.Text -> {
+                // 画像の下に続く文章は、画像との間を少し空ける。
+                if (index > 0 && imageSpacing > 0.dp) Spacer(modifier = Modifier.height(imageSpacing))
+                CollapsibleNoteText(
+                    text = block.text,
+                    style = textStyle,
+                    customEmojis = customEmojis,
+                    onProfileClick = onProfileClick,
+                    profiles = profiles,
+                    onHashtagClick = onHashtagClick,
+                )
+            }
+            is NoteBodyBlock.Images -> {
+                if (imageSpacing > 0.dp) Spacer(modifier = Modifier.height(imageSpacing))
+                if (showImages) {
+                    ImagePreviewGrid(
+                        images = block.images,
+                        singleImageMaxHeight = singleImageMaxHeight,
+                        fillWidthWhenHeightCapped = fillWidthWhenHeightCapped,
+                        onImageClick = { _, i -> onImageClick(allImageUrls, block.startIndex + i) },
+                    )
+                } else {
+                    PreviewLoadPlaceholder(
+                        label = "画像 ${block.images.size}枚",
+                        onReveal = onRevealImages,
+                    )
+                }
             }
         }
     }
