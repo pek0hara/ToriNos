@@ -340,8 +340,15 @@ internal fun AppSessionCoordinator(
         val notificationsViewModel = ownPubkey?.let { pubkey ->
             viewModel<NotificationsViewModel>(
                 key = "notifications-$pubkey",
+                // 通知のドロワーも同じキーでこれを使うので、Yo を返す送信器もここで渡す（先に作った方が使われる）。
                 factory = viewModelFactory {
-                    initializer { NotificationsViewModel(pubkey, accountSession.muteStore) }
+                    initializer {
+                        NotificationsViewModel(
+                            pubkey,
+                            accountSession.muteStore,
+                            accountSession.signer.takeIf { it.pubkey == pubkey }?.let { com.nostr.torinos.yo.defaultYoSender(it) },
+                        )
+                    }
                 },
             )
         }
