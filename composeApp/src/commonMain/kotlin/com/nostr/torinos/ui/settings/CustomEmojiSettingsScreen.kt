@@ -40,6 +40,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.nostr.torinos.ui.components.ExpandedImageDialog
+import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.emoji.EmojiSetAddress
 import com.nostr.torinos.ui.profile.FollowedUsersSheet
@@ -103,6 +111,7 @@ fun CustomEmojiSettingsScreen(
     // 検索欄は普段は畳んでおき、検索語を渡されて開いたときだけ最初から出す。
     var searchOpen by rememberSaveable { mutableStateOf(initialQuery.isNotBlank()) }
     var openedSet by remember { mutableStateOf<EmojiSetView?>(null) }
+    var expandedImageUrl by remember { mutableStateOf<String?>(null) }
     var didOpenRequestedSet by remember(initialQuery, initialImageUrl, initialSetAddress) { mutableStateOf(false) }
     val filteredPublishedSets = remember(discovery.publishedSets, preferences.sets, discoverQuery, showRegisteredOnly) {
         discovery.publishedSets.filterEmojiSets(discoverQuery, showRegisteredOnly, preferences.sets)
@@ -273,6 +282,25 @@ fun CustomEmojiSettingsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            // 絵文字から開いてセットが決まらなかったときも、押した絵文字を大きく見せる（押すと全画面）。
+            if (initialImageUrl.isNotBlank()) {
+                RequestedEmojiPreview(
+                    shortcode = initialQuery,
+                    imageUrl = initialImageUrl,
+                    note = requestedEmojiPreviewNote(
+                        listContent = emojiDiscoveryListContent(
+                            listLoaded = discovery.listLoaded,
+                            isListLoading = isListLoading,
+                            showRegisteredOnly = showRegisteredOnly,
+                            isEmpty = filteredPublishedSets.isEmpty(),
+                        ),
+                        queryChanged = discoverQuery != initialQuery,
+                        showRegisteredOnly = showRegisteredOnly,
+                    ),
+                    onExpand = { expandedImageUrl = initialImageUrl },
+                )
+                HorizontalDivider()
+            }
             if (searchOpen) {
                 EmojiSearchField(
                     value = discoverQuery,
@@ -386,6 +414,10 @@ fun CustomEmojiSettingsScreen(
         }
     }
 
+    expandedImageUrl?.let { url ->
+        ExpandedImageDialog(imageUrls = listOf(url), initialIndex = 0, onDismiss = { expandedImageUrl = null })
+    }
+
     adoptersSet?.let { set ->
         val users = adopters[set.address].orEmpty()
         FollowedUsersSheet(
@@ -394,5 +426,34 @@ fun CustomEmojiSettingsScreen(
             onDismiss = { adoptersSet = null },
             onOpenProfile = onOpenProfile,
         )
+    }
+}
+
+/** 押した絵文字の見本。セットの詳細画面の見本と同じ形にする。 */
+@Composable
+private fun RequestedEmojiPreview(shortcode: String, imageUrl: String, note: String?, onExpand: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NetworkImage(
+            url = imageUrl,
+            contentDescription = ":$shortcode:",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(80.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onExpand),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = ":$shortcode:",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

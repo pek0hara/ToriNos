@@ -175,3 +175,18 @@ internal fun shouldOfferMoreEmojiReferences(
     autoRequests: List<EmojiSetAddress>,
     isLoading: Boolean,
 ): Boolean = pendingReferences > 0 && autoRequests.isEmpty() && !isLoading
+
+/**
+ * 絵文字から開いたのにセットを1つに決められなかったとき、上に出す見本の添え書き。
+ * 検索語を変えたか「登録済みのみ」に絞った後は、一覧がこの絵文字の検索結果ではなくなるので出さない。
+ */
+internal fun requestedEmojiPreviewNote(
+    listContent: EmojiDiscoveryListContent,
+    queryChanged: Boolean,
+    showRegisteredOnly: Boolean,
+): String? = when {
+    queryChanged || showRegisteredOnly -> null
+    listContent == EmojiDiscoveryListContent.Loading -> "この絵文字を含むセットを探しています…"
+    listContent == EmojiDiscoveryListContent.Empty -> "この絵文字を含む公開セットは見つかりませんでした"
+    else -> "同じ名前の絵文字を含むセットの候補です（画像が違うことがあります）"
+}
