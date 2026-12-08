@@ -119,6 +119,11 @@ internal class InteractionStatsStore(
         }
     }
 
+    /** 保存した結果があれば読むだけ。古くても取り直さない（並びの参考に使う画面向け）。 */
+    fun loadSaved(subject: String) {
+        scope.launch { mutex.withLock { loadLocked(subject) } }
+    }
+
     private suspend fun startFetch(subject: String) {
         mutex.withLock {
             if (jobs[subject]?.isActive == true) return

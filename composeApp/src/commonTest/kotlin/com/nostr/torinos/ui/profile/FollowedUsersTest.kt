@@ -19,6 +19,21 @@ class FollowedUsersTest {
     }
 
     @Test
+    fun usersWithInteractionsComeFirstInRankOrder() {
+        val profiles = mapOf(
+            "a" to NostrProfile(name = "あ"),
+            "b" to NostrProfile(name = "い"),
+            "c" to NostrProfile(name = "う"),
+        )
+        // c・z とのやり取りが多い順。やり取りのない a・b は名前順で後ろ。
+        val rank = mapOf("c" to 0, "z" to 1)
+
+        val result = sortFollowedUsers(listOf("a", "b", "z", "c"), profiles, rank)
+
+        assertEquals(listOf("c", "z", "a", "b"), result)
+    }
+
+    @Test
     fun usersCanBeFilteredByNameOrNip05() {
         val profiles = mapOf(
             "a" to NostrProfile(displayName = "かもめ", name = "kamome"),

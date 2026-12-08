@@ -159,6 +159,26 @@ class InteractionStatsStoreTest {
     }
 
     @Test
+    fun loadSavedReadsOnlyWhatIsStoredEvenIfStale() = runTest {
+        val storage = mutableMapOf<String, String>()
+        val clock = Clock()
+        val first = store(FakeSource(listOf(like(10, alice, me))), storage, clock)
+        first.request(me)
+        runCurrent()
+
+        clock.now += InteractionStatsStore.STALE_MS * 10
+        val source = FakeSource()
+        val second = store(source, storage, clock)
+        second.loadSaved(me)
+        second.loadSaved(bob)
+        runCurrent()
+
+        assertEquals(0, source.fetches)
+        assertEquals(listOf(alice), second.summaries.value.getValue(me).ranked.map { it.first })
+        assertTrue(bob !in second.summaries.value)
+    }
+
+    @Test
     fun keepsOnlyTheMostRecentSubjectsButNeverThePinnedOne() = runTest {
         val storage = mutableMapOf<String, String>()
         val store = store(FakeSource(listOf(like(10, alice, me))), storage, Clock(), maxStored = 2)

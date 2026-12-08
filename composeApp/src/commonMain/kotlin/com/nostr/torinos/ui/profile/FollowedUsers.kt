@@ -37,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.account.LocalAccountSession
+import com.nostr.torinos.interaction.InteractionStatsStore
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
@@ -50,6 +52,22 @@ internal const val FOLLOWED_USERS_SUMMARY_COUNT = 5
 private const val FILTER_THRESHOLD = 10
 
 private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
+
+/**
+ * ログイン中のアカウントとのやり取りの順位（pubkey → 順位）。保存済みの集計があるときだけ使い、
+ * この画面のために取りに行かない（集計はフォロー一覧などを開いたときに取られる）。
+ */
+@Composable
+internal fun rememberOwnInteractionRank(): Map<String, Int> {
+    val own = LocalAccountSession.current?.pubkey ?: return emptyMap()
+    val store = InteractionStatsStore.shared
+    LaunchedEffect(own) { store.loadSaved(own) }
+    val flow = remember(own) { store.observe(own) }
+    val summary by flow.collectAsState(initial = store.summaries.value[own])
+    return remember(summary) {
+        summary?.ranked.orEmpty().withIndex().associate { (index, entry) -> entry.first to index }
+    }
+}
 
 /** 端末のキャッシュにあるプロフィールを追従する。通信はしない。 */
 @Composable
@@ -71,12 +89,17 @@ private fun RequestProfiles(pubkeys: Set<String>) {
     }
 }
 
-/** 表示名順に並べる。名前を取得できていない人は後ろにまとめる。 */
+/**
+ * やり取りのある人を [interactionRank]（pubkey → 順位、小さいほど多い）の順で先に、
+ * 残りを表示名順に並べる。名前を取得できていない人は後ろにまとめる。
+ */
 internal fun sortFollowedUsers(
     pubkeys: List<String>,
     profiles: Map<String, NostrProfile>,
+    interactionRank: Map<String, Int> = emptyMap(),
 ): List<String> = pubkeys.sortedWith(
-    compareBy<String> { profiles[it]?.bestName == null }
+    compareBy<String> { interactionRank[it] ?: Int.MAX_VALUE }
+        .thenBy { profiles[it]?.bestName == null }
         .thenBy { profiles[it]?.bestName?.lowercase().orEmpty() }
         .thenBy { it },
 )
@@ -107,8 +130,9 @@ internal fun FollowedUsersSummary(
     avatarOutline: Color = MaterialTheme.colorScheme.surface,
 ) {
     val cached = rememberCachedProfiles(users)
-    val shown = remember(users, cached) {
-        sortFollowedUsers(users, cached).take(FOLLOWED_USERS_SUMMARY_COUNT)
+    val rank = rememberOwnInteractionRank()
+    val shown = remember(users, cached, rank) {
+        sortFollowedUsers(users, cached, rank).take(FOLLOWED_USERS_SUMMARY_COUNT)
     }
     // 一覧を開くまでは、重ねて表示する数人分だけ取得する。並びが変わっても取り直さない。
     val requested = remember(users) { shown.toSet() }
@@ -142,7 +166,8 @@ internal fun FollowedUsersSummary(
                         text = "+$rest",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.offset(x = (-8 * shown.size + 4).dp),
+                        // 最後のアイコンは -8×(人数-1) ずれているので、その右端から少し空ける。
+                        modifier = Modifier.offset(x = (-8 * (shown.size - 1) + 4).dp),
                     )
                 }
             }
@@ -174,8 +199,9 @@ internal fun FollowedUsersPage(
     val profiles = rememberCachedProfiles(users)
     RequestProfiles(remember(users) { users.toSet() })
     var query by remember { mutableStateOf("") }
-    val visibleUsers = remember(users, profiles, query) {
-        filterFollowedUsers(sortFollowedUsers(users, profiles), profiles, query)
+    val rank = rememberOwnInteractionRank()
+    val visibleUsers = remember(users, profiles, query, rank) {
+        filterFollowedUsers(sortFollowedUsers(users, profiles, rank), profiles, query)
     }
     Column(
         modifier = Modifier
