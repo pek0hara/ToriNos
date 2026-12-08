@@ -119,6 +119,23 @@ internal data class FooterConfig(
     }
 
     /**
+     * [item] を [placement] のまとまりの [index] 番目（[item] 自身を除いて数える）に置く。範囲外の [index] は端に寄せる。
+     * フィードはフッターから出さない。メニューの設定は [of] で末尾に戻る。
+     */
+    fun placedAt(item: FooterItem, placement: FooterPlacement, index: Int): FooterConfig {
+        if (placement != FooterPlacement.Bar && !item.canLeaveBar) return this
+        fun zone(p: FooterPlacement) = order.filter { it != item && placementOf(it) == p }.toMutableList()
+        val zones = FooterPlacement.entries.associateWith(::zone)
+        val target = zones.getValue(placement)
+        target.add(index.coerceIn(0, target.size), item)
+        return of(
+            FooterPlacement.entries.flatMap(zones::getValue),
+            if (placement == FooterPlacement.Menu) menu + item else menu - item,
+            if (placement == FooterPlacement.Hidden) hidden + item else hidden - item,
+        )
+    }
+
+    /**
      * [item] を、同じ置き場所の [delta] 方向の隣と入れ替える。端を越える移動は無視する。
      * メニューの設定は末尾に固定なので動かさず、ほかの項目も設定の後ろへは行かない。
      */

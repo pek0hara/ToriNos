@@ -153,6 +153,7 @@ import com.nostr.torinos.ui.relay.RelaySettingsScreen
 import com.nostr.torinos.ui.search.SearchScreen
 import com.nostr.torinos.ui.settings.AccountSwitcherSheet
 import com.nostr.torinos.ui.settings.CustomEmojiSettingsScreen
+import com.nostr.torinos.ui.settings.SettingsPage
 import com.nostr.torinos.ui.settings.SettingsScreen
 import com.nostr.torinos.ui.service.EmojiServiceHeader
 import com.nostr.torinos.ui.service.ServiceTab
@@ -185,6 +186,8 @@ import kotlin.time.Clock
 @Serializable data class FollowingRoute(val pubkey: String)
 @Serializable data class FollowersRoute(val pubkey: String)
 @Serializable data class SearchRoute(val query: String = "")
+/** 設定の分類ごとの画面。[page] は [SettingsPage.key]。 */
+@Serializable data class SettingsPageRoute(val page: String)
 @Serializable data class CustomEmojiRoute(
     val query: String = "",
     val imageUrl: String = "",
@@ -222,6 +225,9 @@ internal fun AppSessionCoordinator(
         val nav = rememberNavController()
         val backStackEntry by nav.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
+        // 設定の分類ごとの画面にいるときも、フッターやレールの「設定」を選択中にする。
+        val isSettingsRoute = currentRoute == "settings" ||
+            backStackEntry?.destination?.hasRoute<SettingsPageRoute>() == true
         // 簡易コンポーザーと PostSheet が同じ入力状態・送信処理を共有する。
         val postViewModel = accountSessionViewModel<PostViewModel>(
             key = "post-composer",
@@ -665,6 +671,7 @@ internal fun AppSessionCoordinator(
             destinations.forEach { destination ->
                 when (destination) {
                     SidePanelDestination.Settings -> nav.navigate("settings")
+                    is SidePanelDestination.SettingsSubPage -> nav.navigate(SettingsPageRoute(destination.page.key))
                     SidePanelDestination.MuteList -> nav.navigate("mute-list")
                     SidePanelDestination.NgWords -> nav.navigate("ng-words")
                     SidePanelDestination.RelaySettings -> nav.navigate("relay-settings")
@@ -1251,8 +1258,10 @@ internal fun AppSessionCoordinator(
         // 右パネルの画面。設定の子画面はパネル内に積み、投稿は中央、ユーザーは左パネルで開く。
         val sidePanelScreen: @Composable (SidePanelDestination) -> Unit = { destination ->
             when (destination) {
-                SidePanelDestination.Settings -> SettingsScreen(
+                SidePanelDestination.Settings, is SidePanelDestination.SettingsSubPage -> SettingsScreen(
                     ownPubkey = ownPubkey,
+                    page = (destination as? SidePanelDestination.SettingsSubPage)?.page,
+                    onOpenPage = { sidePanelNavigator.push(SidePanelDestination.SettingsSubPage(it)) },
                     onBack = sidePanelNavigator::back,
                     onAccountChanged = {},
                     onAddAccountClick = {
@@ -1408,7 +1417,7 @@ internal fun AppSessionCoordinator(
                     selected = when (item) {
                         FooterItem.Feed -> currentRoute == "feed"
                         FooterItem.Journal -> currentRoute == "journal"
-                        FooterItem.Settings -> currentRoute == "settings"
+                        FooterItem.Settings -> isSettingsRoute
                         else -> isServiceRoute && activeServiceTab == item.serviceTab
                     },
                     onClick = when (item) {
@@ -1509,7 +1518,7 @@ internal fun AppSessionCoordinator(
                             NavigationRailItem(
                                 icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                 label = { Text("設定") },
-                                selected = currentRoute == "settings",
+                                selected = isSettingsRoute,
                                 colors = appNavigationRailItemColors(),
                                 onClick = { openSettings() },
                                 modifier = Modifier.padding(bottom = 12.dp),
@@ -1653,7 +1662,12 @@ internal fun AppSessionCoordinator(
                                     .graphicsLayer {
                                         translationY = bottomBarHeightPx * activeFeedChromeCollapseFraction()
                                     }
-                                    .background(MaterialTheme.colorScheme.background),
+                                    // フッターを隠しているフィードは、リストを下端の余白の裏まで描く（エッジトゥエッジ）。
+                                    // 塗ると、ホームインジケーターの帯だけ本文が切れて見える。
+                                    .then(
+                                        if (isFooterBarHidden && isFeedRoute) Modifier
+                                        else Modifier.background(MaterialTheme.colorScheme.background),
+                                    ),
                             ) {
                                 // フッターを隠しているときは、下端の余白の分だけ空けて、本文が操作領域に潜らないようにする。
                                 if (!isFooterBarHidden) AppBottomBarRow(
@@ -2162,9 +2176,12 @@ internal fun AppSessionCoordinator(
                             longBackgroundResetRequest = feedLongBackgroundResetRequest,
                         )
                     }
-                    composable("settings") {
+                    // 設定のトップ（目次）と分類ごとの画面は同じ画面に page を渡して出し分ける。
+                    val settingsScreen: @Composable (SettingsPage?) -> Unit = { page ->
                         SettingsScreen(
                             ownPubkey = ownPubkey,
+                            page = page,
+                            onOpenPage = { nav.navigate(SettingsPageRoute(it.key)) },
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             onAccountChanged = {},
                             onAddAccountClick = {
@@ -2176,6 +2193,10 @@ internal fun AppSessionCoordinator(
                             onCustomEmojiClick = { nav.navigate(CustomEmojiRoute()) },
                             onRelaySettingsClick = ::requestRelaySettings,
                         )
+                    }
+                    composable("settings") { settingsScreen(null) }
+                    composable<SettingsPageRoute> { backStack ->
+                        settingsScreen(SettingsPage.fromKey(backStack.toRoute<SettingsPageRoute>().page))
                     }
                     composable("mute-list") {
                         MuteListScreen(

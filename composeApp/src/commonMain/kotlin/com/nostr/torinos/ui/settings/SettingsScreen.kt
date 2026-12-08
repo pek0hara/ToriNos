@@ -71,6 +71,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     ownPubkey: String?,
+    page: SettingsPage? = null,
+    onOpenPage: (SettingsPage) -> Unit = {},
     onBack: () -> Unit = {},
     onAccountChanged: (String?) -> Unit = {},
     onAddAccountClick: () -> Unit = {},
@@ -132,11 +134,21 @@ fun SettingsScreen(
         if (!state.isSecretKeyVisible) nsec = null
     }
 
+    val isSignedIn = npub != null && accountViewModel != null
+    val canPush = uploadSession != null && !com.nostr.torinos.crypto.isWebPlatform
+    val menuEntries = remember(isSignedIn, hasAccountSession, canPush) {
+        settingsMenuEntries(
+            isSignedIn = isSignedIn,
+            canSign = ownPubkey != null && hasAccountSession,
+            canPush = canPush,
+        )
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             AppTopBar(
-                title = { Text("設定") },
+                title = { Text(page?.title ?: "設定") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -153,120 +165,165 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            item {
-                FooterSettingsSection(
-                    config = footerConfig,
-                    onConfigChange = DisplayPreferencesStore::setFooterConfig,
-                    showFooterBar = showFooterBar,
-                    onShowFooterBarChange = DisplayPreferencesStore::setShowFooterBar,
-                )
-                HorizontalDivider()
-            }
-            item {
-                DisplaySection(
-                    showImagePreviews = showImagePreviews,
-                    showXPreviews = showXPreviews,
-                    onShowImagePreviewsChange = DisplayPreferencesStore::setShowImagePreviews,
-                    onShowXPreviewsChange = DisplayPreferencesStore::setShowXPreviews,
-                    fontScale = fontScale,
-                    onFontScaleChange = DisplayPreferencesStore::setFontScale,
-                    useFooterComposer = useFooterComposer,
-                    onUseFooterComposerChange = DisplayPreferencesStore::setUseFooterComposer,
-                    replyAsComment = timelineReplyKind == TimelineReplyKind.Comment,
-                    onReplyAsCommentChange = { asComment ->
-                        DisplayPreferencesStore.setTimelineReplyKind(
-                            if (asComment) TimelineReplyKind.Comment else TimelineReplyKind.Note,
+            when (page) {
+                null -> {
+                    val account = accountViewModel
+                    if (ownPubkey != null && npub != null && account != null) {
+                        item(key = "account-header") {
+                            SettingsAccountHeader(
+                                pubkey = ownPubkey,
+                                npub = npub,
+                                profile = state.profiles[ownPubkey],
+                                otherAccountCount = state.accounts.count { it.pubkeyHex != ownPubkey },
+                                onClick = { onOpenPage(SettingsPage.Account) },
+                            )
+                            HorizontalDivider()
+                        }
+                    }
+                    menuEntries.forEach { entry ->
+                        item(key = entry.title) {
+                            if (entry.startsGroup) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            SettingsMenuRow(
+                                entry = entry,
+                                onClick = {
+                                    when (val target = entry.target) {
+                                        is SettingsMenuTarget.Page -> onOpenPage(target.page)
+                                        SettingsMenuTarget.CustomEmoji -> onCustomEmojiClick()
+                                        SettingsMenuTarget.Relays -> onRelaySettingsClick()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                SettingsPage.Display -> {
+                    item {
+                        DisplaySection(
+                            showImagePreviews = showImagePreviews,
+                            showXPreviews = showXPreviews,
+                            onShowImagePreviewsChange = DisplayPreferencesStore::setShowImagePreviews,
+                            onShowXPreviewsChange = DisplayPreferencesStore::setShowXPreviews,
+                            fontScale = fontScale,
+                            onFontScaleChange = DisplayPreferencesStore::setFontScale,
                         )
-                    },
-                )
-                HorizontalDivider()
-            }
-            item {
-                ZapSettingsSection(ownPubkey = ownPubkey.takeIf { hasAccountSession })
-                HorizontalDivider()
-            }
-            if (ownPubkey != null && hasAccountSession) {
-                item {
-                    ProfileDetailsSection(ownPubkey = ownPubkey)
-                    HorizontalDivider()
+                        HorizontalDivider()
+                    }
+                    item {
+                        ZapSettingsSection(ownPubkey = ownPubkey.takeIf { hasAccountSession })
+                    }
                 }
-            }
-            item {
-                FilterSection(
-                    onMuteListClick = onMuteListClick,
-                    onNgWordClick = onNgWordClick,
-                )
-                HorizontalDivider()
-            }
-            if (uploadSession != null) {
-                item(key = "upload-servers-${uploadSession.pubkey}") {
-                    UploadServerSettingsSection(session = uploadSession)
-                    HorizontalDivider()
+                SettingsPage.Navigation -> {
+                    item {
+                        FooterSettingsSection(
+                            config = footerConfig,
+                            onConfigChange = DisplayPreferencesStore::setFooterConfig,
+                            showFooterBar = showFooterBar,
+                            onShowFooterBarChange = DisplayPreferencesStore::setShowFooterBar,
+                        )
+                    }
                 }
-            }
-            if (hasAccountSession) {
-                item {
-                    DefaultReactionSettingsSection()
-                    HorizontalDivider()
+                SettingsPage.Posting -> {
+                    item {
+                        ComposeSettingsSection(
+                            useFooterComposer = useFooterComposer,
+                            onUseFooterComposerChange = DisplayPreferencesStore::setUseFooterComposer,
+                            replyAsComment = timelineReplyKind == TimelineReplyKind.Comment,
+                            onReplyAsCommentChange = { asComment ->
+                                DisplayPreferencesStore.setTimelineReplyKind(
+                                    if (asComment) TimelineReplyKind.Comment else TimelineReplyKind.Note,
+                                )
+                            },
+                        )
+                    }
+                    if (hasAccountSession) {
+                        item {
+                            HorizontalDivider()
+                            DefaultReactionSettingsSection()
+                        }
+                    }
+                    if (uploadSession != null) {
+                        item(key = "upload-servers-${uploadSession.pubkey}") {
+                            HorizontalDivider()
+                            UploadServerSettingsSection(session = uploadSession)
+                        }
+                    }
                 }
-            }
-            if (ownPubkey != null && hasAccountSession) {
-                item {
-                    ChatSettingsSection(ownPubkey = ownPubkey)
-                    HorizontalDivider()
+                SettingsPage.Notifications -> {
+                    if (canPush) {
+                        item(key = "push-${uploadSession.pubkey}") {
+                            PushSettingsSection(session = uploadSession)
+                        }
+                    }
                 }
-            }
-            item {
-                SettingsLinkSection("絵文字", "カスタム絵文字", onCustomEmojiClick)
-                HorizontalDivider()
-                SettingsLinkSection("リレー", "投稿先リレー", onRelaySettingsClick)
-                HorizontalDivider()
-            }
-            val account = accountViewModel
-            if (npub != null && account != null) {
-                item {
-                    AccountSwitcherSection(
-                        accounts = state.accounts,
-                        profiles = state.profiles,
-                        activePubkey = ownPubkey,
-                        isProcessing = state.isAccountActionProcessing,
-                        onSwitch = { pubkey -> account.switchAccount(pubkey, onAccountChanged) },
-                        onDeleteStoredAccount = {
-                            account.clearAccountActionError()
-                            pendingDeleteStoredAccount = it
-                        },
-                        onAddAccountClick = onAddAccountClick,
-                    )
-                    HorizontalDivider()
+                SettingsPage.Chat -> {
+                    if (ownPubkey != null && hasAccountSession) {
+                        item {
+                            ChatSettingsSection(ownPubkey = ownPubkey)
+                        }
+                    }
                 }
-                item {
-                    KeySection(
-                        signerMethod = com.nostr.torinos.account.LocalAccountSession.current?.signer?.method
-                            ?: com.nostr.torinos.account.SignerMethod.PrivateKey,
-                        npub = npub,
-                        nsec = nsec,
-                        isSecretVisible = state.isSecretKeyVisible,
-                        nsecClipboardCopied = nsecClipboardCopied,
-                        error = state.keyError,
-                        onShowSecret = account::showSecretKey,
-                        onHideSecret = account::hideSecretKey,
-                        onCopySecret = account::copySecretKey,
-                    )
-                    HorizontalDivider()
+                SettingsPage.Mute -> {
+                    item {
+                        FilterSection(
+                            onMuteListClick = onMuteListClick,
+                            onNgWordClick = onNgWordClick,
+                        )
+                    }
                 }
-                item {
-                    AccountSection(
-                        isProcessing = state.isAccountActionProcessing,
-                        error = state.accountActionError,
-                        onLogoutClick = {
-                            account.clearAccountActionError()
-                            showLogoutDialog = true
-                        },
-                        onDeleteAccountClick = {
-                            account.clearAccountActionError()
-                            showDeleteAccountDialog = true
-                        },
-                    )
+                SettingsPage.Account -> {
+                    val account = accountViewModel
+                    if (ownPubkey != null && hasAccountSession) {
+                        item {
+                            ProfileDetailsSection(ownPubkey = ownPubkey)
+                            HorizontalDivider()
+                        }
+                    }
+                    if (npub != null && account != null) {
+                        item {
+                            AccountSwitcherSection(
+                                accounts = state.accounts,
+                                profiles = state.profiles,
+                                activePubkey = ownPubkey,
+                                isProcessing = state.isAccountActionProcessing,
+                                onSwitch = { pubkey -> account.switchAccount(pubkey, onAccountChanged) },
+                                onDeleteStoredAccount = {
+                                    account.clearAccountActionError()
+                                    pendingDeleteStoredAccount = it
+                                },
+                                onAddAccountClick = onAddAccountClick,
+                            )
+                            HorizontalDivider()
+                        }
+                        item {
+                            KeySection(
+                                signerMethod = com.nostr.torinos.account.LocalAccountSession.current?.signer?.method
+                                    ?: com.nostr.torinos.account.SignerMethod.PrivateKey,
+                                npub = npub,
+                                nsec = nsec,
+                                isSecretVisible = state.isSecretKeyVisible,
+                                nsecClipboardCopied = nsecClipboardCopied,
+                                error = state.keyError,
+                                onShowSecret = account::showSecretKey,
+                                onHideSecret = account::hideSecretKey,
+                                onCopySecret = account::copySecretKey,
+                            )
+                            HorizontalDivider()
+                        }
+                        item {
+                            AccountSection(
+                                isProcessing = state.isAccountActionProcessing,
+                                error = state.accountActionError,
+                                onLogoutClick = {
+                                    account.clearAccountActionError()
+                                    showLogoutDialog = true
+                                },
+                                onDeleteAccountClick = {
+                                    account.clearAccountActionError()
+                                    showDeleteAccountDialog = true
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -737,24 +794,13 @@ private fun DisplaySection(
     onShowXPreviewsChange: (Boolean) -> Unit,
     fontScale: AppFontScale,
     onFontScaleChange: (AppFontScale) -> Unit,
-    useFooterComposer: Boolean,
-    onUseFooterComposerChange: (Boolean) -> Unit,
-    replyAsComment: Boolean,
-    onReplyAsCommentChange: (Boolean) -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        Text(
-            text = "表示",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        // よく触る文字サイズを先頭に置く。
+        // よく触る文字サイズを先頭に置く。画面の題が「表示」なので、節の見出しは付けない。
         FontScaleRow(selected = fontScale, onSelect = onFontScaleChange)
         DisplayToggleRow(
             label = "画像プレビュー",
@@ -765,6 +811,28 @@ private fun DisplaySection(
             label = "X投稿プレビュー",
             checked = showXPreviews,
             onCheckedChange = onShowXPreviewsChange,
+        )
+    }
+}
+
+/** 投稿画面の先頭の「書くとき」。入力欄の開き方と、返信の kind。 */
+@Composable
+private fun ComposeSettingsSection(
+    useFooterComposer: Boolean,
+    onUseFooterComposerChange: (Boolean) -> Unit,
+    replyAsComment: Boolean,
+    onReplyAsCommentChange: (Boolean) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+    ) {
+        Text(
+            text = "書くとき",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 4.dp),
         )
         // スイッチの名前だけでは何が変わるか伝わりにくいので、＋を押したときの違いを添える。
         DisplayToggleRow(
@@ -900,12 +968,6 @@ private fun FilterSection(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        Text(
-            text = "フィルタリング",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
         FilterNavRow(label = "ミュートリスト", onClick = onMuteListClick)
         FilterNavRow(label = "NGワード", onClick = onNgWordClick)
     }
@@ -931,19 +993,6 @@ private fun FilterNavRow(label: String, onClick: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
-    }
-}
-
-@Composable
-private fun SettingsLinkSection(title: String, label: String, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        FilterNavRow(label = label, onClick = onClick)
     }
 }
 

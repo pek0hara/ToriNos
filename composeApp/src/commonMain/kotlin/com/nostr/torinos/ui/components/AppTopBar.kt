@@ -73,19 +73,12 @@ fun AppTopBar(
                     title()
                 }
             },
-            navigationIcon = {
-                // フッターを隠しているとき、タブの最上位の画面ではアバターの右に≡を出す（LocalHeaderTabMenu）。
-                val tabMenu = LocalHeaderTabMenu.current
-                if (tabMenu == null) {
-                    navigationIcon()
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        navigationIcon()
-                        HeaderTabMenuButton(tabMenu)
-                    }
-                }
+            navigationIcon = navigationIcon,
+            actions = {
+                actions()
+                // フッターを隠しているとき、タブの最上位の画面では右端（通知などの右）に≡を出す（LocalHeaderTabMenu）。
+                LocalHeaderTabMenu.current?.let { HeaderTabMenuButton(it) }
             },
-            actions = actions,
             modifier = Modifier.height(60.dp),
             windowInsets = WindowInsets(0),
             colors = TopAppBarDefaults.topAppBarColors(

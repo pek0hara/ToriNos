@@ -104,6 +104,7 @@ private fun SidePanelColumn(width: Dp, content: @Composable () -> Unit) {
 /** 右パネルに表示する画面。 */
 internal sealed interface SidePanelDestination {
     data object Settings : SidePanelDestination
+    data class SettingsSubPage(val page: com.nostr.torinos.ui.settings.SettingsPage) : SidePanelDestination
     data object MuteList : SidePanelDestination
     data object NgWords : SidePanelDestination
     data object RelaySettings : SidePanelDestination

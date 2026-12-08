@@ -91,8 +91,8 @@ internal class HeaderTabMenu(
 )
 
 /**
- * 各タブの最上位の画面にだけ渡す≡の一覧。値があれば `AppTopBar` がアバターの右に≡を出す。
- * 詳細画面には渡さないので、戻るボタンの右に≡が並ぶことはない。
+ * 各タブの最上位の画面にだけ渡す≡の一覧。値があれば `AppTopBar` が右端（通知などの右）に≡を出す。
+ * 詳細画面には渡さないので、詳細画面のヘッダーに≡が並ぶことはない。
  */
 internal val LocalHeaderTabMenu = compositionLocalOf<HeaderTabMenu?> { null }
 
@@ -102,8 +102,8 @@ internal fun HeaderTabMenuButton(menu: HeaderTabMenu) {
     FooterMenuButton(
         entries = menu.entries,
         trailingEntries = menu.trailingEntries,
-        // ヘッダーの左端から下へ開く。
-        offset = DpOffset(x = 4.dp, y = 0.dp),
+        // ヘッダーの右端から下へ開く。
+        offset = DpOffset(x = 0.dp, y = 0.dp),
     ) { _, _, onClick ->
         IconButton(onClick = onClick) {
             Icon(Icons.Default.Menu, contentDescription = FooterMenuLabel)
