@@ -36,6 +36,8 @@ class FeedViewModel(
     reactionTimeline: Boolean = false,
     /** 当時のタイムライン（docs/timeline-at-post-design.md）。この時刻から過去へ読み、新着は取らない。 */
     historyUntil: Long? = null,
+    /** 投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。フォロー中フィードだけ。 */
+    outboxRouting: Boolean = false,
 ) : SafeViewModel() {
     enum class InitialFeedState {
         Loading,
@@ -109,6 +111,9 @@ class FeedViewModel(
         startupTraceName = startupTraceName,
         reactionTimeline = reactionTimeline,
         historyUntil = historyUntil,
+        outboxSource = accountSession?.pubkey
+            ?.takeIf { outboxRouting }
+            ?.let { ownPubkey -> RepositoryFeedOutboxSource(ownPubkey, viewModelScope) },
     )
     val state: StateFlow<UiState> = controller.state
 

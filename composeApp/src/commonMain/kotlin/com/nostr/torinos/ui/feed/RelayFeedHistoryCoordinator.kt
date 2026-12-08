@@ -68,6 +68,11 @@ internal class RelayFeedHistoryCoordinator(
     /** 境界は変わらないが、ページ完了で受信済みイベントを画面へ確定させる。 */
     private val onFlush: () -> Unit,
     private val onState: (RelayHistoryUiState) -> Unit,
+    /**
+     * 最初のページを全員分で取ったレーン（[FeedRelayLane.initialAuthors]）が、そのページを取り終えた。
+     * 届いた投稿と、そのページで欠けなく遡った時刻を渡す（docs/feed-outbox-assignment-design.md 6章）。
+     */
+    private val onInitialPage: (relayUrl: String, sample: InitialPageSample) -> Unit = { _, _ -> },
 ) {
     private val relays = linkedMapOf<String, RelayState>()
     private val collectors = mutableMapOf<String, Job>()
@@ -85,23 +90,32 @@ internal class RelayFeedHistoryCoordinator(
     private var requiresExplicitLoadMore = false
     private var emptyVisiblePages = 0
 
-    fun updateRelays(urls: Set<String>) {
+    fun updateRelays(urls: Set<String>) = updateLanes(urls.associateWith { FeedRelayLane(it) })
+
+    /**
+     * 取得の単位（レーン）を差し替える。キーはレーンの識別子で、割り当てがなければリレー URL そのもの。
+     * 同じキーで中身の変わったレーンは、閉じて最初から取り直す（担当者を変えると遡った範囲に欠けが出るため）。
+     */
+    fun updateLanes(lanes: Map<String, FeedRelayLane>) {
         if (!active) return
-        val removed = relays.keys - urls
-        removed.forEach { url ->
-            collectors.remove(url)?.cancel()
-            relays[url]?.openJob?.cancel()
-            relays.remove(url)?.let { relay ->
+        val removed = relays.filter { (key, relay) -> lanes[key] != relay.lane }.keys
+        removed.forEach { key ->
+            collectors.remove(key)?.cancel()
+            relays[key]?.openJob?.cancel()
+            relays.remove(key)?.let { relay ->
                 relay.retryJob?.cancel()
                 relay.graceJob?.cancel()
                 relay.session?.let { session -> scope.launch { session.close() } }
             }
         }
-        val added = urls - relays.keys
-        added.forEach { url ->
-            relays[url] = RelayState(
+        val added = lanes.keys - relays.keys
+        added.forEach { key ->
+            val lane = lanes.getValue(key)
+            relays[key] = RelayState(
+                lane = lane,
                 cursors = baseFilters.map {
-                    FilterCursor(until = historyFloor, limit = pageSize)
+                    // 担当者のいないレーンは、最初のページを全員分で取るとき以外は問い合わせない。
+                    FilterCursor(until = historyFloor, limit = pageSize, exhausted = lane.hasNoAuthorsToFetch(initial = true))
                 }.toMutableList(),
             )
         }
@@ -269,6 +283,14 @@ internal class RelayFeedHistoryCoordinator(
             if (cursor.exhausted || cursor.suppressed || beyondFloor) null
             else RequestedFilter(index, cursor.until, cursor.limit)
         }
+        // 全員分で取るのは最初の1回だけ。失敗した後の取り直しは担当者だけにする（時間切れが続くと全員分を何度も取るため）。
+        val initial = !relay.hasCompletedInitialPage && relay.lane.initialAuthors != null && relay.failureCount == 0
+        val authors = if (initial) relay.lane.initialAuthors else relay.lane.authors
+        if (authors != null && authors.isEmpty()) {
+            relay.cursors.forEach { it.exhausted = true }
+            publishState()
+            return
+        }
         val requested = if (relay.isolateFilters && available.size > 1) {
             val selected = available.firstOrNull { it.index >= relay.nextFilterIndex } ?: available.first()
             relay.nextFilterIndex = (selected.index + 1) % relay.cursors.size
@@ -283,28 +305,33 @@ internal class RelayFeedHistoryCoordinator(
         }
         relay.retryJob = null
         relay.opening = true
-        relay.page = Page(requested)
+        relay.page = Page(requested, initial = initial)
         relay.graceJob?.cancel()
         relay.graceJob = null
         val token = relay.requestToken
         val requestId = ++requestSequence
         val filters = requested.map { requestedFilter ->
-            baseFilters[requestedFilter.index].copy(
+            val base = baseFilters[requestedFilter.index]
+            base.copy(
+                // 投稿者を指定するフィルターだけ、レーンの担当者に絞る。
+                authors = if (base.authors != null && authors != null) authors else base.authors,
                 until = requestedFilter.until,
                 limit = requestedFilter.limit,
             )
         }
+        val relayUrl = relay.lane.relayUrl
         feedTraceLog {
             val cursors = requested.joinToString(" ") { "f${it.index}(until=${it.until} limit=${it.limit})" }
-            "$idPrefix page→ ${url.shortRelay()} ($reason) sub=$idPrefix-history-$requestId floor=$floor $cursors"
+            "$idPrefix page→ ${url.shortRelay()} ($reason) sub=$idPrefix-history-$requestId floor=$floor $cursors" +
+                (authors?.let { " authors=${it.size}${if (initial) "(initial)" else ""}" } ?: "")
         }
         relay.openJob = scope.launch {
             val session = try {
-                arbiter.open(url, subscriptions,
+                arbiter.open(relayUrl, subscriptions,
                     SubscriptionSpec(
                         id = "$idPrefix-history-$requestId",
                         filters = filters,
-                        target = RelayTarget.Single(url),
+                        target = RelayTarget.Single(relayUrl),
                         behavior = SubscriptionBehavior.Fetch(fetchTimeoutMillis),
                         deduplicateEvents = false,
                     ),
@@ -341,7 +368,7 @@ internal class RelayFeedHistoryCoordinator(
             if (!active || relays[url] !== relay || relay.session !== session) return@collectRecovering
             when (signal) {
                 is SubscriptionSignal.Event -> handleEvent(url, relay, signal)
-                is SubscriptionSignal.Eose -> if (signal.relayUrl == url) {
+                is SubscriptionSignal.Eose -> if (signal.relayUrl == relay.lane.relayUrl) {
                     // 遅れたかどうかは、表示が待っている「もっと読む」のページで判定する。追いつき取得は誰も待っていない。
                     relay.graceJob?.let { grace ->
                         relay.late = !grace.isActive
@@ -356,7 +383,7 @@ internal class RelayFeedHistoryCoordinator(
                     publishReveal()
                     publishState()
                 }
-                is SubscriptionSignal.Closed -> if (signal.relayUrl == url) {
+                is SubscriptionSignal.Closed -> if (signal.relayUrl == relay.lane.relayUrl) {
                     relay.closedDisposition = signal.retry
                 }
                 is SubscriptionSignal.FetchCompleted -> finishPage(url, relay, session, signal)
@@ -366,7 +393,7 @@ internal class RelayFeedHistoryCoordinator(
     }
 
     private fun handleEvent(url: String, relay: RelayState, signal: SubscriptionSignal.Event) {
-        if (signal.relayUrl != url) return
+        if (signal.relayUrl != relay.lane.relayUrl) return
         val page = relay.page ?: return
         if (page.commit != null) return
         // 要求条件に一意に一致する実リレーの応答だけを保存・カーソル計算へ使う。
@@ -391,7 +418,7 @@ internal class RelayFeedHistoryCoordinator(
             page.commit = FeedPageCommitResult.Failed
             return FeedPageCommitResult.Failed
         }
-        val result = try { onPageCommit(url, page.events.mapValues { it.value.values.toList() }) }
+        val result = try { onPageCommit(relay.lane.relayUrl, page.events.mapValues { it.value.values.toList() }) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Throwable) { FeedPageCommitResult.Failed }
         page.commit = result
@@ -405,7 +432,7 @@ internal class RelayFeedHistoryCoordinator(
         if (page.advanced) return
         page.advanced = true
         relay.hasCompletedInitialPage = true
-        val knownMaxLimit = relayMaxLimit(url)
+        val knownMaxLimit = relayMaxLimit(relay.lane.relayUrl)
         page.requested.forEach { requested ->
             val cursor = relay.cursors[requested.index]
             advanceCursor(cursor, requested,
@@ -414,6 +441,8 @@ internal class RelayFeedHistoryCoordinator(
             val since = baseFilters[requested.index].since
             if (since != null && !cursor.exhausted && (cursor.until ?: Long.MAX_VALUE) < since) cursor.exhausted = true
         }
+        // 最初のページだけ全員分で取ったレーンは、担当者がいなければここで終わる。
+        if (relay.lane.hasNoAuthorsToFetch(initial = false)) relay.cursors.forEach { it.exhausted = true }
     }
 
     private fun finishPage(
@@ -430,13 +459,13 @@ internal class RelayFeedHistoryCoordinator(
         val page = relay.page
         val commit = commitPage(url, relay)
         relay.page = null
-        val succeeded = completed.outcomes[url].verdict() == RelayFetchVerdict.Succeeded &&
+        val succeeded = completed.outcomes[relay.lane.relayUrl].verdict() == RelayFetchVerdict.Succeeded &&
             commit is FeedPageCommitResult.Committed
         if (isFeedTraceEnabled) {
             val received = page?.events?.values?.sumOf { it.size } ?: 0
             val added = (commit as? FeedPageCommitResult.Committed)?.added
             feedTraceLog {
-                "$idPrefix page← ${url.shortRelay()} outcome=${completed.outcomes[url]?.let { it::class.simpleName }} " +
+                "$idPrefix page← ${url.shortRelay()} outcome=${completed.outcomes[relay.lane.relayUrl]?.let { it::class.simpleName }} " +
                     "commit=${commit::class.simpleName} received=$received added=${added ?: "-"} " +
                     "notAdded=${added?.let { received - it } ?: "-"} visible=${page?.visibleAdded ?: 0}"
             }
@@ -447,6 +476,18 @@ internal class RelayFeedHistoryCoordinator(
             relay.failureCount = 0
             relay.closedDisposition = null
             advancePage(url, relay, page)
+            if (page.initial) {
+                onInitialPage(
+                    relay.lane.relayUrl,
+                    InitialPageSample(
+                        events = page.events.values.flatMap { it.values },
+                        // フィルターごとの最古の時刻（空なら取りきっている）のうち、最も浅いもの。
+                        coveredSince = page.requested.maxOf { requested ->
+                            page.events[requested.index].orEmpty().values.minOfOrNull { it.createdAt } ?: Long.MIN_VALUE
+                        },
+                    ),
+                )
+            }
         } else if (!storageFailure) {
             relay.late = true
             scheduleRetry(url, relay, page)
@@ -602,7 +643,7 @@ internal class RelayFeedHistoryCoordinator(
     private fun stopWaitingForFailedRelays() {
         relays.forEach { (url, relay) ->
             if (relay.lagging || (relay.session == null && !relay.opening)) return@forEach
-            if (!subscriptions.isRelayConnectionFailing(url)) return@forEach
+            if (!subscriptions.isRelayConnectionFailing(relay.lane.relayUrl)) return@forEach
             relay.lagging = true
             feedTraceLog { "$idPrefix ${url.shortRelay()} は接続に失敗しているため境界の決定から外す" }
         }
@@ -669,7 +710,7 @@ internal class RelayFeedHistoryCoordinator(
                 relayCount = relays.size,
                 successfulInitialRelayCount = relays.values.count { it.hasCompletedInitialPage },
                 isInitialFetchSettled = relays.isNotEmpty() && relays.values.all { relay ->
-                    relay.hasCompletedInitialPage || relay.suppressed || storageFailure ||
+                    relay.hasCompletedInitialPage || relay.suppressed || storageFailure || !relay.hasMore() ||
                         relay.failureCount >= minOf(maxFailures, settleAfterFailures)
                 },
                 stalledRelayCount = relays.values.count { it.retryJob != null || it.suppressed || it.failureCount > 0 },
@@ -681,11 +722,19 @@ internal class RelayFeedHistoryCoordinator(
                 coverageGapCount = relays.values.sumOf { relay ->
                     relay.cursors.sumOf { it.coverageGaps.size }
                 },
+                // 時間切れだけでは数えない。起動直後などは、つながっているリレーでも時間切れが続くことがある。
+                failedRelayUrls = relays.values.filter { relay ->
+                    relay.suppressed || (
+                        relay.failureCount >= minOf(maxFailures, settleAfterFailures) &&
+                            subscriptions.isRelayConnectionFailing(relay.lane.relayUrl)
+                        )
+                }.mapTo(linkedSetOf()) { it.lane.relayUrl },
             ),
         )
     }
 
     private data class RelayState(
+        val lane: FeedRelayLane,
         val cursors: MutableList<FilterCursor>,
         var session: SubscriptionSession? = null,
         var opening: Boolean = false,
@@ -728,6 +777,8 @@ internal class RelayFeedHistoryCoordinator(
 
     private data class Page(
         val requested: List<RequestedFilter>,
+        /** レーンの最初のページを全員分で取っている。 */
+        val initial: Boolean = false,
         val events: MutableMap<Int, LinkedHashMap<String, NostrEvent>> = mutableMapOf(),
         var visibleAdded: Int = 0,
         /** このページで初めて保存した件数。0 なら重複だけ（または空）のページ。 */
@@ -769,4 +820,12 @@ internal data class RelayHistoryUiState(
     /** 続きがあり、失敗が続いていないリレーの数。差分取得の完了判定に使う。 */
     val pendingRelayCount: Int,
     val coverageGapCount: Int,
+    /** 取得を止めたか、失敗が続いて接続もできないリレー。投稿者の割り当て直しに使う。 */
+    val failedRelayUrls: Set<String> = emptySet(),
 )
+
+/** このレーンからは何も取らない。[initial] は、まだ最初のページを取っていないか。 */
+private fun FeedRelayLane.hasNoAuthorsToFetch(initial: Boolean): Boolean {
+    val authors = if (initial && initialAuthors != null) initialAuthors else authors
+    return authors != null && authors.isEmpty()
+}

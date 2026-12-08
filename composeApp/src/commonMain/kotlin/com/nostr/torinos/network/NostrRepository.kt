@@ -958,6 +958,7 @@ object NostrRepository {
             val targetUrls = spec.target.urls(enabledRelayUrls).toSet()
             val record = ActiveSubscriptionRecord(
                 filters = spec.filters,
+                relayFilters = spec.relayFilters,
                 target = spec.target,
                 behavior = spec.behavior,
                 deduplicateEvents = spec.deduplicateEvents,
@@ -1022,6 +1023,7 @@ object NostrRepository {
         session: SubscriptionSessionImpl,
         filters: List<NostrFilter>,
         target: RelayTarget,
+        relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
     ) {
         require(filters.isNotEmpty()) { "購読には1件以上のフィルターが必要です" }
         var replayCache = true
@@ -1031,6 +1033,7 @@ object NostrRepository {
             check(record.session === session) { "購読セッションが一致しません: ${session.id}" }
             check(record.behavior is SubscriptionBehavior.Live) { "有限取得セッションは更新できません" }
             record.filters = filters
+            record.relayFilters = relayFilters
             record.target = target
             replayCache = record.replayCachedEvents
             val commands = reconcileSubscriptionLocked(session.id, record) + drainFreedSlotsLocked()

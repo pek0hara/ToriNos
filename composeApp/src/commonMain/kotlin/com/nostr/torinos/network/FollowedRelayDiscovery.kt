@@ -2,6 +2,8 @@ package com.nostr.torinos.network
 
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
+import com.nostr.torinos.util.appLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
@@ -48,59 +50,86 @@ object FollowedRelayDiscovery {
                 return@withLock FollowedRelayDiscoveryResult.NothingToFetch
             }
 
-            val now = Clock.System.now().epochSeconds
-            val cache = loadCache(ownPubkey)
-            val targets = if (forceRefresh) {
-                followedPubkeys
-            } else {
-                followedPubkeys.filterTo(linkedSetOf()) { pubkey ->
-                    // 利用人数の集計に使うリレー一覧を持たない旧キャッシュは取り直す。
-                    if (pubkey !in cache.relayUrlsByPubkey) return@filterTo true
-                    val lastFetchedAt = cache.fetchedAtByPubkey[pubkey] ?: return@filterTo true
-                    now - lastFetchedAt >= CACHE_TTL_SECONDS
-                }
-            }
-            if (targets.isEmpty()) {
-                return@withLock FollowedRelayDiscoveryResult.NothingToFetch
-            }
-
-            val relayUrls = NostrRepository.targetRelayUrls(RelayTarget.AllEnabled)
-            check(relayUrls.isNotEmpty()) {
-                "有効なリレーがありません"
-            }
-
-            val fetchResult = fetchRelayLists(
-                pubkeys = targets.sorted(),
-                expectedRelayUrls = relayUrls,
-            )
-            check(fetchResult.completedPubkeys.isNotEmpty()) {
-                "フォロー先のリレー情報を取得できませんでした"
-            }
-
+            val fetchResult = refreshLocked(ownPubkey, followedPubkeys, forceRefresh)
+                ?: return@withLock FollowedRelayDiscoveryResult.NothingToFetch
             val addedCount = relayStore.addDiscoveredRelayUrls(fetchResult.discoveredRelayUrls)
-            val nextFetchedAt = cache.fetchedAtByPubkey
-                .filterKeys { it in followedPubkeys }
-                .toMutableMap()
-                .apply {
-                    fetchResult.completedPubkeys.forEach { pubkey -> put(pubkey, now) }
-                }
-            val nextRelayUrls = cache.relayUrlsByPubkey
-                .filterKeys { it in followedPubkeys }
-                .toMutableMap()
-                .apply {
-                    fetchResult.completedPubkeys.forEach { pubkey ->
-                        put(pubkey, fetchResult.relayUrlsByPubkey[pubkey].orEmpty())
-                    }
-                }
-            saveCache(
-                ownPubkey,
-                DiscoveryCache(
-                    fetchedAtByPubkey = nextFetchedAt,
-                    relayUrlsByPubkey = nextRelayUrls,
-                ),
-            )
             FollowedRelayDiscoveryResult.Completed(addedCount)
         }
+
+    /**
+     * フォロー中フィードの割り当て（docs/feed-outbox-assignment-design.md 7章）のため、[pubkeys] のうち
+     * キャッシュに無いか古い人のリレーリストを取り直す。見つけたリレーはリレー設定へ足さない。失敗は無視する。
+     */
+    suspend fun refreshWriteRelays(ownPubkey: String, pubkeys: Set<String>) {
+        if (pubkeys.isEmpty()) return
+        mutex.withLock {
+            try {
+                refreshLocked(ownPubkey, pubkeys, forceRefresh = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                appLog("[FollowedRelayDiscovery] refreshWriteRelays failed: ${error.message}")
+            }
+        }
+    }
+
+    /**
+     * キャッシュ済みの write リレー（kind:10002 の marker なしか `write`）。取得済みで持っていない人は空集合、
+     * まだ取っていない人はキーが無い。
+     */
+    suspend fun writeRelays(ownPubkey: String): Map<String, Set<String>> =
+        loadCache(ownPubkey).writeRelayUrlsByPubkey.mapValues { (_, urls) -> urls.toSet() }
+
+    /** [followedPubkeys] のうちキャッシュに無いか古い人を取り直し、キャッシュを更新する。取る人がいなければ null。 */
+    private suspend fun refreshLocked(
+        ownPubkey: String,
+        followedPubkeys: Set<String>,
+        forceRefresh: Boolean,
+    ): FetchResult? {
+        val now = Clock.System.now().epochSeconds
+        val cache = loadCache(ownPubkey)
+        val targets = if (forceRefresh) {
+            followedPubkeys
+        } else {
+            followedPubkeys.filterTo(linkedSetOf()) { pubkey ->
+                // 利用人数の集計・割り当てに使うリレー一覧を持たない旧キャッシュは取り直す。
+                if (pubkey !in cache.relayUrlsByPubkey || pubkey !in cache.writeRelayUrlsByPubkey) return@filterTo true
+                val lastFetchedAt = cache.fetchedAtByPubkey[pubkey] ?: return@filterTo true
+                now - lastFetchedAt >= CACHE_TTL_SECONDS
+            }
+        }
+        if (targets.isEmpty()) return null
+
+        val relayUrls = NostrRepository.targetRelayUrls(RelayTarget.AllEnabled)
+        check(relayUrls.isNotEmpty()) {
+            "有効なリレーがありません"
+        }
+
+        val fetchResult = fetchRelayLists(
+            pubkeys = targets.sorted(),
+            expectedRelayUrls = relayUrls,
+        )
+        check(fetchResult.completedPubkeys.isNotEmpty()) {
+            "フォロー先のリレー情報を取得できませんでした"
+        }
+
+        fun <V> Map<String, V>.updated(fetched: (String) -> V): Map<String, V> =
+            filterKeys { it in followedPubkeys }
+                .toMutableMap()
+                .apply { fetchResult.completedPubkeys.forEach { pubkey -> put(pubkey, fetched(pubkey)) } }
+
+        saveCache(
+            ownPubkey,
+            DiscoveryCache(
+                fetchedAtByPubkey = cache.fetchedAtByPubkey.updated { now },
+                relayUrlsByPubkey = cache.relayUrlsByPubkey.updated { fetchResult.relayUrlsByPubkey[it].orEmpty() },
+                writeRelayUrlsByPubkey = cache.writeRelayUrlsByPubkey.updated {
+                    fetchResult.writeRelayUrlsByPubkey[it].orEmpty()
+                },
+            ),
+        )
+        return fetchResult
+    }
 
     /** キャッシュ済みのフォロー先リレーリストを、リレーごとの利用者一覧に逆引きする。 */
     suspend fun relayUsers(
@@ -187,7 +216,7 @@ object FollowedRelayDiscovery {
             subscriptionIds.forEach { NostrRepository.closeSuspending(it) }
         }
 
-        val (completedPubkeys, relayUrlsByPubkey) = stateMutex.withLock {
+        val (completedPubkeys, relayUrlsByPubkey, writeRelayUrlsByPubkey) = stateMutex.withLock {
             val completedSubscriptionIds = completedRelays
                 .filterValues { it.containsAll(expectedRelayUrls) }
                 .keys
@@ -205,11 +234,12 @@ object FollowedRelayDiscovery {
                         ?.let(::normalizeRelayUrl)
                 }.distinct()
             }
-            completed to relayUrls
+            Triple(completed, relayUrls, latestEvents.mapValues { (_, event) -> writeRelayUrlsOf(event) })
         }
         FetchResult(
             completedPubkeys = completedPubkeys,
             relayUrlsByPubkey = relayUrlsByPubkey,
+            writeRelayUrlsByPubkey = writeRelayUrlsByPubkey,
         )
     }
 
@@ -229,11 +259,13 @@ object FollowedRelayDiscovery {
     private data class DiscoveryCache(
         val fetchedAtByPubkey: Map<String, Long> = emptyMap(),
         val relayUrlsByPubkey: Map<String, List<String>> = emptyMap(),
+        val writeRelayUrlsByPubkey: Map<String, List<String>> = emptyMap(),
     )
 
     private data class FetchResult(
         val completedPubkeys: Set<String>,
         val relayUrlsByPubkey: Map<String, List<String>>,
+        val writeRelayUrlsByPubkey: Map<String, List<String>>,
     ) {
         val discoveredRelayUrls: List<String>
             get() = relayUrlsByPubkey.values.flatten().distinct()
@@ -246,6 +278,14 @@ object FollowedRelayDiscovery {
     private const val CACHE_TTL_SECONDS = 24 * 60 * 60L
     private const val CACHE_KEY_PREFIX = "followed_relay_discovery_"
 }
+
+/** kind:10002 の write リレー。marker なしは読み書き両方、`read` だけのものは除く。 */
+internal fun writeRelayUrlsOf(event: NostrEvent): List<String> =
+    event.tags.mapNotNull { tag ->
+        tag.takeIf { it.size >= 2 && it[0] == "r" && it.getOrNull(2).let { marker -> marker.isNullOrBlank() || marker == "write" } }
+            ?.get(1)
+            ?.let(::normalizeRelayUrl)
+    }.distinct()
 
 internal fun shouldCompleteFollowedRelayFetch(
     completedRelaysByBatch: Collection<Set<String>>,

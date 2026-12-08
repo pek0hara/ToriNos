@@ -592,6 +592,7 @@ fun FeedScreen(
                                 hashtag = null,
                                 filterMutedUsers = followingFeedMode == FollowingFeedMode.Following,
                                 startupTraceName = if (followingFeedMode == FollowingFeedMode.Following) "Following" else null,
+                                outboxRouting = followingFeedMode == FollowingFeedMode.Following,
                                 ownPubkey = ownPubkey,
                                 onUserClick = onUserClick,
                                 modifier = Modifier.fillMaxSize(),
@@ -717,6 +718,8 @@ internal fun FeedTimelinePane(
     startupTraceName: String? = null,
     /** 反応タブ（docs/reaction-feed-design.md 第2版）。 */
     reactionTimeline: Boolean = false,
+    /** 投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。 */
+    outboxRouting: Boolean = false,
     ownPubkey: String?,
     onUserClick: (String) -> Unit,
     modifier: Modifier,
@@ -756,6 +759,7 @@ internal fun FeedTimelinePane(
             startupTraceName = startupTraceName,
             reactionTimeline = reactionTimeline,
             historyUntil = historyUntil,
+            outboxRouting = outboxRouting,
         )
     }
     if (startupTraceName != null) {

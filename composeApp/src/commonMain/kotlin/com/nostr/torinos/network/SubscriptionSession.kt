@@ -13,6 +13,11 @@ data class SubscriptionSpec(
     val deduplicateEvents: Boolean = true,
     /** キャッシュ済みのリアクションを、リレーの応答より先に流す。リレーの返した件数を数える取得では切る。 */
     val replayCachedEvents: Boolean = true,
+    /**
+     * リレーごとに送るフィルター。キーにあるリレーへは [filters] の代わりにこれを送る。
+     * [filters] はそれらを含む広い条件にしておく（キャッシュの再生と、途切れの取り直しは [filters] で行う）。
+     */
+    val relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
 )
 
 sealed interface SubscriptionBehavior {
@@ -35,6 +40,11 @@ interface SubscriptionSession {
     val deliveryState: kotlinx.coroutines.flow.StateFlow<SessionDeliveryState> get() = healthyDelivery
 
     suspend fun update(filters: List<NostrFilter>, target: RelayTarget)
+
+    /** [update] に加えて、リレーごとのフィルター（[SubscriptionSpec.relayFilters]）も差し替える。 */
+    suspend fun update(filters: List<NostrFilter>, target: RelayTarget, relayFilters: Map<String, List<NostrFilter>>) =
+        update(filters, target)
+
     suspend fun close()
 
     /**

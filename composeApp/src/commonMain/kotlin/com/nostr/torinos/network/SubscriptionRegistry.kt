@@ -28,12 +28,15 @@ internal class SubscriptionRegistry {
         onlyRelayUrl: String? = null,
     ): List<SubscriptionWireCommand> {
         val desiredRelayUrls = record.target.urls(enabledRelayUrls).toSet()
-        record.session?.configureSpec(SubscriptionSpec(subscriptionId, record.filters, record.target, record.behavior), desiredRelayUrls)
+        record.session?.configureSpec(
+            SubscriptionSpec(subscriptionId, record.filters, record.target, record.behavior, relayFilters = record.relayFilters),
+            desiredRelayUrls,
+        )
         val relayUrls = (record.relayStates.keys + desiredRelayUrls)
             .let { urls -> if (onlyRelayUrl == null) urls else urls.filter { it == onlyRelayUrl } }
 
         return relayUrls.mapNotNull { relayUrl ->
-            val desiredFilters = record.filters.takeIf { relayUrl in desiredRelayUrls }
+            val desiredFilters = (record.relayFilters[relayUrl] ?: record.filters).takeIf { relayUrl in desiredRelayUrls }
             val generation = relayConnectionGenerations[relayUrl] ?: 0L
             val previous = record.relayStates[relayUrl]
             val wasOccupying = RelaySubscriptionSlots.occupies(previous)
@@ -102,6 +105,8 @@ internal data class ActiveSubscriptionRecord(
     val awaitingAuthRelays: MutableSet<String> = mutableSetOf(),
     /** 認証のあとに送り直したリレー（接続ごと）。もう一度 `auth-required:` なら確定する。 */
     val authRetriedRelays: MutableSet<String> = mutableSetOf(),
+    /** リレーごとに送るフィルター（[SubscriptionSpec.relayFilters]）。 */
+    var relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
 ) {
     fun shouldCompleteFetchLocked(): Boolean {
         val expected = fetchExpectedRelays ?: return false

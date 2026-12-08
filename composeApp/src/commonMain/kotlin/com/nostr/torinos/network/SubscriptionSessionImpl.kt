@@ -6,14 +6,23 @@ import com.nostr.torinos.util.withLock
 import kotlinx.coroutines.Job
 
 internal interface SessionController {
-    suspend fun update(session: SubscriptionSessionImpl, filters: List<NostrFilter>, target: RelayTarget)
+    suspend fun update(
+        session: SubscriptionSessionImpl,
+        filters: List<NostrFilter>,
+        target: RelayTarget,
+        relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
+    )
     suspend fun close(session: SubscriptionSessionImpl)
     suspend fun finish(session: SubscriptionSessionImpl)
 }
 
 internal object RepositorySessionController : SessionController {
-    override suspend fun update(session: SubscriptionSessionImpl, filters: List<NostrFilter>, target: RelayTarget) =
-        NostrRepository.updateSubscriptionSession(session, filters, target)
+    override suspend fun update(
+        session: SubscriptionSessionImpl,
+        filters: List<NostrFilter>,
+        target: RelayTarget,
+        relayFilters: Map<String, List<NostrFilter>>,
+    ) = NostrRepository.updateSubscriptionSession(session, filters, target, relayFilters)
     override suspend fun close(session: SubscriptionSessionImpl) = NostrRepository.closeSubscriptionSession(session)
     override suspend fun finish(session: SubscriptionSessionImpl) = NostrRepository.finishPendingFetchRelays(session)
 }
@@ -53,6 +62,8 @@ internal class SubscriptionSessionImpl(
     internal fun reportHandlerFailure(signal: SubscriptionSignal) = mailbox.reportHandlerFailure(signal)
 
     override suspend fun update(filters: List<NostrFilter>, target: RelayTarget) = controller.update(this, filters, target)
+    override suspend fun update(filters: List<NostrFilter>, target: RelayTarget, relayFilters: Map<String, List<NostrFilter>>) =
+        controller.update(this, filters, target, relayFilters)
     override suspend fun close() = controller.close(this)
     override suspend fun finishPendingRelays() = controller.finish(this)
     internal fun emit(signal: SubscriptionSignal) { mailbox.emit(signal) }

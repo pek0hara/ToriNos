@@ -75,6 +75,8 @@ class RelaySettingsViewModel(
     private val _relayInformation = MutableStateFlow<Map<String, RelayInformation>>(emptyMap())
     val relayInformation: StateFlow<Map<String, RelayInformation>> = _relayInformation.asStateFlow()
     val connectionStates = NostrRepository.relayConnectionStates
+    /** 接続できず、再試行を待っているリレー。一覧で「つながりません」と出す。 */
+    val unavailableRelayUrls = NostrRepository.unavailableRelayUrls
     private val _discoveryState = MutableStateFlow(FollowedRelayDiscoveryUiState())
     val discoveryState: StateFlow<FollowedRelayDiscoveryUiState> = _discoveryState.asStateFlow()
     private val _publishedRelayListState = MutableStateFlow(
@@ -204,11 +206,11 @@ class RelaySettingsViewModel(
                     hasPublishedEvent = result != null || state.hasPublishedEvent,
                     failedRelayUrls = result?.publishResult?.failedRelays?.keys?.toList().orEmpty(),
                     message = if (result == null) {
-                        "リレー設定を更新しました"
+                        "保存しました"
                     } else if (result.publishResult.failureCount == 0) {
-                        "公開リレーリストを更新しました"
+                        "保存しました。公開リストも更新しました"
                     } else {
-                        "更新しました（${result.publishResult.failureCount}件のリレーへ送信できませんでした）"
+                        "保存しました（公開リストを${result.publishResult.failureCount}件のリレーへ送れませんでした）"
                     },
                 )
             } catch (e: CancellationException) {
@@ -217,7 +219,7 @@ class RelaySettingsViewModel(
                 _publishedRelayListState.update {
                     it.copy(
                         isPublishing = false,
-                        errorMessage = e.message ?: "公開リレーリストを更新できませんでした",
+                        errorMessage = "保存できませんでした: ${e.message ?: "公開リストを更新できませんでした"}",
                     )
                 }
             } finally {

@@ -162,7 +162,13 @@ internal class FeedController(
      * 差分取得をしない。null なら今から読み、新着も受ける。
      */
     private val historyUntil: Long? = null,
+    /**
+     * フォロー中フィードで、投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。
+     * null なら全員を全リレーから取る。
+     */
+    private val outboxSource: FeedOutboxSource? = null,
 ) {
+
     /** 反応タブの見出し（反応した人）のもと。 */
     private val reactionHeaders = ReactionHeaderBook()
 
@@ -212,6 +218,15 @@ internal class FeedController(
     private val lifecycleJobs = mutableListOf<Job>()
     private var subscriptionIds: SubscriptionIds? = null
     private var liveSession: SubscriptionSession? = null
+    /** ライブ購読の開始時刻。割り当ての変更でフィルターを送り直すときに使う。 */
+    private var liveSince: Long? = null
+    /** 投稿者ごとの取得先（レーン）。割り当てないフィードと、割り当てる前は null。 */
+    private var outboxPlan: OutboxPlan? = null
+    private var outboxContext: OutboxContext? = null
+    /** 最初の履歴取得で、全員分を取ったページ。リレーごと。 */
+    private val outboxSamples = linkedMapOf<String, InitialPageSample>()
+    /** 履歴取得で失敗が続き、割り当てから外したリレー。 */
+    private val failedOutboxRelays = linkedSetOf<String>()
     private var relayHistoryCoordinator: RelayFeedHistoryCoordinator? = null
     private val fetchArbiter = RelayFetchArbiter()
     private var historyScopeGeneration = 0
@@ -328,6 +343,15 @@ internal class FeedController(
                 }
             }
         }
+        outboxSource?.let { source ->
+            lifecycleJobs += launch {
+                // 本数を変えたら、新しい割り当てで取り直す（docs/feed-outbox-assignment-design.md 8章）。
+                source.redundancyChanges.collect {
+                    trace.log { "outbox 本数の設定が変わったため取り直す" }
+                    resetHistory()
+                }
+            }
+        }
         lifecycleJobs += launch {
             NoteDeletionSync.updates.collect { deletion ->
                 if (deletion.sessionId != accountSession?.sessionId) return@collect
@@ -337,8 +361,12 @@ internal class FeedController(
         lifecycleJobs += launch {
             subscriptions.readableRelayUrls.collect {
                 val targetRelays = subscriptions.targetRelayUrls(relayTarget)
-                relayHistoryCoordinator?.updateRelays(targetRelays)
-                feedSyncs[ALL_RELAYS_SYNC_KEY]?.coordinator?.updateRelays(targetRelays)
+                if (outboxPlan != null) {
+                    onOutboxRelaysChanged(targetRelays.toList())
+                } else {
+                    relayHistoryCoordinator?.updateRelays(targetRelays)
+                    feedSyncs[ALL_RELAYS_SYNC_KEY]?.coordinator?.updateRelays(targetRelays)
+                }
                 feedSyncs.keys.filter { it != ALL_RELAYS_SYNC_KEY && it !in targetRelays }.forEach { url ->
                     feedSyncs.remove(url)?.coordinator?.close()
                 }
@@ -698,6 +726,10 @@ internal class FeedController(
 
         historyRevealOldestAt = null
         initialHistoryRequested = false
+        outboxPlan = null
+        outboxContext = null
+        outboxSamples.clear()
+        failedOutboxRelays.clear()
         manualRefreshRequested = false
         statePublisher.set(UiState())
         isAtTop = true
@@ -909,11 +941,19 @@ internal class FeedController(
         }
 
         relayHistoryCoordinator?.close()
+        relayHistoryCoordinator = null
         historyOwnsRefresh = false
         val historyFloor = historyUntil ?: Clock.System.now().epochSeconds
         initialHistoryRequested = true
-        if (historyUntil == null) subscribeLiveFeed(since = historyFloor)
         val targetRelays = subscriptions.targetRelayUrls(relayTarget)
+        val plan = buildOutboxPlan(targetRelays.toList())
+        // 割り当てを待つ間にタブを離れた・閉じた場合は始めない。
+        if (closed || !subscriptionsStarted) {
+            initialHistoryRequested = false
+            return
+        }
+        outboxPlan = plan
+        if (historyUntil == null) subscribeLiveFeed(since = historyFloor)
         startupMark("historyStart") { "relays=${targetRelays.size} authors=${authorPubkeys?.size ?: "all"}" }
         // 初回は表示境界が決まるまで過去分を出さない。先に返ったリレーの深い投稿を
         // 一度表示してから引っ込める、ちらつきを避けるため。
@@ -945,8 +985,14 @@ internal class FeedController(
                 flushPendingTimelineEvents()
             },
             onFlush = ::flushPendingTimelineEvents,
+            onInitialPage = ::onOutboxInitialPage,
             onState = { history ->
                 latestHistoryState = history
+                if (outboxPlan != null && !failedOutboxRelays.containsAll(history.failedRelayUrls)) {
+                    failedOutboxRelays += history.failedRelayUrls
+                    // コールバック中にレーンを差し替えないよう、後で行う。
+                    launch { extendOutboxPlanForCurrentRelays("relay-failed") }
+                }
                 historyRequestGeneration = history.generation
                 val current = currentFeedState()
                 val initialFeedState = when {
@@ -994,8 +1040,11 @@ internal class FeedController(
             },
         )
         relayHistoryCoordinator = coordinator
-        trace.log { "history start floor=$historyFloor relays=${targetRelays.size} filters=${feedFilters().size}" }
-        coordinator.updateRelays(targetRelays)
+        trace.log {
+            "history start floor=$historyFloor relays=${targetRelays.size} filters=${feedFilters().size}" +
+                (plan?.let { " outbox lanes=${it.lanes.size} ${it.describe()}" } ?: "")
+        }
+        if (plan != null) coordinator.updateLanes(plan.lanes) else coordinator.updateRelays(targetRelays)
         // 登録時の状態通知で消さないよう、取得を始める直前に手動更新の表示を引き受ける。
         historyOwnsRefresh = forRefresh
         coordinator.start()
@@ -1224,7 +1273,13 @@ internal class FeedController(
         // 引き継いだ取り直しの件数も数え続け、作り直しのたびに上限が戻らないようにする。
         sync.addedCount = previous?.addedCount ?: 0
         feedSyncs[key] = sync
-        coordinator.updateRelays(targetRelays)
+        val plan = outboxPlan
+        if (plan != null) {
+            val lanes = plan.withoutInitialSampling().retainRelays(targetRelays)
+            coordinator.updateLanes(lanes.lanes)
+        } else {
+            coordinator.updateRelays(targetRelays)
+        }
         coordinator.start()
     }
 
@@ -1291,6 +1346,14 @@ internal class FeedController(
         if (wasStarted) startSubscriptions()
     }
 
+    private data class OutboxContext(
+        val authors: List<String>,
+        val writeRelays: Map<String, Set<String>>,
+        val observedRelays: MutableMap<String, Set<String>>,
+        val redundancy: Int,
+        val relays: List<String>,
+    )
+
     private class FeedSync(
         val coordinator: RelayFeedHistoryCoordinator,
         val since: Long?,
@@ -1321,22 +1384,29 @@ internal class FeedController(
         val ids = subscriptionIds ?: return
         // 端末や投稿者の時計がずれていると、購読の直後に投稿されたものに since より前の時刻が付く。
         // 少し前から購読して拾う。履歴と重なって届いた分は ID で除く。
+        liveSince = since
         val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L))
+        // 割り当てがあれば、リレーごとに担当の投稿者だけを送る。
+        val relayFilters = outboxPlan?.authorsByRelay()?.mapValues { (_, authors) ->
+            filters.map { filter -> if (filter.authors != null) filter.copy(authors = authors) else filter }
+        }
+        val target = relayFilters?.let { RelayTarget.Explicit(it.keys) } ?: relayTarget
         val existing = liveSession
         if (existing != null) {
             trace.log { "live update since=$since" }
             trace.count("live.update")
-            existing.update(filters, relayTarget)
+            existing.update(filters, target, relayFilters.orEmpty())
             return
         }
-        trace.log { "live open ${ids.feed} since=$since" }
+        trace.log { "live open ${ids.feed} since=$since${relayFilters?.let { " outbox relays=${it.size}" } ?: ""}" }
 
         val session = subscriptions.open(
             SubscriptionSpec(
                 id = ids.feed,
                 filters = filters,
-                target = relayTarget,
+                target = target,
                 behavior = SubscriptionBehavior.Live,
+                relayFilters = relayFilters.orEmpty(),
             ),
         )
         liveSession = session
@@ -1352,6 +1422,84 @@ internal class FeedController(
                 }
             }
         }
+    }
+
+    /** 割り当てるフィードなら、最初のレーンを作る。割り当てないなら null（docs/feed-outbox-assignment-design.md）。 */
+    private suspend fun buildOutboxPlan(relays: List<String>): OutboxPlan? {
+        val source = outboxSource ?: return null
+        val authors = authorPubkeys ?: return null
+        if (relayTarget != RelayTarget.AllEnabled || reactionTimeline || hashtag != null || historyUntil != null) return null
+        if (authors.isEmpty() || relays.isEmpty()) return null
+        val redundancy = source.redundancy() ?: return null
+        val context = OutboxContext(
+            authors = authors,
+            writeRelays = source.writeRelays(authors),
+            observedRelays = source.observedRelays().toMutableMap(),
+            redundancy = redundancy,
+            relays = relays,
+        )
+        outboxContext = context
+        outboxSamples.clear()
+        failedOutboxRelays.clear()
+        val assignment = assignAuthorsToRelays(authors, context.writeRelays, context.observedRelays, relays, redundancy)
+        return initialOutboxPlan(assignment, relays, sampleAuthors = authors)
+    }
+
+    /** 使えるリレーだけで割り当て直し、足りない分のレーンを足す（5章・6章）。 */
+    private suspend fun extendOutboxPlanForCurrentRelays(reason: String) {
+        val plan = outboxPlan ?: return
+        val context = outboxContext ?: return
+        val usable = context.relays.filter { it !in failedOutboxRelays }
+        if (usable.isEmpty()) return
+        val assignment = assignAuthorsToRelays(
+            context.authors, context.writeRelays, context.observedRelays, usable, context.redundancy,
+        )
+        applyOutboxPlan(extendOutboxPlan(plan, assignment, context.observedRelays, usable), reason)
+    }
+
+    private suspend fun applyOutboxPlan(next: OutboxPlan, reason: String) {
+        if (closed || next == outboxPlan) return
+        val added = next.lanes.keys - outboxPlan?.lanes?.keys.orEmpty()
+        trace.log { "outbox $reason lanes+=${added.joinToString { key -> "$key(${next.lanes[key]?.authors?.size})" }}" }
+        outboxPlan = next
+        relayHistoryCoordinator?.updateLanes(next.lanes)
+        feedSyncs[ALL_RELAYS_SYNC_KEY]?.coordinator?.updateLanes(next.withoutInitialSampling().lanes)
+        val since = liveSince
+        if (liveSession != null && since != null) subscribeLiveFeed(since)
+    }
+
+    private suspend fun onOutboxRelaysChanged(relays: List<String>) {
+        val plan = outboxPlan ?: return
+        val context = outboxContext ?: return
+        outboxContext = context.copy(relays = relays)
+        val retained = plan.retainRelays(relays.toSet())
+        if (retained != plan) {
+            outboxPlan = retained
+            relayHistoryCoordinator?.updateLanes(retained.lanes)
+            feedSyncs[ALL_RELAYS_SYNC_KEY]?.coordinator?.updateLanes(retained.withoutInitialSampling().lanes)
+        }
+        extendOutboxPlanForCurrentRelays("relays-changed")
+        // 足すものがなくても、閉じたリレーをライブ購読から外す。
+        val since = liveSince
+        if (retained != plan && liveSession != null && since != null) subscribeLiveFeed(since)
+    }
+
+    /** 最初のページから、宣言とずれた取得先を覚えてレーンを足す（6章）。 */
+    private fun onOutboxInitialPage(relayUrl: String, sample: InitialPageSample) {
+        val plan = outboxPlan ?: return
+        val context = outboxContext ?: return
+        if (relayUrl in outboxSamples) return
+        outboxSamples[relayUrl] = sample
+        val learned = findUndeclaredRelays(outboxSamples, plan, context.relays)
+            .filter { (author, relay) -> relay !in context.observedRelays[author].orEmpty() }
+        if (learned.isEmpty()) return
+        trace.log { "outbox learned ${learned.entries.joinToString { (author, relay) -> "${author.take(8)}→${relay.removePrefix("wss://")}" }}" }
+        learned.forEach { (author, relay) ->
+            context.observedRelays[author] = context.observedRelays[author].orEmpty() + relay
+        }
+        outboxSource?.rememberObserved(learned)
+        // コールバック中にレーンを差し替えないよう、後で行う。
+        launch { extendOutboxPlanForCurrentRelays("learned") }
     }
 
     private fun feedFilters(

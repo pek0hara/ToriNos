@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -25,6 +26,7 @@ object DisplayPreferencesStore {
     private const val FooterBarVisibleKey = "display_pref_footer_bar_visible_v1"
     private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
     private const val BookmarkFoldersCollapsedKey = "display_pref_bookmark_folders_collapsed_v1"
+    private const val FeedRelayRedundancyKey = "display_pref_feed_relay_redundancy_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
     private const val defaultUseFooterComposer = false
@@ -73,6 +75,17 @@ object DisplayPreferencesStore {
     private val _bookmarkFoldersCollapsed = MutableStateFlow(false)
     internal val bookmarkFoldersCollapsed: StateFlow<Boolean> = _bookmarkFoldersCollapsed.asStateFlow()
 
+    /** フォロー中フィードで、投稿者ごとに何本のリレーから読むか（docs/feed-outbox-assignment-design.md 8章）。 */
+    private val _feedRelayRedundancy = MutableStateFlow(FeedRelayRedundancy.Default)
+    internal val feedRelayRedundancy: StateFlow<FeedRelayRedundancy> = _feedRelayRedundancy.asStateFlow()
+
+    /** 保存した値を読み終えたか。読む前の既定値で動き始めてはいけない設定は、これを待つ。 */
+    private val _loaded = MutableStateFlow(false)
+
+    internal suspend fun awaitLoaded() {
+        _loaded.first { it }
+    }
+
     private val _lastOpenedTab = MutableStateFlow<FooterItem?>(null)
     internal val lastOpenedTab: StateFlow<FooterItem?> = _lastOpenedTab.asStateFlow()
 
@@ -99,7 +112,9 @@ object DisplayPreferencesStore {
             _showFooterBar.value = LocalSettingsStorage.getString(FooterBarVisibleKey)?.toBooleanStrictOrNull() ?: true
             _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
             _bookmarkFoldersCollapsed.value = LocalSettingsStorage.getString(BookmarkFoldersCollapsedKey)?.toBooleanStrictOrNull() ?: false
+            _feedRelayRedundancy.value = FeedRelayRedundancy.fromStorage(LocalSettingsStorage.getString(FeedRelayRedundancyKey))
             _footerConfigLoaded.value = true
+            _loaded.value = true
         }
     }
 
@@ -135,6 +150,11 @@ object DisplayPreferencesStore {
         scope.launch { _lastOpenedTab.value?.let { LocalSettingsStorage.putString(LastOpenedTabKey, it.storageId) } }
     }
 
+    internal fun setFeedRelayRedundancy(value: FeedRelayRedundancy) {
+        _feedRelayRedundancy.value = value
+        scope.launch { LocalSettingsStorage.putString(FeedRelayRedundancyKey, value.storageValue) }
+    }
+
     fun setTimelineReplyKind(value: TimelineReplyKind) {
         _timelineReplyKind.value = value
         scope.launch { LocalSettingsStorage.putString(TimelineReplyKindKey, value.storageValue) }
@@ -148,5 +168,19 @@ object DisplayPreferencesStore {
     fun setShowXPreviews(value: Boolean) {
         _showXPreviews.value = value
         scope.launch { LocalSettingsStorage.putString(XPreviewKey, value.toString()) }
+    }
+}
+
+/** フォロー中フィードで、投稿者ごとに読むリレーの本数。[relays] が null なら全リレーから読む（割り当てない）。 */
+internal enum class FeedRelayRedundancy(val relays: Int?, val storageValue: String) {
+    One(1, "1"),
+    Two(2, "2"),
+    All(null, "all"),
+    ;
+
+    companion object {
+        val Default = Two
+
+        fun fromStorage(value: String?): FeedRelayRedundancy = entries.firstOrNull { it.storageValue == value } ?: Default
     }
 }
