@@ -281,6 +281,10 @@ internal class FeedController(
     private val canonicalEvents get() = timelineModel.canonical
     private val eventSortTimes get() = timelineModel.sortTimes
     private val pendingQuoteIds = linkedSetOf<String>()
+    /** 取得待ちの引用先・返信先の問い合わせを予約済みか。取り込みの間はまとめる。 */
+    private var quoteRequestScheduled = false
+    /** 予約中の問い合わせで、新しく加わった引用先・返信先の数（ログ用）。 */
+    private var scheduledQuoteNewCount = 0
     /**
      * 履歴ページで受信済みだが、ページの確定前でまだ保持していない投稿。付随情報の取得は受信時に始まるので、
      * 確定前に届いた件数を組み直しで捨てないよう、この間も保持中と同じく残す。
@@ -719,6 +723,8 @@ internal class FeedController(
         canonicalEvents.clear()
         eventSortTimes.clear()
         pendingQuoteIds.clear()
+        quoteRequestScheduled = false
+        scheduledQuoteNewCount = 0
         pendingRepostTargets.clear()
         repostTargetRequestScheduled = false
         reactionHeaders.clear()
@@ -2129,7 +2135,18 @@ internal class FeedController(
             id !in currentFeedState().quotedEvents && pendingQuoteIds.add(id)
         }
         if (missingIds.isEmpty()) return
-        launch { sendQuoteRequest(newCount = missingIds.size) }
+        scheduledQuoteNewCount += missingIds.size
+        // 1件ごとに問い合わせ直すと、まだ届いていない分を毎回送り直す（反応タブの実機で、返信先の取得に
+        // 29回・355件、2026-12-08）。リポスト先と同じく、ページの取り込みが終わってからまとめて送る。
+        if (quoteRequestScheduled) return
+        quoteRequestScheduled = true
+        launch {
+            yield()
+            quoteRequestScheduled = false
+            val newCount = scheduledQuoteNewCount
+            scheduledQuoteNewCount = 0
+            sendQuoteRequest(newCount = newCount)
+        }
     }
 
     /**

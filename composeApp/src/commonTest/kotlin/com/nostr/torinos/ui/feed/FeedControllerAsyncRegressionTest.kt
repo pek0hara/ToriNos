@@ -3347,6 +3347,30 @@ class FeedControllerAsyncRegressionTest {
         controller.close()
     }
 
+    @Test
+    fun parentsOfRepliesOnAHistoryPageAreRequestedTogether() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        val page = gateway.feedFetchSessions.first()
+        val parents = (1..5).map { "d".repeat(63) + it }
+        parents.forEachIndexed { index, parent ->
+            page.event(NostrEvent(
+                id = "e".repeat(63) + index, pubkey = FOLLOW_A, createdAt = 1_000L - index, kind = 1111,
+                tags = listOf(listOf("E", parent), listOf("K", "1"), listOf("e", parent), listOf("k", "1"), listOf("p", "author")),
+                content = "comment $index", sig = "signature",
+            ))
+        }
+        page.complete((page.target as? RelayTarget.Single)?.url ?: "relay")
+        runCurrent()
+
+        // 返信1件ごとに返信先を問い合わせ直すと、まだ届いていない分を毎回送り直す（実機で29回・355件、2026-12-08）。
+        val requests = gateway.subscribedFilters.filter { filter -> filter.ids?.any { it in parents } == true }
+        assertEquals(1, requests.size)
+        assertEquals(parents.toSet(), requests.single().ids!!.toSet())
+        controller.close()
+    }
+
     private class FakeGateway(initialRelayUrls: Set<String> = setOf("relay")) : FeedSubscriptionGateway {
         val relayUrls = MutableStateFlow(initialRelayUrls)
         var targetRelayUrlsOverride: Set<String>? = null
