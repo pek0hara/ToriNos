@@ -114,4 +114,31 @@ class UrlExtractionTest {
         assertEquals("$url…", collapsed)
         assertEquals(listOf(url), extractClickableUriMatches(collapsed).map { it.uri })
     }
+
+    @Test
+    fun longProfileMentionCountsAsOneCharacterAndIsNotCollapsed() {
+        val nprofile = com.nostr.torinos.crypto.Bech32.encode(
+            "nprofile",
+            byteArrayOf(0, 32) + ByteArray(32) { 7 } +
+                listOf("wss://relay.example.com", "wss://another-relay.example.org", "wss://third.example.net")
+                    .flatMap { url -> listOf<Byte>(1, url.length.toByte()) + url.encodeToByteArray().toList() }
+                    .toByteArray(),
+        )
+        val text = "nostr:$nprofile"
+        assertEquals(true, text.length > 140)
+        assertEquals(1, countTextWithCustomEmojis(text, emptySet()))
+        assertEquals(text, truncateTextPreservingWebUrlsAndCustomEmojis(text, 140, emptySet()))
+    }
+
+    @Test
+    fun truncationKeepsProfileMentionWhole() {
+        val npub = com.nostr.torinos.crypto.hexToNpub("ab".repeat(32))
+        val text = "a".repeat(10) + " nostr:$npub " + "b".repeat(20)
+        // 文字数ではメンションを1文字と数えるので、メンションの後ろの文字で切る。
+        assertEquals("a".repeat(10) + " nostr:$npub " + "b".repeat(2) + "…", truncateTextPreservingWebUrlsAndCustomEmojis(text, 15, emptySet()))
+        // 文字そのものの途中で切る位置になっても、参照は丸ごと残す。
+        val event = "nostr:" + com.nostr.torinos.model.encodeNaddr(30023, "c".repeat(64), "x", emptyList())
+        val withEvent = "a".repeat(5) + event + " tail"
+        assertEquals("a".repeat(5) + event + "…", truncateTextPreservingWebUrlsAndCustomEmojis(withEvent, 10, emptySet()))
+    }
 }

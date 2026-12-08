@@ -95,23 +95,16 @@ fun truncateTextPreservingWebUrls(
     return text.take(end).trimEnd() + ellipsis
 }
 
+/**
+ * 折りたたむかどうかを決める文字数。登録済みのカスタム絵文字と人へのメンション（`nostr:npub…`・`nostr:nprofile…`）は、
+ * 画面では絵文字1つ・`@名前` になるので、元の長い文字列ではなく1文字として数える。
+ */
 fun countTextWithCustomEmojis(
     text: String,
     customEmojiShortcodes: Set<String>,
 ): Int {
-    if (customEmojiShortcodes.isEmpty()) return text.length
-
-    var count = 0
-    var cursor = 0
-    CustomEmojiCodeRegex.findAll(text).forEach { match ->
-        val shortcode = match.groupValues[1]
-        if (shortcode !in customEmojiShortcodes) return@forEach
-
-        count += match.range.first - cursor
-        count += 1
-        cursor = match.range.last + 1
-    }
-    return count + (text.length - cursor)
+    val tokens = collapsedAtomicTokens(text, customEmojiShortcodes)
+    return text.length - tokens.sumOf { it.last - it.first + 1 } + tokens.size
 }
 
 fun truncateTextPreservingWebUrlsAndCustomEmojis(
@@ -123,9 +116,10 @@ fun truncateTextPreservingWebUrlsAndCustomEmojis(
     if (countTextWithCustomEmojis(text, customEmojiShortcodes) <= maxLength) return text
 
     val rawLimit = findRawEndForCustomEmojiLength(text, maxLength, customEmojiShortcodes)
-    // URL とグループへのリンク（naddr・buzz://）は途中で切らない。切ると開けなくなる。
+    // URL・グループへのリンク（naddr・buzz://）・nostr: の参照は途中で切らない。切ると開けなくなり、メンションは生の文字で出る。
     val protectedRanges = extractWebUrlMatches(text).map { it.start until it.endExclusive } +
-        com.nostr.torinos.chat.extractGroupLinks(text).map { it.start until it.endExclusive }
+        com.nostr.torinos.chat.extractGroupLinks(text).map { it.start until it.endExclusive } +
+        nostrEntityRegex.findAll(text).map { it.range }
     val end = protectedRanges
         .firstOrNull { range -> range.first < rawLimit && rawLimit <= range.last }
         ?.let { it.last + 1 }
@@ -134,34 +128,57 @@ fun truncateTextPreservingWebUrlsAndCustomEmojis(
     return text.take(end).trimEnd() + ellipsis
 }
 
+/** [maxLength] 文字（[countTextWithCustomEmojis] の数え方）に収まる本文の終わりの位置。絵文字とメンションの途中では切らない。 */
 internal fun findRawEndForCustomEmojiLength(
     text: String,
     maxLength: Int,
     customEmojiShortcodes: Set<String>,
 ): Int {
     if (maxLength <= 0) return 0
-    if (customEmojiShortcodes.isEmpty()) return maxLength.coerceAtMost(text.length)
 
     var count = 0
     var cursor = 0
-    CustomEmojiCodeRegex.findAll(text).forEach { match ->
-        val shortcode = match.groupValues[1]
-        if (shortcode !in customEmojiShortcodes) return@forEach
-
-        val plainLength = match.range.first - cursor
+    collapsedAtomicTokens(text, customEmojiShortcodes).forEach { token ->
+        val plainLength = token.first - cursor
         if (count + plainLength >= maxLength) {
             return cursor + (maxLength - count)
         }
         count += plainLength
 
         if (count + 1 > maxLength) {
-            return match.range.first
+            return token.first
         }
         count += 1
-        cursor = match.range.last + 1
+        cursor = token.last + 1
     }
 
     return (cursor + (maxLength - count)).coerceAtMost(text.length)
+}
+
+private val nostrEntityRegex = Regex("""nostr:[a-z]+1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+""", RegexOption.IGNORE_CASE)
+
+/** 1文字として数える範囲（登録済みのカスタム絵文字と人へのメンション）。重なりのないよう先頭から順に並べる。 */
+private fun collapsedAtomicTokens(text: String, customEmojiShortcodes: Set<String>): List<IntRange> {
+    val mentions = extractNpubReferences(text).map { it.start until it.endExclusive }
+    val emojis = if (customEmojiShortcodes.isEmpty()) {
+        emptyList()
+    } else {
+        CustomEmojiCodeRegex.findAll(text)
+            .filter { it.groupValues[1] in customEmojiShortcodes }
+            .map { it.range }
+            .toList()
+    }
+    if (emojis.isEmpty()) return mentions
+    if (mentions.isEmpty()) return emojis
+    val result = mutableListOf<IntRange>()
+    var lastEnd = -1
+    (mentions + emojis).sortedBy { it.first }.forEach { range ->
+        if (range.first > lastEnd) {
+            result += range
+            lastEnd = range.last
+        }
+    }
+    return result
 }
 
 // `…` は折りたたんだ本文の末尾に付ける記号（[truncateTextPreservingWebUrls]）。URL に含めると開く先が変わる。
