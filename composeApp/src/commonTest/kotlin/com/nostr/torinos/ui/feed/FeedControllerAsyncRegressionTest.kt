@@ -3348,6 +3348,67 @@ class FeedControllerAsyncRegressionTest {
     }
 
     @Test
+    fun theReactionTimelineSyncsRepliesWhileItWasAway() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+
+        controller.stopSubscriptions()
+        runCurrent()
+        controller.startSubscriptions()
+        runCurrent()
+
+        // 離れていた間の返信は、フォロータブも止まっていれば誰も取らない。差分取得では kind 1 も取る（G10）。
+        val sync = gateway.feedFetchSessions.last()
+        assertTrue("-sync-" in sync.id)
+        assertTrue(sync.filters.any { it.kinds == listOf(1) })
+        controller.close()
+    }
+
+    @Test
+    fun repliesHandedOverAreTakenOnceAcrossRestartsButAgainAfterAReset() = runTest {
+        val gateway = FakeGateway()
+        val share = FollowedReplyShare()
+        share.publish(replyTo("c1", TARGET_1, 500, pubkey = FOLLOW_B))
+        val controller = reactionController(gateway, share = share)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+        assertEquals(listOf("c1"), controller.state.value.events.map { it.id })
+
+        // 開き直しても、受けた返信をもう一度処理しない。返信先の問い合わせも1回で済む。
+        controller.stopSubscriptions()
+        runCurrent()
+        controller.startSubscriptions()
+        settleTimeline()
+        val parentRequests = gateway.subscribedFilters.filter { it.ids?.contains(TARGET_1) == true }
+        assertEquals(2, parentRequests.size, "最初の1回と、開き直したときの送り直し1回")
+
+        // 履歴を作り直したら、受けた返信をもう一度並べる。
+        controller.resetHistory()
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+        assertEquals(listOf("c1"), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun aPendingParentIsRequestedOnceWhenTheTimelineStarts() = runTest {
+        val gateway = FakeGateway()
+        val share = FollowedReplyShare()
+        share.publish(replyTo("c1", TARGET_1, 500, pubkey = FOLLOW_B))
+        val controller = reactionController(gateway, share = share)
+        runCurrent()
+
+        // 購読を始めるときの送り直しと、受けた返信の問い合わせを1回にまとめる（実機で続けて2回出た）。
+        assertEquals(1, gateway.subscribedFilters.count { it.ids?.contains(TARGET_1) == true })
+        controller.close()
+    }
+
+    @Test
     fun parentsOfRepliesOnAHistoryPageAreRequestedTogether() = runTest {
         val gateway = FakeGateway()
         val controller = reactionController(gateway)

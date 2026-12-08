@@ -74,6 +74,14 @@ class ReactionTimelineTest {
     }
 
     @Test
+    fun aReplyToSomethingOtherThanANoteHasNoTarget() {
+        // 記事など（`a` タグ）への返信や、返信先が kind 1 でないと分かる返信は、返信先をカードに添えられないので出さない。
+        assertNull(reaction(kind = 1, tags = listOf(listOf("e", note), listOf("a", "30023:$alice:x"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 1, tags = listOf(listOf("e", note), listOf("k", "30023"))).reactionTimelineTargetId())
+        assertEquals(note, reaction(kind = 1, tags = listOf(listOf("e", note), listOf("k", "1"))).reactionTimelineTargetId())
+    }
+
+    @Test
     fun aCommentOnANoteHasItsParentAsTheTarget() {
         val root = "b".repeat(64)
         val comment = { parentKind: String -> reaction(kind = 1111, tags = listOf(

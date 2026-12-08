@@ -175,6 +175,11 @@ internal class FeedController(
 ) {
     /** [followedReplyShare] へ渡した返信。同じ返信を2回渡さない。 */
     private val sharedReplyIds = LinkedHashSet<String>()
+    /**
+     * 反応タブで、[followedReplyShare] から受けて処理した返信。開き直すたびに渡された分が最初から届くので、
+     * 処理済みのものは飛ばす。履歴を作り直したら忘れて、もう一度並べる。
+     */
+    private val takenSharedReplyIds = LinkedHashSet<String>()
 
     /** 反応タブの見出し（反応した人）のもと。 */
     private val reactionHeaders = ReactionHeaderBook()
@@ -725,6 +730,7 @@ internal class FeedController(
         pendingQuoteIds.clear()
         quoteRequestScheduled = false
         scheduledQuoteNewCount = 0
+        takenSharedReplyIds.clear()
         pendingRepostTargets.clear()
         repostTargetRequestScheduled = false
         reactionHeaders.clear()
@@ -766,6 +772,8 @@ internal class FeedController(
         if (reactionTimeline && followedReplyShare != null) {
             subscriptionJobs += launch {
                 followedReplyShare.replies.collect { reply ->
+                    if (!takenSharedReplyIds.add(reply.id)) return@collect
+                    while (takenSharedReplyIds.size > MAX_TAKEN_SHARED_REPLIES) takenSharedReplyIds.remove(takenSharedReplyIds.first())
                     trace.count("sharedReply.recv")
                     appendReaction(reply)
                 }
@@ -791,7 +799,7 @@ internal class FeedController(
         }
         // 止める前に届かなかった引用先、止めている間に増えた引用先は、前の購読と一緒に閉じられている。
         // 取得待ちのまま残っており、同じ ID では二度と問い合わせないので、ここで送り直す。
-        launch { sendQuoteRequest(newCount = 0) }
+        requestPendingQuotes()
 
         // ミュート・NGワード変更時にフィルタ済みリストを再構築
         if (filterMutedUsers) {
@@ -1191,7 +1199,7 @@ internal class FeedController(
         event.kind == 6 -> event.tags.lastOrNull { it.firstOrNull() == "e" }?.getOrNull(1)
             ?: runCatching { Json.decodeFromString(NostrEvent.serializer(), event.content).id }.getOrNull()
             ?: event.id
-        reactionTimeline && (event.kind == 7 || event.kind == 6) -> event.reactionTimelineTargetId() ?: event.id
+        event.kind == 7 && reactionTimeline -> event.reactionTimelineTargetId() ?: event.id
         else -> event.id
     }
 
@@ -1247,7 +1255,8 @@ internal class FeedController(
             scope = scope,
             subscriptions = subscriptions,
             idPrefix = "feed-$instanceKey-sync-${++feedSyncSequence}",
-            baseFilters = feedFilters(since = effectiveSince),
+            // 反応タブは、離れていた間の返信（kind 1）も取る（フォロータブも止まっていれば誰も取らない。G10）。
+            baseFilters = feedFilters(since = effectiveSince, includeNotes = true),
             historyFloor = effectiveUntil,
             fetchTimeoutMillis = HISTORY_FETCH_TIMEOUT_MS,
             pageSize = FEED_PAGE_SIZE,
@@ -1411,7 +1420,7 @@ internal class FeedController(
         // 端末や投稿者の時計がずれていると、購読の直後に投稿されたものに since より前の時刻が付く。
         // 少し前から購読して拾う。履歴と重なって届いた分は ID で除く。
         liveSince = since
-        val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L), live = true)
+        val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L), includeNotes = true)
         // 割り当てがあれば、リレーごとに担当の投稿者だけを送る。
         val relayFilters = outboxPlan?.authorsByRelay()?.mapValues { (_, authors) ->
             filters.map { filter -> if (filter.authors != null) filter.copy(authors = authors) else filter }
@@ -1532,8 +1541,8 @@ internal class FeedController(
         since: Long? = null,
         until: Long? = null,
         limit: Int? = null,
-        live: Boolean = false,
-    ): List<NostrFilter> = if (reactionTimeline) reactionTimelineFilters(since, until, limit, live) else buildList {
+        includeNotes: Boolean = false,
+    ): List<NostrFilter> = if (reactionTimeline) reactionTimelineFilters(since, until, limit, includeNotes) else buildList {
         val kinds = feedEventKinds.filterTo(linkedSetOf()) { it != COMMENT_EVENT_KIND }
         if (includeRepostsInFeed && hashtag == null && 1 in feedEventKinds) kinds += 6
         if (kinds.isNotEmpty()) {
@@ -1575,11 +1584,11 @@ internal class FeedController(
     /**
      * 反応タブのフィルター（第3版 G1・G10）。リアクション・リポストとコメントでフィルターを分ける（リレー別のカーソルはフィルターごと）。
      * コメントは親をたどれる kind 1 の下のものだけ。kind 1 は返信かどうかをリレー側で絞れず、ほとんどが返信でないので、
-     * 過去分は取らずフォロータブから受け、ライブ購読（[live]）でだけ取る。
+     * 過去へ遡る取得では取らずフォロータブから受け、ライブ購読と離れていた間の差分取得（[includeNotes]）でだけ取る。
      */
-    private fun reactionTimelineFilters(since: Long?, until: Long?, limit: Int?, live: Boolean): List<NostrFilter> = listOfNotNull(
+    private fun reactionTimelineFilters(since: Long?, until: Long?, limit: Int?, includeNotes: Boolean): List<NostrFilter> = listOfNotNull(
         NostrFilter(kinds = listOf(7, 6), authors = authorPubkeys, since = since, until = until, limit = limit),
-        if (live) NostrFilter(kinds = listOf(1), authors = authorPubkeys, since = since, until = until, limit = limit) else null,
+        if (includeNotes) NostrFilter(kinds = listOf(1), authors = authorPubkeys, since = since, until = until, limit = limit) else null,
         NostrFilter(
             kinds = listOf(COMMENT_EVENT_KIND),
             authors = authorPubkeys,
@@ -2136,8 +2145,15 @@ internal class FeedController(
         }
         if (missingIds.isEmpty()) return
         scheduledQuoteNewCount += missingIds.size
-        // 1件ごとに問い合わせ直すと、まだ届いていない分を毎回送り直す（反応タブの実機で、返信先の取得に
-        // 29回・355件、2026-12-08）。リポスト先と同じく、ページの取り込みが終わってからまとめて送る。
+        requestPendingQuotes()
+    }
+
+    /**
+     * 取得待ちの引用先・返信先の問い合わせを予約する。1件ごとに問い合わせ直すと、まだ届いていない分を毎回送り直す
+     * （反応タブの実機で、返信先の取得に29回・355件、2026-12-08）。リポスト先と同じく、ページの取り込みが終わってからまとめて送る。
+     * 購読を始めるときの送り直しもここを通し、同時に増えた分と1回にまとめる。
+     */
+    private fun requestPendingQuotes() {
         if (quoteRequestScheduled) return
         quoteRequestScheduled = true
         launch {
@@ -2187,6 +2203,8 @@ internal class FeedController(
         /** ライブ配信の開始と、途切れの取り直しで、時計のずれや配送遅れの投稿を拾うために遡る秒数。 */
         private const val LIVE_OVERLAP_SECONDS = 60L
         private const val MAX_HISTORY_PAGE_SIZE = 3_840
+        /** 反応タブで覚えておく、受けた返信の数。受け渡し役が持つ数より多くし、持っている分を処理し直さない。 */
+        private const val MAX_TAKEN_SHARED_REPLIES = FollowedReplyShare.DEFAULT_CAPACITY * 2
         // FeedItemMapperのデフォルトのキャッシュ上限がこの値を下回らないよう、そちらから直接参照する。
         internal const val MAX_TIMELINE_EVENTS = 800
         private const val MAX_UNCOMMITTED_HISTORY_EVENTS = 5_000

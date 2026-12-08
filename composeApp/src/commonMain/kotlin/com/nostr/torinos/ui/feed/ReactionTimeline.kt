@@ -24,7 +24,13 @@ internal fun NostrEvent.reactionTimelineTargetId(): String? {
             if (targetKind != null && targetKind != "1") return null
             if (kind == 7) reactionTargetId() else tags.lastOrNull { it.firstOrNull() == "e" }?.getOrNull(1)
         }
-        1 -> replyTargetId()
+        // 記事など（`a`）への返信や、返信先が kind 1 でないと分かる返信は、返信先を添えられないので除く。
+        1 -> {
+            if (tags.any { it.firstOrNull() == "a" }) return null
+            val targetKind = tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1)
+            if (targetKind != null && targetKind != "1") return null
+            replyTargetId()
+        }
         // 親が kind 1 のコメントだけ（親がコメントなら反応先は kind 1 でない）。
         COMMENT_EVENT_KIND -> {
             if (!isSupportedTimelineComment()) return null
