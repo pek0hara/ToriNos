@@ -1169,7 +1169,8 @@ internal class JournalController(
                     "cached=${store.value.referencedEvents.size}"
             }
         }
-        watchProfiles(events.mapTo(mutableSetOf()) { it.pubkey } + (inTimeline + fetched).map { it.pubkey })
+        // 本文でメンションされた人も取る。取らないと名前の代わりに公開鍵が出る。
+        watchProfiles((events + inTimeline + fetched).withMentionedPubkeys())
     }
 
     /**
@@ -1220,7 +1221,7 @@ internal class JournalController(
             }
             log { "references elsewhere asked=${asking.size} found=${found.size}" }
             if (found.isNotEmpty()) reclassifyReceivedReplies()
-            if (found.isNotEmpty()) watchProfiles(found.mapTo(mutableSetOf()) { it.pubkey })
+            if (found.isNotEmpty()) watchProfiles(found.withMentionedPubkeys())
         }
     }
 
@@ -1362,3 +1363,7 @@ private class JournalLoadStats {
 
     class Snapshot(val requests: Int, val events: Int, val truncated: Int, val elapsedMs: Long)
 }
+
+/** 書いた人と、本文でメンションされた人。 */
+private fun Collection<NostrEvent>.withMentionedPubkeys(): Set<String> =
+    flatMapTo(mutableSetOf()) { event -> listOf(event.pubkey) + com.nostr.torinos.model.extractMentionedPubkeys(event.content) }

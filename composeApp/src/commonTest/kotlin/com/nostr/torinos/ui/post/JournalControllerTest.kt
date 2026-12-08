@@ -211,6 +211,20 @@ class JournalControllerTest {
     }
 
     @Test
+    fun mentionedPeopleNamesAreFetched() = runTest {
+        val mentioned = "ab".repeat(32)
+        val mention = post("mention", createdAt = epochOf(sep3))
+            .copy(content = "nostr:${com.nostr.torinos.crypto.hexToNpub(mentioned)}")
+        val relay = FakeRelay(mention)
+        val controller = controller(relay, isDateSelected = false, profiles = KnownProfiles(OWNER, mentioned))
+
+        controller.setRelayUrl("wss://memo")
+        settle()
+
+        assertEquals("name-$mentioned", controller.state.value.profiles[mentioned]?.name)
+    }
+
+    @Test
     fun missingNamesDoNotHoldTheMonthListForever() = runTest {
         val relay = FakeRelay(post("earlier", createdAt = epochOf(sep3)))
         val controller = controller(relay, isDateSelected = false, profiles = SilentProfiles)
