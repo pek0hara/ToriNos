@@ -1,0 +1,28 @@
+{
+  "name": "torinos-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "wrangler types && tsc --noEmit",
+    "types": "wrangler types"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "typescript": "^5.9.0",
+    "vitest": "~4.1.0",
+    "wrangler": "^4.171.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20260815.1": true,
+    "workerd@1.20261203.1": true
+  }
+}

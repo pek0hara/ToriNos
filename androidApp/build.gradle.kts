@@ -4,6 +4,12 @@ plugins {
     alias(libs.plugins.androidApplication)
 }
 
+// プッシュ通知の Firebase 設定（docs/push-notification-app-design.md 6章）。リポジトリは公開なのでコミットしない。
+// ファイルがなければプラグインを使わずにビルドし、アプリは「この版では通知を使えません」とする。
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 dependencies {
     implementation(project(":composeApp"))
 }

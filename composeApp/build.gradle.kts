@@ -77,6 +77,8 @@ kotlin {
                 implementation(libs.media3.ui)
                 implementation(libs.credentials)
                 implementation(libs.credentials.play.services.auth)
+                implementation(project.dependencies.platform(libs.firebase.bom))
+                implementation(libs.firebase.messaging)
             }
         }
         val iosMain by creating {

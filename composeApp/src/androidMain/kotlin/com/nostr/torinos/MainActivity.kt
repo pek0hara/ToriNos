@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** singleTask なので、起動中に招待リンクを開くとここに届く。 */
+    /** singleTask なので、起動中に招待リンクや通知を開くとここに届く。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveAppLink(intent)
@@ -43,8 +43,10 @@ class MainActivity : ComponentActivity() {
      * URL には招待コードが入るのでログに出さず、受け取ったら Intent から消す。
      */
     private fun receiveAppLink(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // 通知のタップ（docs/push-notification-app-design.md 6章）。OS が出した通知は起動の Intent の extras に data が入る。
+        if (com.nostr.torinos.push.AndroidPush.receiveTap(intent, System.currentTimeMillis())) return
+        if (intent.action != Intent.ACTION_VIEW) return
         val url = intent.dataString ?: return
         com.nostr.torinos.chat.pendingInvites.offerAppLink(url, System.currentTimeMillis())
         intent.data = null

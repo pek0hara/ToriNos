@@ -11,6 +11,8 @@
 		AA000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA100002 /* ContentView.swift */; };
 		AA000003 /* ComposeApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA100003 /* ComposeApp.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AA000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA100006 /* Assets.xcassets */; };
+		AA000005 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = AA900002 /* FirebaseMessaging */; };
+		AA000006 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA100008 /* AppDelegate.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,6 +23,7 @@
 		AA100005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA100006 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA100007 /* iosApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iosApp.entitlements; sourceTree = "<group>"; };
+		AA100008 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -29,6 +32,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA000003 /* ComposeApp.framework in Frameworks */,
+				AA000005 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -56,6 +60,7 @@
 			isa = PBXGroup;
 			children = (
 				AA100001 /* iOSApp.swift */,
+				AA100008 /* AppDelegate.swift */,
 				AA100002 /* ContentView.swift */,
 				AA100005 /* Info.plist */,
 				AA100007 /* iosApp.entitlements */,
@@ -83,12 +88,16 @@
 				AA200001 /* Frameworks */,
 				AA500002 /* Sources */,
 				AA500003 /* Resources */,
+				AA500004 /* Copy GoogleService-Info.plist */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = iosApp;
+			packageProductDependencies = (
+				AA900002 /* FirebaseMessaging */,
+			);
 			productName = iosApp;
 			productReference = AA100004 /* iosApp.app */;
 			productType = "com.apple.product-type.application";
@@ -117,6 +126,9 @@
 				Base,
 			);
 			mainGroup = AA300000;
+			packageReferences = (
+				AA900001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+			);
 			productRefGroup = AA300001 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -138,6 +150,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		AA500004 /* Copy GoogleService-Info.plist */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy GoogleService-Info.plist";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# プッシュ通知の Firebase 設定（docs/push-notification-app-design.md 7章）。公開リポジトリなのでコミットしない。\n# ファイルがなければ入れず、アプリは Firebase を初期化しない（この版では通知を使えない）。\nSRC=\"$SRCROOT/iosApp/GoogleService-Info.plist\"\nif [ -f \"$SRC\" ]; then\n  cp \"$SRC\" \"$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/GoogleService-Info.plist\"\nfi\n";
+		};
 		AA500001 /* Compile Kotlin Framework */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -166,11 +197,31 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA000001 /* iOSApp.swift in Sources */,
+				AA000006 /* AppDelegate.swift in Sources */,
 				AA000002 /* ContentView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AA900001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA900002 /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA900001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseMessaging;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		AA800001 /* Debug */ = {

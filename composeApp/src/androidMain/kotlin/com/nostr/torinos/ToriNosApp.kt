@@ -15,6 +15,8 @@ class ToriNosApp : Application() {
         StartupTrace.processOffsetMillis = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
         StartupTrace.mark("app.onCreate")
         appContext = this
+        // 画面より先に、通知が使えるかとトークンを知らせる（docs/push-notification-app-design.md 6章）。
+        com.nostr.torinos.push.AndroidPush.initialize(this)
         registerAppImageLoader()
         registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {

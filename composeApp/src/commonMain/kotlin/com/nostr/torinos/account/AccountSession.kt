@@ -16,7 +16,10 @@ import com.nostr.torinos.network.RelayListSynchronizer
 import com.nostr.torinos.network.AccountRelayStore
 import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.network.NostrRepository
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -427,6 +430,10 @@ class AccountSessionManager internal constructor(
     val state: StateFlow<AccountSessionState> = _state.asStateFlow()
     private val _transitionError = MutableStateFlow<String?>(null)
     val transitionError: StateFlow<String?> = _transitionError.asStateFlow()
+    private val _removedAccounts = MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+    /** ログアウト・削除が済んだアカウントの pubkey。プッシュ通知の登録を解除するのに使う。 */
+    val removedAccounts: SharedFlow<String> = _removedAccounts.asSharedFlow()
 
     private var nextSessionNumber = 0L
 
@@ -557,6 +564,7 @@ class AccountSessionManager internal constructor(
             previousSession?.resources?.close()
             storage.logout()
             previousSession?.let { PlatformSigners.forgetUnlockedKey(it.pubkey) }
+            previousSession?.let { _removedAccounts.tryEmit(it.pubkey) }
             activeOrAnonymous(storage.loadActiveCredentials()).also { _state.value = it }
         }.onFailure {
             _state.value = restorePreviousSession(previousSession)
@@ -588,6 +596,7 @@ class AccountSessionManager internal constructor(
             previousSession?.resources?.close()
             storage.deleteActiveAccount()
             previousSession?.let { PlatformSigners.forgetUnlockedKey(it.pubkey) }
+            previousSession?.let { _removedAccounts.tryEmit(it.pubkey) }
             activeOrAnonymous(storage.loadActiveCredentials()).also { _state.value = it }
         }.onFailure {
             _state.value = if (previousSession?.resources?.lease?.isActive == true) {

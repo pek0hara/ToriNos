@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "torinos-push",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY_WATCHER", "class_name": "RelayWatcher" }]
+  },
+  // The free plan can only use SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayWatcher"] }],
+  // Watchdog: reconnects the watcher if it stopped without a pending alarm.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "vars": {
+    // Relays to watch, comma separated. All share one Durable Object (one duration bill).
+    "RELAY_URLS": "wss://yabu.me/v2,wss://r.kojira.io,wss://relay-jp.nostr.wirednet.jp",
+    "PUBKEYS_PER_FILTER": "200",
+    "VERIFY_SIGNATURES": "true"
+  },
+  "observability": { "enabled": true }
+  // Secrets (wrangler secret put): FCM_SERVICE_ACCOUNT, ADMIN_TOKEN
+}

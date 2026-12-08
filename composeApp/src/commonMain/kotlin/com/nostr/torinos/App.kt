@@ -80,6 +80,8 @@ fun App() {
         LaunchedEffect(Unit) {
             AppProfilePersistence.start()
             AppBadgeCachePersistence.start()
+            // セッションの始まり・ログアウトを見張るので、セッションを作るより先に始める。
+            com.nostr.torinos.push.PushNotifications.start()
             AccountSessions.manager.initialize()
             receiveLaunchInvite(
                 loggedIn = AccountSessions.manager.state.value is AccountSessionState.Active,

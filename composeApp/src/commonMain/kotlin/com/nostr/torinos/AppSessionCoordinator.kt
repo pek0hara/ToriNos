@@ -903,6 +903,25 @@ internal fun AppSessionCoordinator(
             groupLinkHandler(link)
         }
 
+        // プッシュ通知のタップ（docs/push-notification-app-design.md 5.3）。ゲストのあいだは預かったままにする。
+        // 別のアカウント宛てなら預け直してから切り替え、切り替え後のこの画面（セッションごとに作り直される）で開く。
+        val hasPendingPushOpen by com.nostr.torinos.push.pendingPushOpens.hasPending.collectAsState()
+        LaunchedEffect(hasPendingPushOpen, ownPubkey) {
+            if (!hasPendingPushOpen || ownPubkey == null) return@LaunchedEffect
+            val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            val request = com.nostr.torinos.push.pendingPushOpens.take(now, activePubkey = ownPubkey) ?: return@LaunchedEffect
+            val saved = AccountSessions.manager.listAccounts().filterNot { it.isLoggedOut }.mapTo(hashSetOf()) { it.pubkeyHex }
+            when (val destination = com.nostr.torinos.push.pushOpenDestination(request, ownPubkey, saved)) {
+                is com.nostr.torinos.push.PushDestination.Thread -> nav.navigate(ThreadRoute(destination.eventId))
+                com.nostr.torinos.push.PushDestination.Notifications -> drawerCoordinator.openNotifications()
+                is com.nostr.torinos.push.PushDestination.SwitchAccount -> {
+                    com.nostr.torinos.push.pendingPushOpens.putBackForSwitch(request, now)
+                    AccountSessions.manager.switchAccount(destination.pubkey)
+                }
+                com.nostr.torinos.push.PushDestination.Ignore -> Unit
+            }
+        }
+
         // 送信中に「…」でフッターメニューへ切り替えた後の失敗は、簡易欄が見えないのでSnackbarで知らせる。
         // 本文とエラーは保持しているので、＋で開き直せばそのまま再送できる。
         LaunchedEffect(postViewModel) {
