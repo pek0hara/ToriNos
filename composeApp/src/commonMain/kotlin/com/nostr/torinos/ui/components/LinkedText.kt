@@ -269,7 +269,10 @@ fun LinkedText(
         }
     }
 
+    // 横長の絵文字は、読み込めて縦横比が分かったら幅を広げる（ここで読むので、分かったときに描き直される）。
+    val emojiRatios = emojiSegments.distinctBy { it.imageUrl }.associate { it.imageUrl to EmojiAspectRatios.of(it.imageUrl) }
     val inlineContent = remember(
+        emojiRatios,
         emojiSegments,
         unregisteredEmojiSegments,
         linkColor,
@@ -281,11 +284,12 @@ fun LinkedText(
         buildMap {
             emojiSegments.distinctBy { it.inlineContentId }.forEach { emoji ->
                 val hiddenIndex = emoji.hiddenIndex
+                val ratio = emojiRatios[emoji.imageUrl] ?: 1f
                 put(
                     emoji.inlineContentId,
                     InlineTextContent(
                         Placeholder(
-                            width = 1.2f.em,
+                            width = (1.2f * ratio).em,
                             height = 1.2f.em,
                             placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
                         ),
@@ -294,7 +298,9 @@ fun LinkedText(
                             url = emoji.imageUrl,
                             contentDescription = ":${emoji.shortcode}:",
                             contentScale = ContentScale.Fit,
-                            maxDecodeSizePx = emojiDecodeSizePx,
+                            // 横長なら幅に合わせて大きめに読む（正方形の枠で読むと高さが足りずぼやける）。
+                            maxDecodeSizePx = (emojiDecodeSizePx * ratio).roundToInt(),
+                            onSuccessSize = { size -> EmojiAspectRatios.record(emoji.imageUrl, size.width, size.height) },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(

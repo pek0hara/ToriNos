@@ -430,15 +430,18 @@ internal fun ReactionSummaryRow(
                     openEmojiSet
                 },
                 emoji = {
+                    // 横長の絵文字は縦横比を保って広げる（高さは他の絵文字とそろえる）。
+                    val ratio = EmojiAspectRatios.of(reaction.imageUrl)
                     Box(
-                        modifier = Modifier.size(width = 28.dp, height = 32.dp),
+                        modifier = Modifier.size(width = 8.dp + 20.dp * ratio, height = 32.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         NetworkImage(
                             url = reaction.imageUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(20.dp),
+                            onSuccessSize = { size -> EmojiAspectRatios.record(reaction.imageUrl, size.width, size.height) },
+                            modifier = Modifier.size(width = 20.dp * ratio, height = 20.dp),
                         )
                     }
                 },
