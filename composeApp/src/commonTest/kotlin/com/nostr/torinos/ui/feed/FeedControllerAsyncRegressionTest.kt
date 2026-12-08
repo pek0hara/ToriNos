@@ -38,6 +38,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -2900,10 +2901,15 @@ class FeedControllerAsyncRegressionTest {
 
     // --- 反応タブ（docs/reaction-feed-design.md 第2版） ---
 
-    private fun kotlinx.coroutines.test.TestScope.reactionController(gateway: FakeGateway, session: AccountSession? = ownSession()) = FeedController(
+    private fun kotlinx.coroutines.test.TestScope.reactionController(
+        gateway: FakeGateway,
+        session: AccountSession? = ownSession(),
+        share: FollowedReplyShare? = null,
+    ) = FeedController(
         accountSession = session,
         authorPubkeys = listOf(FOLLOW_A, FOLLOW_B),
         reactionTimeline = true,
+        followedReplyShare = share,
         computeDispatcher = Dispatchers.Unconfined,
         scope = backgroundScope,
         subscriptions = gateway,
@@ -2914,6 +2920,14 @@ class FeedControllerAsyncRegressionTest {
         extraTags: List<List<String>> = emptyList()) =
         NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 7,
             tags = listOf(listOf("e", target), listOf("p", "author")) + extraTags, content = content, sig = "signature")
+
+    private fun replyTo(id: String, target: String, createdAt: Long, pubkey: String = FOLLOW_A) =
+        NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 1,
+            tags = listOf(listOf("e", target, "", "root"), listOf("p", "author")), content = "reply $id", sig = "signature")
+
+    private fun repostOf(id: String, target: String, createdAt: Long, pubkey: String = FOLLOW_A) =
+        NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 6,
+            tags = listOf(listOf("e", target), listOf("p", "author")), content = "", sig = "signature")
 
     private fun textNote(id: String, createdAt: Long = 10, pubkey: String = "author") =
         NostrEvent(id = id, pubkey = pubkey, createdAt = createdAt, kind = 1, tags = emptyList(), content = id, sig = "signature")
@@ -2926,15 +2940,17 @@ class FeedControllerAsyncRegressionTest {
     }
 
     @Test
-    fun reactionTimelineAsksOnlyForFollowsReactions() = runTest {
+    fun reactionTimelineAsksForFollowsReactionsRepostsAndReplies() = runTest {
         val gateway = FakeGateway()
         val controller = reactionController(gateway)
         runCurrent()
 
-        val historyFilters = gateway.feedFetchSessions.first().filters
-        assertTrue(historyFilters.isNotEmpty())
-        assertTrue(historyFilters.all { it.kinds == listOf(7) && it.authors == listOf(FOLLOW_A, FOLLOW_B) })
-        assertTrue(gateway.liveSessions.first().filters.all { it.kinds == listOf(7) })
+        // リアクション・リポストとコメントでフィルターを分ける。kind 1 は過去分では取らず、ライブだけ（第3版 G1・G10）。
+        val historyFilters = gateway.feedFetchSessions.flatMap { it.filters }.distinctBy { it.kinds to it.rootKindTags }
+        assertEquals(setOf(listOf(7, 6), listOf(1111)), historyFilters.map { it.kinds }.toSet())
+        assertTrue(historyFilters.all { it.authors == listOf(FOLLOW_A, FOLLOW_B) })
+        assertEquals(listOf("1"), historyFilters.single { it.kinds == listOf(1111) }.rootKindTags)
+        assertEquals(setOf(listOf(7, 6), listOf(1), listOf(1111)), gateway.liveSessions.first().filters.map { it.kinds }.toSet())
         controller.close()
     }
 
@@ -2954,6 +2970,32 @@ class FeedControllerAsyncRegressionTest {
         settleTimeline()
 
         assertEquals(listOf(TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(listOf(FeedReactor(FOLLOW_A, ReactionOption.Unicode("🎉"))), controller.state.value.reactedBy[TARGET_1])
+        controller.close()
+    }
+
+    @Test
+    fun theHeaderSurvivesARebuildWhileTheTargetIsBeingFetched() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+
+        live.event(reactionTo("r1", TARGET_1, 500, content = "🎉"))
+        runCurrent()
+        // 反応先の取得待ちの間に、ほかの投稿で一覧を組み直す（実機で見出しの無いカードが出た、2026-12-08）。
+        live.event(reactionTo("r2", TARGET_2, 400, pubkey = FOLLOW_B))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+        assertEquals(listOf(TARGET_2), controller.state.value.events.map { it.id })
+
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_1, TARGET_2), controller.state.value.events.map { it.id })
         assertEquals(listOf(FeedReactor(FOLLOW_A, ReactionOption.Unicode("🎉"))), controller.state.value.reactedBy[TARGET_1])
         controller.close()
     }
@@ -3007,7 +3049,7 @@ class FeedControllerAsyncRegressionTest {
     }
 
     @Test
-    fun ownNotesAreNotShownInTheReactionTimeline() = runTest {
+    fun ownNotesAreShownInTheReactionTimeline() = runTest {
         val gateway = FakeGateway()
         val controller = reactionController(gateway)
         runCurrent()
@@ -3019,7 +3061,9 @@ class FeedControllerAsyncRegressionTest {
         gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1, pubkey = OWN_PUBKEY))
         settleTimeline()
 
-        assertTrue(controller.state.value.events.isEmpty())
+        // 自分の投稿への反応も、ほかの投稿と同じく並べる（F7 を改めた F12）。
+        assertEquals(listOf(TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(listOf(FOLLOW_A), controller.state.value.reactedBy[TARGET_1]?.map { it.pubkey })
         controller.close()
     }
 
@@ -3127,6 +3171,161 @@ class FeedControllerAsyncRegressionTest {
         runCurrent()
 
         assertTrue(gateway.feedFetchSessions.first().filters.all { OWN_PUBKEY in it.authors.orEmpty() })
+        controller.close()
+    }
+
+    // --- 反応タブ 第3版：リポストと返信もきっかけにする ---
+
+    @Test
+    fun aReplyIsShownItselfWithItsParentFetchedAbove() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+
+        gateway.liveSessions.first().event(replyTo("c1", TARGET_1, 500))
+        settleTimeline()
+
+        // 返信そのものがカード。返信先はカードの上に添えるために取る（G11）。
+        assertEquals(listOf("c1"), controller.state.value.events.map { it.id })
+        assertTrue(gateway.subscribedFilters.any { it.ids?.contains(TARGET_1) == true })
+        assertNull(controller.state.value.reactedBy[TARGET_1])
+        controller.close()
+    }
+
+    @Test
+    fun aNoteThatIsNotAReplyIsNotShownInTheReactionTimeline() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+
+        gateway.liveSessions.first().event(textNote("plain", createdAt = 500, pubkey = FOLLOW_A))
+        settleTimeline()
+
+        assertTrue(controller.state.value.events.isEmpty())
+        assertTrue(controller.state.value.reactedBy.isEmpty())
+        controller.close()
+    }
+
+    @Test
+    fun aRepostBringsItsTargetWithARepostHeader() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+
+        live.event(reactionTo("r1", TARGET_1, 400, pubkey = FOLLOW_B))
+        live.event(repostOf("p1", TARGET_1, 500))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1, createdAt = 10))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(
+            listOf(FeedReactor(FOLLOW_A, null, FeedReactorAction.Repost), FeedReactor(FOLLOW_B, ReactionOption.Unicode("+"))),
+            controller.state.value.reactedBy[TARGET_1],
+        )
+        // リポストの見出し（「〇〇 がリポスト」）は反応タブでは使わない。
+        assertNull(controller.state.value.repostedByPubkeys[TARGET_1])
+        controller.close()
+    }
+
+    @Test
+    fun aReplyDoesNotMoveItsParentsCard() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100))
+        live.event(reactionTo("r2", TARGET_2, 200))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+
+        controller.setAtTop(false)
+        live.event(replyTo("c1", TARGET_1, 300, pubkey = FOLLOW_B))
+        settleTimeline()
+
+        // 返信は新しいカードとして上に出て、返信先のカードは動かさない。
+        assertEquals(listOf("c1", TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(1, controller.state.value.newPostCount)
+        assertEquals(listOf(FOLLOW_A), controller.state.value.reactedBy[TARGET_1]?.map { it.pubkey })
+        controller.close()
+    }
+
+    @Test
+    fun myOwnRepostDoesNotMoveAShownNote() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100))
+        live.event(reactionTo("r2", TARGET_2, 200))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+
+        live.event(repostOf("mine2", TARGET_1, 310, pubkey = OWN_PUBKEY))
+        settleTimeline()
+
+        assertEquals(listOf(TARGET_2, TARGET_1), controller.state.value.events.map { it.id })
+        assertEquals(0, controller.state.value.newPostCount)
+        assertEquals(FeedReactor(OWN_PUBKEY, null, FeedReactorAction.Repost), controller.state.value.reactedBy[TARGET_1]?.first())
+        controller.close()
+    }
+
+    @Test
+    fun theFollowingFeedHandsEachReplyOverOnce() = runTest {
+        val gateway = FakeGateway()
+        val share = FollowedReplyShare()
+        val controller = FeedController(
+            accountSession = ownSession(),
+            authorPubkeys = listOf(FOLLOW_A, FOLLOW_B),
+            computeDispatcher = Dispatchers.Unconfined,
+            scope = backgroundScope,
+            subscriptions = gateway,
+            engagementStore = EngagementStore(),
+            followedReplyShare = share,
+        )
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.first()
+
+        live.event(replyTo("c1", TARGET_1, 500))
+        live.event(replyTo("c1", TARGET_1, 500))
+        live.event(textNote("plain", createdAt = 510, pubkey = FOLLOW_A))
+        settleTimeline()
+
+        // 返信は表示しないフィードでも渡す。返信でない投稿は渡さない（G10）。
+        assertEquals(listOf("c1"), share.replies.replayCache.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun theReactionTimelineTakesRepliesHandedOverBeforeItOpened() = runTest {
+        val gateway = FakeGateway()
+        val share = FollowedReplyShare()
+        share.publish(replyTo("c1", TARGET_1, 500, pubkey = FOLLOW_B))
+        val controller = reactionController(gateway, share = share)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+
+        settleTimeline()
+
+        assertEquals(listOf("c1"), controller.state.value.events.map { it.id })
         controller.close()
     }
 

@@ -38,6 +38,10 @@ class FeedViewModel(
     historyUntil: Long? = null,
     /** 投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。フォロー中フィードだけ。 */
     outboxRouting: Boolean = false,
+    /**
+     * 返信を反応タブと受け渡す（docs/reaction-feed-design.md 第3版 G10）。フォロー中フィードは渡し、反応タブは受ける。
+     */
+    shareFollowedReplies: Boolean = false,
 ) : SafeViewModel() {
     enum class InitialFeedState {
         Loading,
@@ -111,6 +115,7 @@ class FeedViewModel(
         startupTraceName = startupTraceName,
         reactionTimeline = reactionTimeline,
         historyUntil = historyUntil,
+        followedReplyShare = accountSession?.followedReplies?.takeIf { shareFollowedReplies },
         outboxSource = accountSession?.pubkey
             ?.takeIf { outboxRouting }
             ?.let { ownPubkey -> RepositoryFeedOutboxSource(ownPubkey, viewModelScope) },

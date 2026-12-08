@@ -8,7 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** docs/reaction-feed-design.md 第2版 F3・F6・F7。 */
+/** docs/reaction-feed-design.md 第2版 F3・F6・F7、第3版 G2・G4・G5。 */
 class ReactionTimelineTest {
     private val note = "a".repeat(64)
     private val alice = "1".repeat(64)
@@ -43,7 +43,72 @@ class ReactionTimelineTest {
         assertNull(reaction(tags = listOf(listOf("e", note), listOf("k", "30023"))).reactionTimelineTargetId())
         assertNull(reaction(tags = listOf(listOf("a", "30023:$alice:x"))).reactionTimelineTargetId())
         assertNull(reaction(tags = listOf(listOf("e", "short"))).reactionTimelineTargetId())
-        assertNull(reaction(kind = 1, tags = listOf(listOf("e", note))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 30023, tags = listOf(listOf("e", note))).reactionTimelineTargetId())
+    }
+
+    // --- 第3版：リポストと返信もきっかけにする ---
+
+    @Test
+    fun aRepostOfANoteHasATarget() {
+        assertEquals(note, reaction(kind = 6, tags = listOf(listOf("e", note), listOf("p", alice))).reactionTimelineTargetId())
+        assertEquals(note, reaction(kind = 6, tags = listOf(listOf("e", note), listOf("k", "1"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 6, tags = listOf(listOf("e", note), listOf("k", "30023"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 6, tags = listOf(listOf("e", note), listOf("h", "group"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 6, tags = listOf(listOf("p", alice))).reactionTimelineTargetId())
+    }
+
+    @Test
+    fun aReplyHasItsParentAsTheTarget() {
+        val root = "b".repeat(64)
+        assertEquals(note, reaction(kind = 1, tags = listOf(listOf("e", note))).reactionTimelineTargetId())
+        assertEquals(note, reaction(kind = 1, tags = listOf(listOf("e", root, "", "root"), listOf("e", note, "", "reply"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 1, tags = listOf(listOf("e", note), listOf("h", "group"))).reactionTimelineTargetId())
+    }
+
+    @Test
+    fun aNoteThatIsNotAReplyHasNoTarget() {
+        assertNull(reaction(kind = 1, tags = emptyList()).reactionTimelineTargetId())
+        // mention だけの e タグは引用で、返信ではない。
+        assertNull(reaction(kind = 1, tags = listOf(listOf("e", note, "", "mention"))).reactionTimelineTargetId())
+        assertNull(reaction(kind = 1, tags = listOf(listOf("q", note))).reactionTimelineTargetId())
+    }
+
+    @Test
+    fun aCommentOnANoteHasItsParentAsTheTarget() {
+        val root = "b".repeat(64)
+        val comment = { parentKind: String -> reaction(kind = 1111, tags = listOf(
+            listOf("E", root), listOf("K", "1"), listOf("e", note), listOf("k", parentKind), listOf("p", alice),
+        )) }
+        assertEquals(note, comment("1").reactionTimelineTargetId())
+        // 親がコメント（kind 1111）なら、反応先は kind 1 でないので対象外。
+        assertNull(comment("1111").reactionTimelineTargetId())
+        assertNull(reaction(kind = 1111, tags = listOf(listOf("E", root), listOf("K", "30023"), listOf("e", note), listOf("k", "1"))).reactionTimelineTargetId())
+    }
+
+    @Test
+    fun headerSaysTheNewestPersonsAction() {
+        val repost = FeedReactor(alice, null, FeedReactorAction.Repost)
+        val fox = FeedReactor(bob, ReactionOption.Unicode("🦊"))
+        assertEquals(" がリポスト", reactionHeaderSuffix(listOf(repost)))
+        // 「他N人」は動きの種類を問わない人数（G5）。
+        assertEquals(" 他1人がリポスト", reactionHeaderSuffix(listOf(repost, fox)))
+        assertEquals(" 他1人がリアクション", reactionHeaderSuffix(listOf(fox, repost)))
+    }
+
+    @Test
+    fun theBookKeepsEachPersonsNewestActionAcrossKinds() {
+        val book = ReactionHeaderBook()
+        book.add(note, reaction("r1", alice, 100, "🎉"))
+        book.add(note, reaction(id = "p1", pubkey = alice, createdAt = 200, content = "", kind = 6))
+        book.add(note, reaction("r2", bob, 300, "🔥"))
+
+        assertEquals(
+            listOf(FeedReactor(bob, ReactionOption.Unicode("🔥")), FeedReactor(alice, null, FeedReactorAction.Repost)),
+            book.reactors(note),
+        )
+        // 古い動きでは置き換わらない。
+        book.add(note, reaction("r3", alice, 150, "👍"))
+        assertEquals(FeedReactorAction.Repost, book.reactors(note).last().action)
     }
 
     @Test

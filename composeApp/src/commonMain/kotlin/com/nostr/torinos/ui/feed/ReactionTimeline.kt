@@ -1,6 +1,9 @@
 package com.nostr.torinos.ui.feed
 
+import com.nostr.torinos.model.COMMENT_EVENT_KIND
 import com.nostr.torinos.model.NostrEvent
+import com.nostr.torinos.model.isSupportedTimelineComment
+import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.model.toReactionOption
@@ -8,32 +11,59 @@ import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.network.reactionTargetId
 
 /**
- * 反応タブ（docs/reaction-feed-design.md 第2版）で、反応から並べる投稿の ID。
- * kind 1 への反応だけを対象にする。グループ（`h`）、反応先が kind 1 でないと分かるもの（`k`）、
+ * 反応タブ（docs/reaction-feed-design.md 第2版・第3版 G2）で、フォロー中の人の動きから並べる投稿の ID。
+ * 反応先が kind 1 のリアクション（kind 7）・リポスト（kind 6）・返信（kind 1）・コメント（kind 1111）だけを対象にする。
+ * グループ（`h`）、反応先が kind 1 でないと分かるもの（`k`）、返信でない投稿、
  * `a` タグだけのもの、ID の形が正しくないものは null。
  */
 internal fun NostrEvent.reactionTimelineTargetId(): String? {
-    if (kind != 7) return null
     if (tags.any { it.firstOrNull() == "h" }) return null
-    val targetKind = tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1)
-    if (targetKind != null && targetKind != "1") return null
-    return reactionTargetId()?.takeIf(::isFullEventId)
+    val targetId = when (kind) {
+        7, 6 -> {
+            val targetKind = tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1)
+            if (targetKind != null && targetKind != "1") return null
+            if (kind == 7) reactionTargetId() else tags.lastOrNull { it.firstOrNull() == "e" }?.getOrNull(1)
+        }
+        1 -> replyTargetId()
+        // 親が kind 1 のコメントだけ（親がコメントなら反応先は kind 1 でない）。
+        COMMENT_EVENT_KIND -> {
+            if (!isSupportedTimelineComment()) return null
+            if (tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1) != "1") return null
+            replyTargetId()
+        }
+        else -> null
+    }
+    return targetId?.takeIf(::isFullEventId)
 }
 
+/** 反応タブの見出しに出す、その人の動きの種類（第3版 G4）。返信は見出しにせず、返信そのものをカードにする（G11）。 */
+enum class FeedReactorAction { Reaction, Repost }
+
+private fun NostrEvent.feedReactorAction(): FeedReactorAction =
+    if (kind == 6) FeedReactorAction.Repost else FeedReactorAction.Reaction
+
 /**
- * 反応タブの見出しで、いちばん新しく反応した人の名前のあとに続ける文言。
- * 「 がリアクション」「 他2人がリアクション」。いいね（`+`）も「リアクション」で統一する（通知・ジャーナルと同じ）。
+ * 反応タブの見出しで、いちばん新しく動いた人の名前のあとに続ける文言。
+ * 「 がリアクション」「 他2人がリポスト」。動詞はいちばん新しく動いた人のもの、「他N人」は動きの種類を問わない人数（G5）。
+ * いいね（`+`）も「リアクション」で統一する（通知・ジャーナルと同じ）。
  */
 internal fun reactionHeaderSuffix(reactors: List<FeedReactor>): String {
     val others = reactors.size - 1
+    val verb = when (reactors.firstOrNull()?.action) {
+        FeedReactorAction.Repost -> "リポスト"
+        else -> "リアクション"
+    }
     // リポストの「りら がリポスト」と同じく、名前のあとに空白を入れる。
-    return (if (others > 0) " 他${others}人" else " ") + "がリアクション"
+    return (if (others > 0) " 他${others}人" else " ") + "が" + verb
 }
 
-/** カードの見出しに出す、反応した人と付けた絵文字。`-` などは [reaction] が null。いいねは `+`。 */
+/**
+ * カードの見出しに出す、動いた人と付けた絵文字。`-` やリポストは [reaction] が null。いいねは `+`。
+ */
 data class FeedReactor(
     val pubkey: String,
     val reaction: ReactionOption?,
+    val action: FeedReactorAction = FeedReactorAction.Reaction,
 )
 
 /**
@@ -51,7 +81,11 @@ internal class ReactionHeaderBook(private val maxTargets: Int = MAX_TARGETS) {
         val people = targets.getOrPut(targetId) { linkedMapOf() }
         val current = people[reaction.pubkey]
         if (current != null && (current.eventId == reaction.id || current.createdAt >= reaction.createdAt)) return false
-        people[reaction.pubkey] = Entry(reaction.createdAt, reaction.id, FeedReactor(reaction.pubkey, reaction.headerReaction()))
+        people[reaction.pubkey] = Entry(
+            reaction.createdAt,
+            reaction.id,
+            FeedReactor(reaction.pubkey, reaction.headerReaction(), reaction.feedReactorAction()),
+        )
         while (targets.size > maxTargets) targets.remove(targets.keys.first())
         return before == null || reaction.createdAt > before
     }
@@ -87,6 +121,7 @@ internal class ReactionHeaderBook(private val maxTargets: Int = MAX_TARGETS) {
 
 /** いいね（`+`・空）は `+` にまとめる。`-` は絵文字を出さない。 */
 private fun NostrEvent.headerReaction(): ReactionOption? = when {
+    kind != 7 -> null
     isLikeReaction() -> ReactionOption.Unicode("+")
     content.trim() == "-" -> null
     else -> toReactionOption()

@@ -16,6 +16,7 @@ import com.nostr.torinos.model.ReactionOption
 
 /**
  * 反応タブのカードで、名前の上の行（「〇〇 他N人がリアクション」）の先頭に出す、いちばん新しく反応した人の絵文字。
+ * リポストのときはこれを使わず、🔁を出す（NoteCardContent）。
  * リポストの行の🔁と同じ位置・同じ大きさ。
  */
 @Composable

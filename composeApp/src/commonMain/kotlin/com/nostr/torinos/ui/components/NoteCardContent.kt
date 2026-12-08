@@ -379,7 +379,7 @@ internal fun NoteCardContent(
                             )
                         }
                     }
-                    // 反応タブ：リポストと同じ置き場所・同じ形で、いちばん新しく反応した人を出す。
+                    // 反応タブ：リポストと同じ置き場所・同じ形で、いちばん新しく動いた人を出す（第3版 G5）。
                     if (newestReactor != null) {
                         val reactorProfile = profiles[newestReactor.pubkey]
                         Row(
@@ -388,7 +388,16 @@ internal fun NoteCardContent(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            newestReactor.reaction?.let { ReactionAttributionIcon(it) }
+                            when (newestReactor.action) {
+                                com.nostr.torinos.ui.feed.FeedReactorAction.Reaction ->
+                                    newestReactor.reaction?.let { ReactionAttributionIcon(it) }
+                                com.nostr.torinos.ui.feed.FeedReactorAction.Repost -> Icon(
+                                    imageVector = Icons.Default.Repeat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             LinkedText(
                                 // いちばん新しい反応が自分なら「あなた」（F11）。
                                 text = (if (newestReactor.pubkey == model.author.ownPubkey) "あなた"

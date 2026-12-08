@@ -183,6 +183,8 @@ class AccountSession internal constructor(
     )
     val muteStore = MuteStore(privateMuteListStore)
     val ngWordStore = NgWordStore(privateMuteListStore)
+    /** フォロータブが受け取った返信を、反応タブへ回す（docs/reaction-feed-design.md 第3版 G10）。 */
+    val followedReplies = com.nostr.torinos.ui.feed.FollowedReplyShare()
     val relayListSynchronizer = RelayListSynchronizer(this, followRepository, relayStore, resources.scope)
     internal val emojiAdoption = com.nostr.torinos.emoji.EmojiAdoptionRepository(pubkey, sessionId, resources.scope)
     val customEmojis = CustomEmojiRepository(pubkey, resources.scope)

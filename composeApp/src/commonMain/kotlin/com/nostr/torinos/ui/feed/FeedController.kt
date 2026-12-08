@@ -153,8 +153,8 @@ internal class FeedController(
     /** リポストに埋め込まれた投稿の検証（ID と署名）。重いので [computeDispatcher] で呼ぶ。 */
     private val validateEmbeddedEvent: (NostrEvent) -> Boolean = ::isValidEvent,
     /**
-     * 反応タブ（docs/reaction-feed-design.md 第2版）。[authorPubkeys] の kind 7 を取り、反応先の kind 1 を
-     * 最後に反応した時刻で並べる。リポスト（kind 6）と同じ経路で反応先を取る。
+     * 反応タブ（docs/reaction-feed-design.md 第2版・第3版）。[authorPubkeys] のリアクション（kind 7）・リポスト（kind 6）・
+     * 返信（kind 1・1111）を取り、反応先の kind 1 を最後に動いた時刻で並べる。反応先はリポスト先と同じ経路で取る。
      */
     private val reactionTimeline: Boolean = false,
     /**
@@ -167,13 +167,20 @@ internal class FeedController(
      * null なら全員を全リレーから取る。
      */
     private val outboxSource: FeedOutboxSource? = null,
+    /**
+     * フォロータブと反応タブで返信を受け渡す（docs/reaction-feed-design.md 第3版 G10）。
+     * 反応タブ（[reactionTimeline]）なら受け、それ以外なら受け取った返信を渡す。
+     */
+    private val followedReplyShare: FollowedReplyShare? = null,
 ) {
+    /** [followedReplyShare] へ渡した返信。同じ返信を2回渡さない。 */
+    private val sharedReplyIds = LinkedHashSet<String>()
 
     /** 反応タブの見出し（反応した人）のもと。 */
     private val reactionHeaders = ReactionHeaderBook()
 
-    /** 一覧に出す投稿の kind。反応タブでは反応先の kind 1 だけ。 */
-    private val displayKinds: Set<Int> = if (reactionTimeline) setOf(1) else feedEventKinds
+    /** 一覧に出す投稿の kind。反応タブでは反応先の kind 1 と、返信（kind 1・1111。G11）。 */
+    private val displayKinds: Set<Int> = if (reactionTimeline) setOf(1, COMMENT_EVENT_KIND) else feedEventKinds
 
     private val safeCoroutineLauncher = SafeCoroutineLauncher(scope, "FeedController")
     /** フォロー一覧の更新で差し替わる。購読フィルタは都度ここから組み立てる。 */
@@ -500,6 +507,7 @@ internal class FeedController(
 
     fun unrepost(eventId: String) {
         val repostEventId = currentFeedState().repostedEvents[eventId] ?: return
+        forgetOwnReactionHeader(repostEventId)
         runEngagementOperation(
             eventId = eventId,
             request = EngagementRequest.RemoveRepost,
@@ -748,6 +756,16 @@ internal class FeedController(
         subscriptionIds = ids
         engagementFetcher.activate(this)
 
+        // 反応タブ：フォロータブが受け取った返信を受ける（G10）。開き直すと渡された分を最初から受け直すが、見出しは同じ返信を重ねない。
+        if (reactionTimeline && followedReplyShare != null) {
+            subscriptionJobs += launch {
+                followedReplyShare.replies.collect { reply ->
+                    trace.count("sharedReply.recv")
+                    appendReaction(reply)
+                }
+            }
+        }
+
         // 引用先イベント受信（nostr:note/nevent または q タグ）
         subscriptionJobs += launch {
             subscriptions.events(ids.quote).collect { event ->
@@ -798,6 +816,8 @@ internal class FeedController(
                 if (reactionTimeline) {
                     canonicalEvents[event.id] = event
                     appendEvent(event, timelineCreatedAt = reactionHeaders.latestAt(event.id) ?: pending.repostedAt)
+                    // 届くまでの間に一覧を組み直すと、表示していない投稿の見出しは外れる。届いたら入れ直す。
+                    markReactedBy(event.id)
                 } else {
                     appendEvent(event, timelineCreatedAt = pending.repostedAt)
                     markRepostedBy(event.id, pending.reposterPubkey)
@@ -1165,7 +1185,7 @@ internal class FeedController(
         event.kind == 6 -> event.tags.lastOrNull { it.firstOrNull() == "e" }?.getOrNull(1)
             ?: runCatching { Json.decodeFromString(NostrEvent.serializer(), event.content).id }.getOrNull()
             ?: event.id
-        event.kind == 7 && reactionTimeline -> event.reactionTimelineTargetId() ?: event.id
+        reactionTimeline && (event.kind == 7 || event.kind == 6) -> event.reactionTimelineTargetId() ?: event.id
         else -> event.id
     }
 
@@ -1385,7 +1405,7 @@ internal class FeedController(
         // 端末や投稿者の時計がずれていると、購読の直後に投稿されたものに since より前の時刻が付く。
         // 少し前から購読して拾う。履歴と重なって届いた分は ID で除く。
         liveSince = since
-        val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L))
+        val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L), live = true)
         // 割り当てがあれば、リレーごとに担当の投稿者だけを送る。
         val relayFilters = outboxPlan?.authorsByRelay()?.mapValues { (_, authors) ->
             filters.map { filter -> if (filter.authors != null) filter.copy(authors = authors) else filter }
@@ -1506,13 +1526,10 @@ internal class FeedController(
         since: Long? = null,
         until: Long? = null,
         limit: Int? = null,
-    ): List<NostrFilter> = buildList {
-        val kinds = if (reactionTimeline) {
-            linkedSetOf(7)
-        } else {
-            feedEventKinds.filterTo(linkedSetOf()) { it != COMMENT_EVENT_KIND }
-        }
-        if (!reactionTimeline && includeRepostsInFeed && hashtag == null && 1 in feedEventKinds) kinds += 6
+        live: Boolean = false,
+    ): List<NostrFilter> = if (reactionTimeline) reactionTimelineFilters(since, until, limit, live) else buildList {
+        val kinds = feedEventKinds.filterTo(linkedSetOf()) { it != COMMENT_EVENT_KIND }
+        if (includeRepostsInFeed && hashtag == null && 1 in feedEventKinds) kinds += 6
         if (kinds.isNotEmpty()) {
             add(
                 NostrFilter(
@@ -1525,7 +1542,7 @@ internal class FeedController(
                 ),
             )
         }
-        if (!reactionTimeline && COMMENT_EVENT_KIND in feedEventKinds) {
+        if (COMMENT_EVENT_KIND in feedEventKinds) {
             add(
                 NostrFilter(
                     kinds = listOf(COMMENT_EVENT_KIND),
@@ -1540,11 +1557,39 @@ internal class FeedController(
         }
     }
 
+    /** フォロータブで受け取った返信を、反応タブへ渡す（G10）。 */
+    private fun shareFollowedReply(reply: NostrEvent) {
+        val share = followedReplyShare ?: return
+        if (!sharedReplyIds.add(reply.id)) return
+        while (sharedReplyIds.size > MAX_SEEN_IDS) sharedReplyIds.remove(sharedReplyIds.first())
+        trace.count("sharedReply.sent")
+        share.publish(reply)
+    }
+
+    /**
+     * 反応タブのフィルター（第3版 G1・G10）。リアクション・リポストとコメントでフィルターを分ける（リレー別のカーソルはフィルターごと）。
+     * コメントは親をたどれる kind 1 の下のものだけ。kind 1 は返信かどうかをリレー側で絞れず、ほとんどが返信でないので、
+     * 過去分は取らずフォロータブから受け、ライブ購読（[live]）でだけ取る。
+     */
+    private fun reactionTimelineFilters(since: Long?, until: Long?, limit: Int?, live: Boolean): List<NostrFilter> = listOfNotNull(
+        NostrFilter(kinds = listOf(7, 6), authors = authorPubkeys, since = since, until = until, limit = limit),
+        if (live) NostrFilter(kinds = listOf(1), authors = authorPubkeys, since = since, until = until, limit = limit) else null,
+        NostrFilter(
+            kinds = listOf(COMMENT_EVENT_KIND),
+            authors = authorPubkeys,
+            rootKindTags = listOf("1"),
+            since = since,
+            until = until,
+            limit = limit,
+        ),
+    )
+
     /** ポスト/リポストをフィード用に処理し、追加できた件数（0 or 1）を返す */
-    private fun appendFeedEvent(event: NostrEvent): Int = when (event.kind) {
+    private fun appendFeedEvent(event: NostrEvent): Int = if (reactionTimeline) appendReaction(event) else when (event.kind) {
         1, COMMENT_EVENT_KIND -> {
             if (event.kind == COMMENT_EVENT_KIND && !event.isSupportedTimelineComment()) return 0
             val parentId = event.replyTargetId()
+            if (event.kind == 1 && parentId != null) shareFollowedReply(event)
             if (!includeRepliesInFeed && parentId != null) {
                 scheduleEngagementFetch(parentId)
                 0
@@ -1559,13 +1604,13 @@ internal class FeedController(
             }
         }
         6 -> appendRepostedEvent(event)
-        7 -> if (reactionTimeline) appendReaction(event) else 0
         else -> 0
     }
 
     /**
-     * 反応タブで、フォロー中の人の反応を取り込む。反応先が手元にあれば反応の時刻で並べ、
-     * 無ければリポスト先と同じ購読で取る（届いたら [reactionHeaders] の最後の反応時刻で並べる）。
+     * 反応タブで、フォロー中の人のリアクション・リポスト・返信を取り込む（第3版）。反応先が手元にあれば動きの時刻で並べ、
+     * 無ければリポスト先と同じ購読で取る（届いたら [reactionHeaders] の最後の動きの時刻で並べる）。
+     * リポストのイベントそのものは一覧に出さない（G3）。返信は返信そのものを出す（G11）。
      */
     private fun appendReaction(reaction: NostrEvent): Int {
         trace.count("reaction.recv")
@@ -1573,6 +1618,7 @@ internal class FeedController(
             trace.count("reaction.skipped")
             return 0
         }
+        if (reaction.kind == 1 || reaction.kind == COMMENT_EVENT_KIND) return appendReactionTimelineReply(reaction)
         if (accountSession?.muteStore?.isMuted(reaction.pubkey) == true) {
             trace.count("reaction.muted")
             return 0
@@ -1589,7 +1635,7 @@ internal class FeedController(
             return 0
         }
         trace.count("reaction.targetKnown")
-        // 自分の反応では表示済みの投稿を動かさない（押した直後にカードが飛ばないように。F10）。見出しだけ変わる。
+        // 自分の動きでは表示済みの投稿を動かさない（押した直後にカードが飛ばないように。F10・G6）。見出しだけ変わる。
         if (reaction.pubkey == accountSession?.pubkey && isShownInTimeline(targetId)) {
             trace.count("reaction.ownKeptInPlace")
             return 0
@@ -1597,10 +1643,42 @@ internal class FeedController(
         return appendEvent(target, timelineCreatedAt = reactionHeaders.latestAt(targetId) ?: reaction.createdAt)
     }
 
-    /** 反応タブで自分の反応を取り消したら、見出しからも外す（F11）。 */
+    /**
+     * 反応タブで、返信を返信そのもののカードにする（G11）。返信先はカードの上に添えるため [appendEvent] が取りにいく。
+     * 返信先のカードは動かさず、見出しにも入れない。
+     */
+    private fun appendReactionTimelineReply(reply: NostrEvent): Int {
+        // カードの返信数は、付随情報の取得を待たずにそろえる。
+        engagementStore.observe(reply, null)
+        val appended = appendEvent(reply)
+        if (appended > 0) {
+            trace.count("reaction.replyShown")
+            scheduleProfileFetch(reply.pubkey)
+            scheduleMentionedProfileFetch(reply.content)
+            scheduleEngagementFetch(reply.id)
+        }
+        return appended
+    }
+
+    /** 反応タブで自分のリアクション・リポストを取り消したら、見出しからも外す（F11・G8）。 */
     private fun forgetOwnReactionHeader(reactionEventId: String) {
         if (!reactionTimeline) return
         reactionHeaders.removeEventTarget(reactionEventId)?.let(::markReactedBy)
+    }
+
+    /**
+     * 反応タブで、一覧に出す投稿の見出しを [reactionHeaders] から入れ直す。画面の状態から引き継ぐと、
+     * 組み直しで外れた見出しが戻らない（反応先の取得待ちの間に外れ、実機で見出しの無いカードが出た。2026-12-08）。
+     */
+    private fun withReactionHeaders(state: UiState): UiState {
+        if (!reactionTimeline) return state
+        val reactedBy = buildMap {
+            state.events.forEach { event ->
+                val reactors = reactionHeaders.reactors(event.id)
+                if (reactors.isNotEmpty()) put(event.id, reactors)
+            }
+        }
+        return if (reactedBy == state.reactedBy) state else state.copy(reactedBy = reactedBy)
     }
 
     private fun markReactedBy(targetId: String) {
@@ -1640,8 +1718,6 @@ internal class FeedController(
 
     private fun isFiltered(event: NostrEvent): Boolean {
         if (filterMutedUsers && accountSession?.muteStore?.isMuted(event.pubkey) == true) return true
-        // 反応タブでは自分の投稿を出さない（自分への反応は通知で見る）。
-        if (reactionTimeline && event.pubkey == accountSession?.pubkey) return true
         return accountSession?.ngWordStore?.matches(event.content) == true
     }
 
@@ -1880,7 +1956,7 @@ internal class FeedController(
                         initialFeedSlowJob?.cancel()
                         initialFeedSlowJob = null
                     }
-                    setFeedState(newState, immediate = immediate)
+                    setFeedState(withReactionHeaders(newState), immediate = immediate)
                     break
                 }
             }
