@@ -3,6 +3,7 @@ package com.nostr.torinos.ui.bookmark
 import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -381,6 +382,9 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
     val atRoot = state.location == BookmarkLocation.Root
     // フォルダの行は見出しで折りたためる。開閉は端末に保存し、どの階層・どの人のブックマークでも共通にする。
     val foldersCollapsed by DisplayPreferencesStore.bookmarkFoldersCollapsed.collectAsState()
+    // 自分のフォルダは行の長押しで削除できる（開かずに消せるように）。
+    var deleting by remember { mutableStateOf<BookmarkFolderNode?>(null) }
+    val scope = rememberCoroutineScope()
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
         if (state.listsIncomplete) {
             item(key = "incomplete") {
@@ -407,7 +411,13 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
         }
         items(if (foldersCollapsed) emptyList() else state.folders, key = { "folder:" + it.path.joinToString("/") }) { folder ->
             val isPrivate = store != null && folder.primaryList?.let(store::isPrivate) == true
-            LocationRow(Icons.Default.Folder, folder.name, folder.totalItemCount(), isPrivate) {
+            LocationRow(
+                Icons.Default.Folder,
+                folder.name,
+                folder.totalItemCount(),
+                isPrivate,
+                onLongClick = if (store != null) ({ deleting = folder }) else null,
+            ) {
                 viewModel.open(BookmarkLocation.Folder(folder.path))
             }
         }
@@ -439,6 +449,18 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
                 }
             }
         }
+    }
+    val target = deleting
+    if (store != null && target != null) {
+        DeleteFolderDialog(
+            lists = lists,
+            folder = target,
+            onDismiss = { deleting = null },
+            onConfirm = { moveTo ->
+                deleting = null
+                scope.launch { reportBulk(store, store.deleteFolder(target.path, moveTo), "削除") }
+            },
+        )
     }
 }
 
@@ -519,9 +541,16 @@ private fun UnavailableRow(text: String, actionLabel: String?, onAction: () -> U
 }
 
 @Composable
-private fun LocationRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, count: Int, isPrivate: Boolean, onClick: () -> Unit) {
+private fun LocationRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    count: Int,
+    isPrivate: Boolean,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -748,8 +777,8 @@ private fun DeleteFolderDialog(
         folder.path.dropLast(1).takeIf { it.isNotEmpty() }?.let { bookmarkFolderTree(lists).find(it)?.primaryList?.key }
     }
     val options = buildList {
-        if (parentKey != null) add("親のフォルダへ移して削除" to parentKey)
-        add("トップへ移して削除" to BookmarkListKey.Default)
+        if (parentKey != null) add("中身を親のフォルダへ移して削除" to parentKey)
+        add("中身をトップへ移して削除" to BookmarkListKey.Default)
         add("中身ごと削除" to null)
     }
     var selected by remember { mutableStateOf(0) }
