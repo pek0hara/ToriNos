@@ -94,8 +94,9 @@ internal fun List<PublishedEmojiSet>.filterEmojiSets(
     }
 }
 
-internal enum class EmojiSetSort(val label: String) {
-    Adoption("フォロー内の登録順"), Newest("新着・更新順"),
+/** [label] はメニューの項目、[shortLabel] は操作の行に出す短い名前。 */
+internal enum class EmojiSetSort(val label: String, val shortLabel: String) {
+    Adoption("フォロー内の登録順", "登録の多い順"), Newest("新着・更新順", "新着順"),
 }
 
 /** 取得中・スクロール中は既存行の相対順を保持し、新しい行だけ末尾へ追加する。 */
@@ -190,3 +191,35 @@ internal fun requestedEmojiPreviewNote(
     listContent == EmojiDiscoveryListContent.Empty -> "この絵文字を含む公開セットは見つかりませんでした"
     else -> "同じ名前の絵文字を含むセットの候補です（画像が違うことがあります）"
 }
+
+/**
+ * 見本の列に先頭から何個並べられるかを返す。後ろに残りがあるときは「+N」の分も空けておく。
+ * [widths] は並べる候補の幅、[total] はセット全体の個数。
+ */
+internal fun countEmojiPreviewThatFits(
+    widths: List<Int>,
+    total: Int,
+    available: Int,
+    gap: Int,
+    indicatorWidth: (rest: Int) -> Int,
+): Int {
+    var used = 0
+    var fitted = 0
+    for ((index, width) in widths.withIndex()) {
+        val next = used + (if (index > 0) gap else 0) + width
+        val rest = total - (index + 1)
+        val needed = if (rest > 0) next + gap + indicatorWidth(rest) else next
+        if (needed > available) break
+        used = next
+        fitted = index + 1
+    }
+    return fitted
+}
+
+/** 一覧の行に出す、登録しているフォロー先の人数。 */
+internal fun emojiAdoptersShortLabel(count: Int, loading: Boolean): String =
+    "${count}人が登録" + if (loading) "…" else ""
+
+/** 詳細の一覧で、横長の絵文字に2マス使わせるか。 */
+internal fun emojiGridSpan(ratio: Float, maxLineSpan: Int): Int =
+    if (ratio >= 1.8f && maxLineSpan >= 2) 2 else 1

@@ -13,14 +13,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -314,7 +313,9 @@ fun CustomEmojiSettingsScreen(
                     EmojiDiscoveryControls(
                         sort = effectiveSort,
                         onSort = { sort = it; orderedKeys = emptyList() },
-                        count = filteredPublishedSets.size,
+                        registeredOnly = showRegisteredOnly,
+                        registeredCount = preferences.sets.size,
+                        onToggleRegisteredOnly = { showRegisteredOnly = !showRegisteredOnly; orderedKeys = emptyList() },
                         notice = when {
                             !relaysLoaded -> "リレー設定を読み込み中…"
                             selectedRelay == null -> "閲覧リレーを選択してください"
@@ -337,33 +338,6 @@ fun CustomEmojiSettingsScreen(
                         else "一覧を取得できませんでした。前回の情報がある場合は継続表示しています。",
                         modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
                 }
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FilterChip(
-                            selected = showRegisteredOnly,
-                            onClick = { showRegisteredOnly = !showRegisteredOnly; orderedKeys = emptyList() },
-                            label = { Text("登録済みのみ (${preferences.sets.size})") },
-                            leadingIcon = if (showRegisteredOnly) {
-                                {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                }
-
                 val listContent = emojiDiscoveryListContent(
                     listLoaded = discovery.listLoaded,
                     isListLoading = isListLoading,
@@ -394,12 +368,15 @@ fun CustomEmojiSettingsScreen(
                             canRegister = repository != null,
                             onRegister = { repository?.registerSet(set.toView().toRegisteredSet()) },
                             onClick = { openedSet = set.toView() },
-                            adoptionLabel = emojiAdoptionLabel(counts[set.address] ?: 0,
-                                adoption.latest.isNotEmpty(), adoption.isLoading),
+                            adopters = adopters[set.address].orEmpty(),
+                            adoptersLoading = adoption.isLoading,
                             onShowAdopters = if (adopters[set.address].isNullOrEmpty()) null
                                 else ({ adoptersSet = set }),
                         )
-                        HorizontalDivider()
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
                     }
                 }
                 if (!showRegisteredOnly && shouldOfferMoreEmojiReferences(pendingReferences, autoReferenceRequests,
@@ -409,6 +386,16 @@ fun CustomEmojiSettingsScreen(
                         Text(if (referenceBudget >= 3_000) "表示上限3,000セットに達しました"
                             else "さらに読み込む（未取得${pendingReferences}セット）")
                     }
+                }
+                // 件数は上に出さず、一覧の終わりに添える。
+                if (listContent == EmojiDiscoveryListContent.Sets) item {
+                    Text(
+                        "${filteredPublishedSets.size}セット",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
