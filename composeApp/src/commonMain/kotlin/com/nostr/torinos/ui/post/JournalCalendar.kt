@@ -35,6 +35,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -101,6 +105,7 @@ internal fun JournalCalendarGrid(
 ) {
     val allWeeks = remember(state.selectedMonth) { calendarWeeks(state.selectedMonth) }
     val keptWeek = calendarWeekContaining(allWeeks, state.selectedDate)
+    val heatBaseline = remember(state.entryCountsByDate) { calendarHeatBaseline(state.entryCountsByDate.values) }
 
     // 縮めきった週も子として残るため、spacedByではなく各週の上余白で間隔を取る。
     Column(
@@ -140,6 +145,7 @@ internal fun JournalCalendarGrid(
                                 isToday = date == state.today,
                                 isFuture = date > state.today,
                                 entryCount = state.entryCountsByDate[date] ?: 0,
+                                heatBaseline = heatBaseline,
                                 onClick = { onSelectDate(date) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -195,17 +201,22 @@ private fun JournalCalendarDay(
     isToday: Boolean,
     isFuture: Boolean,
     entryCount: Int,
+    heatBaseline: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = MaterialTheme.shapes.small
     val colorScheme = MaterialTheme.colorScheme
-    val entryIntensity = calendarEntryIntensity(entryCount)
+    val heatLevel = calendarHeatLevel(entryCount, heatBaseline)
     // 選択はヒートマップと同系色だと埋もれるため、背景色ではなく太い枠と太字で示す
-    val backgroundColor = if (entryCount == 0) {
-        colorScheme.surface
-    } else {
-        lerp(colorScheme.surface, colorScheme.primary, entryIntensity)
+    // primary までだと白との明るさの差が小さく段階が見分けにくいので、最上段は onPrimaryContainer 側へ伸ばす。
+    // ダークテーマでは onPrimaryContainer が明るい側なので、背景との差が広がる向きは同じ。
+    val backgroundColor = when (heatLevel) {
+        0 -> colorScheme.surface
+        1 -> lerp(colorScheme.surface, colorScheme.primary, 0.18f)
+        2 -> lerp(colorScheme.surface, colorScheme.primary, 0.5f)
+        3 -> colorScheme.primary
+        else -> lerp(colorScheme.primary, colorScheme.onPrimaryContainer, 0.55f)
     }
     val borderColor = when {
         selected -> colorScheme.onSurface
@@ -214,7 +225,7 @@ private fun JournalCalendarDay(
     }
     val contentColor = when {
         isFuture -> colorScheme.onSurface.copy(alpha = CalendarFutureDayAlpha)
-        entryIntensity >= CalendarEntryHighContrastThreshold -> colorScheme.onPrimary
+        heatLevel >= 3 -> colorScheme.onPrimary
         isToday -> colorScheme.primary
         else -> colorScheme.onSurface
     }
@@ -227,6 +238,11 @@ private fun JournalCalendarDay(
             .background(backgroundColor)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
             .clickable(enabled = !isFuture, onClick = onClick)
+            // 濃さはその人の中での相対なので、読み上げでは件数そのものを伝える
+            .semantics {
+                contentDescription = "${date.month.ordinal + 1}月${date.day}日 ${entryCount}件"
+                this.selected = selected
+            }
             .padding(horizontal = 2.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -235,7 +251,7 @@ private fun JournalCalendarDay(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = if (selected || isToday) FontWeight.Bold else null,
             color = contentColor,
-            modifier = Modifier.padding(vertical = 2.dp),
+            modifier = Modifier.padding(vertical = 2.dp).clearAndSetSemantics {},
         )
         if (isToday) {
             // 今日は枠ではなく数字下のドットで示し、選択枠と競合させない
@@ -250,17 +266,6 @@ private fun JournalCalendarDay(
     }
 }
 
-private fun calendarEntryIntensity(entryCount: Int): Float {
-    if (entryCount <= 0) return 0f
-    val clampedCount = entryCount.coerceIn(1, CalendarEntryMaxGradientCount)
-    val step = (clampedCount - 1).toFloat() / (CalendarEntryMaxGradientCount - 1)
-    return CalendarEntryMinIntensity + (CalendarEntryMaxIntensity - CalendarEntryMinIntensity) * step
-}
-
 private val JournalHeaderButtonHeight = 36.dp
 private val CalendarDayMinHeight = 28.dp
-private const val CalendarEntryMaxGradientCount = 10
-private const val CalendarEntryMinIntensity = 0.16f
-private const val CalendarEntryMaxIntensity = 0.82f
-private const val CalendarEntryHighContrastThreshold = 0.62f
 private const val CalendarFutureDayAlpha = 0.38f
