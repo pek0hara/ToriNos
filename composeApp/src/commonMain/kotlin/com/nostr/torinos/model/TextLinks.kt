@@ -79,7 +79,7 @@ fun findTextLinks(
  * [channelName] はチャンネル ID から名前を引く（同じコミュニティの中だけで分かる）。
  */
 fun groupLinkLabel(uri: String, channelName: (String) -> String? = { null }): String {
-    if (!uri.startsWith("buzz://", ignoreCase = true)) return "💬 チャンネルへのリンク"
+    if (!uri.startsWith("buzz://", ignoreCase = true)) return "💬 トピックへのリンク"
     val channel = com.nostr.torinos.chat.parseBuzzLink(uri) as? com.nostr.torinos.chat.BuzzLink.Channel
     val name = channel?.let { channelName(it.channelId) }?.takeIf { it.isNotBlank() }
     return if (name != null) "#$name" else "💬 Buzz のメッセージ"
@@ -104,7 +104,7 @@ fun addressLinkLabel(kind: Int): String = when (kind) {
     31990, 32267 -> "📱 アプリ"
     30024 -> "📝 記事の下書き"
     3, in 10000..19999, in 30000..30009 -> "📋 リスト"
-    39000 -> "💬 チャンネル"
+    39000 -> "💬 トピック"
     else -> "📎 Nostr のデータ（kind $kind）"
 }
 

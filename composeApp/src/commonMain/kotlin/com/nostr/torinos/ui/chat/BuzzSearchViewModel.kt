@@ -44,7 +44,7 @@ import kotlin.time.TimeSource
 
 /** 検索の結果の絞り込み。表示だけを切り替え、検索はいつも全部行う（公式と同じ）。 */
 enum class BuzzSearchFilter(val label: String) {
-    All("すべて"), Messages("メッセージ"), Channels("チャンネル"), People("人"),
+    All("すべて"), Messages("メッセージ"), Channels("トピック"), People("人"),
 }
 
 data class BuzzSearchUiState(

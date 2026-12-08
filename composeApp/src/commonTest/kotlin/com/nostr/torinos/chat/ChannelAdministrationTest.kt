@@ -291,7 +291,7 @@ class ChannelAdministrationTest {
         assertEquals("ログインできていないか、権限がありません", adminRejectionMessage("auth-required: not authenticated"))
         assertEquals("受け付けられませんでした（error: boom）", adminRejectionMessage("error: boom"))
         assertEquals("受け付けられませんでした", adminRejectionMessage(""))
-        assertEquals("アーカイブ済みのチャンネルです", adminRejectionMessage("invalid: channel is archived"))
+        assertEquals("アーカイブ済みのトピックです", adminRejectionMessage("invalid: channel is archived"))
     }
 
     // ---- 39000 に出ていないアーカイブ ----

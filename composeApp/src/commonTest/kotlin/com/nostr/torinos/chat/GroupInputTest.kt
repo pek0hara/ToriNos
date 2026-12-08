@@ -94,14 +94,14 @@ class GroupInputTest {
             describeGroupInput(GroupInput.BuzzInvite("wss://png.communities.buzz.xyz", "abc")),
         )
         assertEquals(
-            "チャンネル · groups.example.com",
+            "トピック · groups.example.com",
             describeGroupInput(GroupInput.Group(GroupRef("wss://groups.example.com", "g1"), inviteCode = null, relayPubkey = null)),
         )
         assertEquals(
-            "チャンネル（招待コードあり） · groups.example.com",
+            "トピック（招待コードあり） · groups.example.com",
             describeGroupInput(GroupInput.Group(GroupRef("wss://groups.example.com", "g1"), inviteCode = "x", relayPubkey = null)),
         )
-        assertEquals("リレーのチャンネル一覧 · relay.example.com", describeGroupInput(GroupInput.Relay("wss://relay.example.com")))
+        assertEquals("リレーのトピック一覧 · relay.example.com", describeGroupInput(GroupInput.Relay("wss://relay.example.com")))
         assertEquals(null, describeGroupInput(GroupInput.Invalid))
         assertEquals(null, describeGroupInput(GroupInput.BareBuzzCode))
     }

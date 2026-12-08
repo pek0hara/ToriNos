@@ -60,7 +60,7 @@ internal val chatViewPages = listOf(ChatListView.Groups, ChatListView.Timeline)
 /** 「チャンネル / タイムライン」の切り替え。アプリ内の他のタブと同じ下線タブ（[AppTab]）。 */
 @Composable
 internal fun ChatViewToggle(view: ChatListView, onSelect: (ChatListView) -> Unit) {
-    val options = chatViewPages.map { it to if (it == ChatListView.Groups) "チャンネル" else "タイムライン" }
+    val options = chatViewPages.map { it to if (it == ChatListView.Groups) "トピック" else "タイムライン" }
     PrimaryTabRow(
         selectedTabIndex = options.indexOfFirst { it.first == view }.coerceAtLeast(0),
         containerColor = MaterialTheme.colorScheme.background,
@@ -125,7 +125,7 @@ internal fun ChatTimelineContent(
             FailedRelaysNotice(failedRelays)
             onHideBotsChange?.let { BotFilterRow(state.hideBots, state.hiddenBotPosts, it) }
             Text(
-                if (state.hideBots && onHideBotsChange != null) "bot 以外の投稿がありません" else "参加中のチャンネルに投稿がありません",
+                if (state.hideBots && onHideBotsChange != null) "bot 以外の投稿がありません" else "参加中のトピックに投稿がありません",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -183,7 +183,7 @@ internal fun ChatTimelineContent(
 internal fun ChatListFilterChips(filter: ChatListFilter, onChange: (ChatListFilter) -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         listOf(
-            Triple(ChatListFilter.Channels, "チャンネル", Icons.Filled.Tag),
+            Triple(ChatListFilter.Channels, "トピック", Icons.Filled.Tag),
             Triple(ChatListFilter.Threads, "スレッド", Icons.Outlined.ChatBubbleOutline),
         ).forEach { (option, label, icon) ->
             val selected = filter == option

@@ -1832,7 +1832,7 @@ class ChatTabViewModel(
         val input = (_state.value.join as? JoinSheetState.Input) ?: return
         when (val parsed = parseGroupInput(input.text)) {
             GroupInput.Invalid -> _state.update {
-                it.copy(join = input.copy(error = "チャンネルのリンク（naddr）、招待リンク、リレーのアドレスを入力してください"))
+                it.copy(join = input.copy(error = "トピックのリンク（naddr）、招待リンク、リレーのアドレスを入力してください"))
             }
             GroupInput.BareBuzzCode -> _state.update {
                 it.copy(join = input.copy(error = "招待リンク全体を貼ってください"))

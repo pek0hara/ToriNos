@@ -195,7 +195,7 @@ fun adminRejectionMessage(reason: String): String {
         "cannot remove yourself" in lower || "cannot change your own role" in lower -> "自分には使えません"
         "cannot remove the relay owner" in lower || "cannot change the relay owner" in lower || "cannot set role to owner" in lower -> "オーナーには使えません"
         "member not found" in lower -> "すでにメンバーではありません"
-        isChannelArchivedRejection(lower) -> "アーカイブ済みのチャンネルです"
+        isChannelArchivedRejection(lower) -> "アーカイブ済みのトピックです"
         "temporarily unavailable" in lower -> "一時的に変更できません。しばらくしてからお試しください"
         lower.startsWith("auth-required:") || lower.startsWith("restricted:") -> "ログインできていないか、権限がありません"
         text.isEmpty() -> "受け付けられませんでした"

@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 
 enum class ServiceTab(val label: String, val icon: ImageVector) {
     Articles("記事", Icons.AutoMirrored.Filled.Article),
-    Channels("トピック", Icons.Default.Forum),
+    Channels("チャンネル", Icons.Default.Forum),
     Status("ステータス", Icons.Default.Campaign),
     Emojis("絵文字", Icons.Default.EmojiEmotions),
     /** NIP-29 のグループ。 */

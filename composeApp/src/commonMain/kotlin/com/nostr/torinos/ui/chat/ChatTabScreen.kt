@@ -367,7 +367,7 @@ fun ChatTabScreen(
                                     color = MaterialTheme.colorScheme.outlineVariant,
                                 )
                                 HeaderDropdownMenuItem(
-                                    label = "チャンネルに参加…",
+                                    label = "トピックに参加…",
                                     leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = { selectorOpen = false; viewModel.openJoinSheet() },
                                 )
@@ -451,7 +451,7 @@ fun ChatTabScreen(
                     contentDescription = when (state.fabAction) {
                         ChatFabAction.NewEncryptedDm -> "新しい DM"
                         ChatFabAction.Menu -> "新規作成・参加"
-                        ChatFabAction.Join -> "チャンネルに参加"
+                        ChatFabAction.Join -> "トピックに参加"
                     },
                 )
                 HeaderDropdownMenu(expanded = createMenuOpen, onDismissRequest = { createMenuOpen = false }) {
@@ -464,7 +464,7 @@ fun ChatTabScreen(
                     }
                     if (state.canCreateChannel) {
                         HeaderDropdownMenuItem(
-                            label = "新しいチャンネル",
+                            label = "新しいトピック",
                             leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             onClick = { createMenuOpen = false; viewModel.openCreateChannel(NewGroupType.Chat) },
                         )
@@ -481,7 +481,7 @@ fun ChatTabScreen(
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
                     HeaderDropdownMenuItem(
-                        label = "チャンネルに参加…",
+                        label = "トピックに参加…",
                         leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = { createMenuOpen = false; viewModel.openJoinSheet() },
                     )
@@ -541,7 +541,7 @@ fun ChatTabScreen(
                         if (state.selection is ChatSelection.Relay) {
                             if (state.joinedRows.isEmpty()) {
                                 if (state.isLoading) item(key = "joined-loading") { GroupRowPlaceholders(count = 3) }
-                                else item(key = "joined-empty") { EmptyLine("参加中のチャンネルはありません") }
+                                else item(key = "joined-empty") { EmptyLine("参加中のトピックはありません") }
                             }
                         }
                         if (state.selection == ChatSelection.All) {
@@ -583,14 +583,14 @@ fun ChatTabScreen(
                                 item(key = "others-auth") {
                                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                                         Text(
-                                            "このリレーはログインが必要です。公開鍵を伝えてログインすると、チャンネルの一覧を読めます",
+                                            "このリレーはログインが必要です。公開鍵を伝えてログインすると、トピックの一覧を読めます",
                                             style = MaterialTheme.typography.bodyMedium,
                                         )
                                         TextButton(onClick = viewModel::allowBrowseAuth) { Text("ログインして読む") }
                                     }
                                 }
                             } else if (othersExpanded && state.otherRows.isEmpty() && !state.isLoading) {
-                                item(key = "others-empty") { EmptyLine("公開されているチャンネルはありません") }
+                                item(key = "others-empty") { EmptyLine("公開されているトピックはありません") }
                             }
                             if (othersExpanded) {
                                 items(state.otherRows, key = { "o-" + it.ref.key }) { row ->
@@ -892,7 +892,7 @@ private fun FindGroupsRow(count: Int?, expanded: Boolean, onToggle: () -> Unit) 
         Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "チャンネルを探す" + (count?.takeIf { it > 0 }?.let { "（$it）" } ?: ""),
+            text = "トピックを探す" + (count?.takeIf { it > 0 }?.let { "（$it）" } ?: ""),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -935,10 +935,10 @@ private fun ChatEmptyState(onJoin: () -> Unit, signedOut: Boolean = false) {
     ) {
         Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
-        Text("チャンネルに参加していません", style = MaterialTheme.typography.titleMedium)
+        Text("トピックに参加していません", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
         Text(
-            "招待リンクやチャンネルのアドレスを貼ると、チャンネル（NIP-29・Buzz）に参加できます",
+            "招待リンクやトピックのアドレスを貼ると、トピック（NIP-29・Buzz）に参加できます",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1126,7 +1126,7 @@ private fun GroupRowItem(
                 val subtitle = when {
                     row.pending -> "承認待ち"
                     row.metadata?.about?.isNotBlank() == true -> row.metadata.about
-                    unresolved -> "チャンネル情報を読めません"
+                    unresolved -> "トピック情報を読めません"
                     !resolved && row.metadata == null -> "読み込み中…"
                     else -> "まだ発言がありません"
                 }
@@ -1363,7 +1363,7 @@ private fun JoinGroupSheet(
                         onValueChange = onInputChange,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        placeholder = { Text("チャンネル名・招待リンク・アドレス", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text("トピック名・招待リンク・アドレス", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         isError = state.error != null,
                         supportingText = when {
@@ -1430,8 +1430,8 @@ private fun JoinGroupSheet(
                     Spacer(Modifier.height(8.dp))
                     val meta = state.metadata
                     val flags = buildList {
-                        if (meta == null && state.needsAuth) add("このリレーはログインが必要なため、チャンネル情報を読めません")
-                        else if (meta == null) add("チャンネル情報を読めませんでした")
+                        if (meta == null && state.needsAuth) add("このリレーはログインが必要なため、トピック情報を読めません")
+                        else if (meta == null) add("トピック情報を読めませんでした")
                         if (meta?.isPrivate == true) add("メンバーだけが読めます")
                         if (meta?.isRestricted == true) add("メンバーだけが書けます")
                         if (meta?.isClosed == true) add(if (state.inviteCode != null) "招待制（招待コードあり）" else "招待制です")
@@ -1700,11 +1700,11 @@ private fun CreateChannelSheet(
             val forum = state.type == NewGroupType.Forum
             ChatSheetHeader(
                 icon = if (forum) Icons.Outlined.Forum else if (buzz) Icons.Default.Tag else Icons.Default.Groups,
-                title = if (forum) "新しいフォーラム" else if (buzz) "新しいチャンネル" else "新しいチャンネル",
+                title = if (forum) "新しいフォーラム" else if (buzz) "新しいトピック" else "新しいトピック",
                 subtitle = when {
                     forum -> "タイトル付きの投稿にコメントを付けていく形式です"
                     buzz -> "コミュニティのメンバーと話す場所を作ります"
-                    else -> "このリレーに NIP-29 のチャンネルを作ります"
+                    else -> "このリレーに NIP-29 のトピックを作ります"
                 },
             )
             CreateTargetCard(state.targets, state.target, enabled = !state.isSubmitting, onTarget = onTarget)

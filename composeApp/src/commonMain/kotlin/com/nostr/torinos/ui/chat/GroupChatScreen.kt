@@ -416,9 +416,9 @@ private fun GroupRoomScreen(ref: GroupRef, mode: GroupRoomMode, navigation: Grou
                         val opensParent = mode is GroupRoomMode.Thread && !isDirect
                         Column(
                             modifier = if (opensParent) {
-                                Modifier.clickable(onClickLabel = "チャンネルを開く") { navigation.onOpenParent(ref) }
+                                Modifier.clickable(onClickLabel = "トピックを開く") { navigation.onOpenParent(ref) }
                             } else {
-                                Modifier.clickable(onClickLabel = "チャンネルの情報") { infoOpen = true }
+                                Modifier.clickable(onClickLabel = "トピックの情報") { infoOpen = true }
                             },
                         ) {
                             val title = when (mode) {
@@ -472,13 +472,13 @@ private fun GroupRoomScreen(ref: GroupRef, mode: GroupRoomMode, navigation: Grou
                                 val link = if (isDirect) null else viewModel.shareLink()
                                 // スレッドの画面では見出しがチャンネルへの移動になるので、グループの情報はメニューから開く。
                                 if (mode is GroupRoomMode.Thread) {
-                                    ActionDropdownMenuItem("チャンネルの情報", Icons.Outlined.Info, onClick = { menuOpen = false; infoOpen = true })
+                                    ActionDropdownMenuItem("トピックの情報", Icons.Outlined.Info, onClick = { menuOpen = false; infoOpen = true })
                                 }
                                 if (state.canEdit && mode !is GroupRoomMode.Thread) {
-                                    ActionDropdownMenuItem("チャンネルを編集", Icons.Outlined.Edit, onClick = { menuOpen = false; viewModel.openEdit() })
+                                    ActionDropdownMenuItem("トピックを編集", Icons.Outlined.Edit, onClick = { menuOpen = false; viewModel.openEdit() })
                                 }
                                 if (link != null) {
-                                    ActionDropdownMenuItem("チャンネルのリンクをコピー", Icons.Outlined.Link,
+                                    ActionDropdownMenuItem("トピックのリンクをコピー", Icons.Outlined.Link,
                                         onClick = { menuOpen = false; copyScope.launch { clipboard.setPlainText(link) } })
                                 }
                                 // Buzz の owner / admin の操作（docs/buzz-admin-design.md 3.2）。スレッドの画面には出さない。
@@ -494,7 +494,7 @@ private fun GroupRoomScreen(ref: GroupRef, mode: GroupRoomMode, navigation: Grou
                                             onClick = { menuOpen = false; viewModel.setArchived(false) })
                                     }
                                     if (authority.canDelete) {
-                                        ActionDropdownMenuItem("チャンネルを削除", Icons.Outlined.DeleteForever, destructive = true, enabled = !state.isAdminBusy,
+                                        ActionDropdownMenuItem("トピックを削除", Icons.Outlined.DeleteForever, destructive = true, enabled = !state.isAdminBusy,
                                             onClick = { menuOpen = false; confirm = AdminConfirm.DeleteChannel(state.title) })
                                     }
                                 }
@@ -510,7 +510,7 @@ private fun GroupRoomScreen(ref: GroupRef, mode: GroupRoomMode, navigation: Grou
                                         )
                                     } else {
                                         ActionDropdownMenuItem(
-                                            if (state.isLeaving) "退出しています…" else "チャンネルから退出",
+                                            if (state.isLeaving) "退出しています…" else "トピックから退出",
                                             Icons.AutoMirrored.Outlined.ExitToApp,
                                             destructive = true,
                                             onClick = { menuOpen = false; if (!state.isLeaving) viewModel.leave(onLeft = navigation.onBack) },
@@ -767,7 +767,7 @@ private fun GroupBanners(state: GroupChatUiState, onAllowAuth: () -> Unit, onJoi
         state.authFailure != null -> Banner(text = "ログインできませんでした: ${state.authFailure}", action = null, onAction = {})
         state.readRestricted || (state.metadata?.isPrivate == true && state.membershipChecked && !state.isMember) ->
             Banner(
-                text = "メンバーだけが読めるチャンネルです",
+                text = "メンバーだけが読めるトピックです",
                 action = if (state.composer == GroupComposerState.JoinToWrite) "参加する" else null,
                 onAction = onJoin,
             )
@@ -1535,10 +1535,10 @@ private fun GroupComposer(
                 ),
             )
         }
-        GroupComposerState.JoinToWrite -> ComposerNotice("このチャンネルに参加すると書き込めます", action = "参加する", onAction = onJoin)
+        GroupComposerState.JoinToWrite -> ComposerNotice("このトピックに参加すると書き込めます", action = "参加する", onAction = onJoin)
         GroupComposerState.Pending -> ComposerNotice("参加の承認待ちです", action = null, onAction = {})
         GroupComposerState.ReadOnly -> ComposerNotice(
-            if (state.metadata?.isClosed == true) "招待制のチャンネルです。招待リンクから参加してください" else "このチャンネルは閲覧のみです",
+            if (state.metadata?.isClosed == true) "招待制のトピックです。招待リンクから参加してください" else "このトピックは閲覧のみです",
             action = null,
             onAction = {},
         )
@@ -1764,7 +1764,7 @@ private fun GroupEditDialog(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             com.nostr.torinos.ui.components.SheetHeader(
-                title = "チャンネルを編集",
+                title = "トピックを編集",
                 onCancel = onDismiss,
                 onConfirm = onSave,
                 cancelEnabled = enabled,
@@ -2170,10 +2170,10 @@ internal sealed interface AdminConfirm {
 @Composable
 private fun AdminConfirmDialog(confirm: AdminConfirm, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val (title, body, action) = when (confirm) {
-        is AdminConfirm.RemoveMember -> Triple("${confirm.name} をチャンネルから外しますか？", "外した人は、もう一度参加するか加えられるまで書き込めません。", "外す")
+        is AdminConfirm.RemoveMember -> Triple("${confirm.name} をトピックから外しますか？", "外した人は、もう一度参加するか加えられるまで書き込めません。", "外す")
         AdminConfirm.Archive -> Triple("アーカイブしますか？", "一覧の「アーカイブ済み」に移り、新しい投稿ができなくなります。あとで解除できます。", "アーカイブ")
-        is AdminConfirm.DeleteChannel -> Triple("チャンネル「${confirm.name}」を削除しますか？", "メッセージはすべて読めなくなり、元に戻せません。", "削除")
-        is AdminConfirm.DeleteMessage -> Triple("${confirm.authorName} の発言を削除しますか？", "チャンネルの全員から見えなくなります。", "削除")
+        is AdminConfirm.DeleteChannel -> Triple("トピック「${confirm.name}」を削除しますか？", "メッセージはすべて読めなくなり、元に戻せません。", "削除")
+        is AdminConfirm.DeleteMessage -> Triple("${confirm.authorName} の発言を削除しますか？", "トピックの全員から見えなくなります。", "削除")
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2221,7 +2221,7 @@ private fun MemberAdminMenu(
             }
             if (canRemove) {
                 if (canChange) ActionDropdownMenuDivider()
-                ActionDropdownMenuItem("チャンネルから外す", Icons.Outlined.PersonRemove, destructive = true, onClick = { open = false; onRemove(pubkey, name) })
+                ActionDropdownMenuItem("トピックから外す", Icons.Outlined.PersonRemove, destructive = true, onClick = { open = false; onRemove(pubkey, name) })
             }
         }
     }
@@ -2313,7 +2313,7 @@ private fun AddMembersSheet(
                 }
             }
             Text(
-                "コミュニティのメンバーをこのチャンネルに加えます",
+                "コミュニティのメンバーをこのトピックに加えます",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

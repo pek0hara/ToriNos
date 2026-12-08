@@ -243,7 +243,7 @@ private fun SearchHint(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            "メッセージ・チャンネル・人を検索",
+            "メッセージ・トピック・人を検索",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -307,7 +307,7 @@ private fun SearchResults(
     val profiles by remember(authors) { ProfileRepository.observe(authors) }.collectAsState(emptyMap())
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (state.shownChannels.isNotEmpty()) {
-            item(key = "h-channels") { SectionLabel("チャンネル") }
+            item(key = "h-channels") { SectionLabel("トピック") }
             items(state.shownChannels, key = { "c-" + it.ref.groupId }) { channel ->
                 ChannelRow(channel, onClick = { onOpenChannel(channel) })
             }

@@ -1227,14 +1227,14 @@ class GroupChatViewModel(
         if (messageId in _state.value.reactingMessageIds) return GroupReactionResult.Ignored
         val ownId = ownReactionIdFor(message.reactions, option)
         if (ownId == null && !isGroupReactionSendable(option, flavor)) {
-            notice("この絵文字はこのチャンネルでは使えません")
+            notice("この絵文字はこのトピックでは使えません")
             return GroupReactionResult.Ignored
         }
         val draft = if (ownId != null) {
             buildGroupDeletion(ref.groupId, listOf(ownId))
         } else {
             runCatching { buildGroupReaction(ref.groupId, message.event, option, flavor) }.getOrElse {
-                notice("この絵文字はこのチャンネルでは使えません")
+                notice("この絵文字はこのトピックでは使えません")
                 return GroupReactionResult.Ignored
             }
         }
@@ -1420,7 +1420,7 @@ class GroupChatViewModel(
                     val edited = sheet.current.withEdit(sheet.edit, flavor)
                     savedEdit = sheet.current.createdAt to edited
                     _state.update { it.copy(editSheet = null, metadata = edited) }
-                    notice("チャンネル情報を更新しました")
+                    notice("トピック情報を更新しました")
                 }
                 is GroupPublishOutcome.Rejected -> {
                     val message = when (classifyCreateRejection(outcome.reason)) {
