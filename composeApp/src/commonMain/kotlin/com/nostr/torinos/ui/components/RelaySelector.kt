@@ -1,15 +1,11 @@
 package com.nostr.torinos.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dns
@@ -34,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -73,13 +68,10 @@ fun RelaySelector(
 
 
     Box(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Button, onClickLabel = "リレー切り替え") { expanded = true }
-                .heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start,
+        // 行全体を角丸で切り取ると、2行目（ホスト）の「y」などの下が欠ける。波紋だけを角丸にする。
+        HeaderSelectorButton(
+            onClickLabel = "リレー切り替え",
+            onClick = { expanded = true },
         ) {
             Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
@@ -106,8 +98,9 @@ fun RelaySelector(
                     )
                 }
             }
+            // 高さ 48dp で押せる範囲を保つ（行の中で名前とホストは縦中央に並ぶ）。
             Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(width = 40.dp, height = 48.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null)

@@ -605,17 +605,20 @@ private fun PostRelaySettingsDialog(
     val writable = relayEntries.filter { it.enabled && it.write }.map { it.url }
     // チャンネル返信ではユーザー設定に無い推奨リレーも候補に出す。
     val candidates = (recommendedRelayUrls + writable + selectedRelayUrls).distinct()
-    val allRecommendedRemoved = recommendedRelayUrls.isNotEmpty() && recommendedRelayUrls.none { it in selectedRelayUrls }
     RelayMultiSelectDialog(
         title = "この投稿のリレー",
         candidates = candidates,
         selected = selectedRelayUrls,
         onSelectionChange = onSelectionChange,
         onDismiss = onDismiss,
-        note = when {
-            allRecommendedRemoved -> "トピックの推奨リレーがすべて外れています。他のクライアントから見えにくくなります。"
-            recommendedRelayUrls.isNotEmpty() -> "トピックの推奨リレー: ${recommendedRelayUrls.size}件"
-            else -> null
+        confirmLabel = "決定",
+        noteForSelection = { selection ->
+            when {
+                recommendedRelayUrls.isEmpty() -> null
+                recommendedRelayUrls.none { it in selection } ->
+                    "チャンネルの推奨リレーがすべて外れています。他のクライアントから見えにくくなります。"
+                else -> "チャンネルの推奨リレー: ${recommendedRelayUrls.size}件"
+            }
         },
     )
 }
