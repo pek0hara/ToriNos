@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -243,20 +242,16 @@ private fun UserRow(
             pictureUrl = profile?.picture,
             size = 44,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             ProfileNameText(
                 profile = profile,
                 fallback = pubkey.take(8) + "…" + pubkey.takeLast(8),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
-            if (interactions != null) {
-                InteractionCountLink(
-                    stats = interactions,
-                    onClick = onOpenInteractions,
-                    modifier = Modifier.offset(x = (-4).dp),
-                )
-            }
             profile?.nip05?.takeIf { it.isNotBlank() }?.let { nip05 ->
                 Text(
                     text = nip05,
@@ -272,6 +267,12 @@ private fun UserRow(
                     maxLines = 1,
                 )
             }
+        }
+        if (interactions != null) {
+            InteractionCountLink(
+                stats = interactions,
+                onClick = onOpenInteractions,
+            )
         }
     }
 }
