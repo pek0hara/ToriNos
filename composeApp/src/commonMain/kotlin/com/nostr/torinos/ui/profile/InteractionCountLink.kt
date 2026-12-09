@@ -64,17 +64,17 @@ internal fun InteractionCountLink(
             modifier = Modifier.size(18.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // 見えない「8」を桁数分置いて幅を取り、件数は右に寄せる（文字の大きさを変えても幅がそろう）。
-        Box(contentAlignment = Alignment.CenterEnd) {
+        // 見えない「8」を桁数分置いて幅を取り、件数はその中央に置く（文字の大きさを変えても幅がそろう）。
+        Box(contentAlignment = Alignment.Center) {
             Text(
                 text = "8".repeat(digits.coerceAtLeast(1)),
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.alpha(0f),
             )
             Text(
                 text = "${stats.total}",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
