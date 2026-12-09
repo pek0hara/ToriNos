@@ -400,7 +400,8 @@ internal fun ProfileHeader(
                             fallback = pubkey.take(8) + "…" + pubkey.takeLast(8),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            // 誰かを確かめる画面なので、長い名前も折り返して全部出す。
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -439,8 +440,52 @@ internal fun ProfileHeader(
                         }
                     }
                 }
+            }
+            // フォロー・バッジの管理は公開鍵の欄の右に置く。名前の横に置くと、長い名前が見切れていた。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = npub.shortKey(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                clipboard.setPlainText(npub)
+                                pubkeyCopied = true
+                            }
+                        },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (pubkeyCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = "公開鍵をコピー",
+                            modifier = Modifier.size(16.dp),
+                            tint = if (pubkeyCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (isOwnProfile) {
-                    TextButton(onClick = { showBadges = true }) {
+                    OutlinedButton(onClick = { showBadges = true }) {
                         Text("バッジを管理", maxLines = 1, softWrap = false)
                     }
                 } else if (canFollow) {
@@ -466,43 +511,6 @@ internal fun ProfileHeader(
                             com.nostr.torinos.badge.BadgeImage(badge)
                         }
                     }
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(6.dp),
-                    )
-                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = npub.shortKey(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = {
-                        coroutineScope.launch {
-                            clipboard.setPlainText(npub)
-                            pubkeyCopied = true
-                        }
-                    },
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        imageVector = if (pubkeyCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                        contentDescription = "公開鍵をコピー",
-                        modifier = Modifier.size(16.dp),
-                        tint = if (pubkeyCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
             // 自己紹介が空のときの入口は「プロフィールを編集」に任せる（同じ役割のリンクが並ばないように）。
