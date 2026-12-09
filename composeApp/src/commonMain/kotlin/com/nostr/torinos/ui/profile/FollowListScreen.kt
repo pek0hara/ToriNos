@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -157,6 +158,8 @@ fun FollowListScreen(
                     }
 
                     val isSearching = query.isNotBlank()
+                    // やりとりの箱の幅は、検索で絞っても変わらないよう、一覧全体のいちばん多い件数に合わせる。
+                    val interactionDigits = interactionCountDigits(state.entries.mapNotNull { it.interactions?.total })
                     if (!isSearching && state.isCountingInteractions) {
                         item(key = "interactions-counting", contentType = "section") {
                             SectionLabel("やりとりを集計中…")
@@ -172,6 +175,7 @@ fun FollowListScreen(
                             pubkey = entry.pubkey,
                             profile = entry.profile,
                             interactions = entry.interactions,
+                            interactionDigits = interactionDigits,
                             onOpenInteractions = { interactionsWith = entry.pubkey },
                             onClick = { onUserClick(entry.pubkey) },
                         )
@@ -225,6 +229,7 @@ private fun UserRow(
     pubkey: String,
     profile: NostrProfile?,
     interactions: InteractionStats?,
+    interactionDigits: Int,
     onOpenInteractions: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -257,6 +262,9 @@ private fun UserRow(
                     text = nip05,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    // 途中で折り返すとドメインが2行に割れ、行の高さもばらつく。1行に収めて省く。
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             profile?.about?.takeIf { it.isNotBlank() }?.let { about ->
@@ -271,6 +279,7 @@ private fun UserRow(
         if (interactions != null) {
             InteractionCountLink(
                 stats = interactions,
+                digits = interactionDigits,
                 onClick = onOpenInteractions,
             )
         }
