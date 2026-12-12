@@ -640,7 +640,7 @@ class FeedRelayMergeGapTest {
     @Test
     fun quoteRequestInterruptedByStopIsSentAgainAfterResume() = runTest {
         val quoted = NostrEvent(
-            id = "quoted",
+            id = "9".repeat(64),
             pubkey = "quoted-author",
             createdAt = newest - 90_000,
             kind = 1,

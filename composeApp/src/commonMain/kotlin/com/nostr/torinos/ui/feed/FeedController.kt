@@ -50,6 +50,7 @@ import com.nostr.torinos.network.RelayConnectionState
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.network.RelayTarget
+import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.network.RelayOutcome
 import com.nostr.torinos.network.RetryDisposition
 import com.nostr.torinos.network.SubscriptionBehavior
@@ -2140,8 +2141,10 @@ internal class FeedController(
     }
 
     private fun scheduleQuoteFetch(eventIds: List<String>) {
+        // 記事などのアドレス（`q` の値が `30023:…`）は ID で問い合わせられない。混ぜるとリレーが問い合わせごと拒否し
+        // （`bad req: error parsing ids`）、ほかの引用先・返信先も取れなくなる（実機、2026-12-12）。
         val missingIds = eventIds.filter { id ->
-            id !in currentFeedState().quotedEvents && pendingQuoteIds.add(id)
+            isFullEventId(id) && id !in currentFeedState().quotedEvents && pendingQuoteIds.add(id)
         }
         if (missingIds.isEmpty()) return
         scheduledQuoteNewCount += missingIds.size

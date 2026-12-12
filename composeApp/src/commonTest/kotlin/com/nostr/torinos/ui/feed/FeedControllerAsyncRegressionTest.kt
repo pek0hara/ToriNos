@@ -12,6 +12,7 @@ import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.network.RelayLimits
 import com.nostr.torinos.network.RelayOutcome
 import com.nostr.torinos.network.RelayTarget
+import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.network.RetryDisposition
 import com.nostr.torinos.network.SubscriptionBehavior
 import com.nostr.torinos.network.SubscriptionSession
@@ -655,7 +656,7 @@ class FeedControllerAsyncRegressionTest {
                     listOf("E", "root", "", "root-author"),
                     listOf("K", "1"),
                     listOf("P", "root-author"),
-                    listOf("e", "parent-comment", "", "parent-author"),
+                    listOf("e", PARENT_COMMENT, "", "parent-author"),
                     listOf("k", COMMENT_EVENT_KIND.toString()),
                     listOf("p", "parent-author"),
                 ),
@@ -664,7 +665,7 @@ class FeedControllerAsyncRegressionTest {
         runCurrent()
 
         val replyParentRequest = gateway.subscribedFilters.single {
-            it.ids?.contains("parent-comment") == true
+            it.ids?.contains(PARENT_COMMENT) == true
         }
         assertEquals(listOf(1, COMMENT_EVENT_KIND), replyParentRequest.kinds)
         controller.close()
@@ -3330,6 +3331,28 @@ class FeedControllerAsyncRegressionTest {
     }
 
     @Test
+    fun quotedAddressesAreNotSentAsEventIds() = runTest {
+        // 記事などのアドレス（`q` の値が `30023:…`）を ids に混ぜると、リレーが問い合わせごと拒否し
+        // （`bad req: error parsing ids`）、ほかの引用先・返信先も取れなくなった（実機、2026-12-12）。
+        val gateway = FakeGateway()
+        val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope,
+            subscriptions = gateway)
+        runCurrent()
+        val quoted = "d".repeat(64)
+        val page = gateway.feedFetchSessions.single()
+        page.event(event("note", 100, tags = listOf(listOf("q", "30023:${"e".repeat(64)}:article"), listOf("q", quoted))))
+        page.complete()
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        val requests = gateway.subscribedFilters.filter { it.ids?.contains(quoted) == true }
+        assertTrue(requests.isNotEmpty())
+        assertTrue(requests.all { filter -> filter.ids!!.all(::isFullEventId) })
+        controller.close()
+    }
+
+    @Test
     fun targetsOfAHistoryPageAreRequestedTogether() = runTest {
         val gateway = FakeGateway()
         val controller = reactionController(gateway)
@@ -3626,6 +3649,7 @@ class FeedControllerAsyncRegressionTest {
         val FOLLOW_A = "1".repeat(64)
         val FOLLOW_B = "2".repeat(64)
         val TARGET_1 = "a".repeat(64)
+        val PARENT_COMMENT = "f".repeat(64)
         val TARGET_2 = "b".repeat(64)
         const val OWN_SESSION_ID = "my-session"
         /** FeedController.ENGAGEMENT_HISTORY_PAGE_THRESHOLD と同じ値。 */

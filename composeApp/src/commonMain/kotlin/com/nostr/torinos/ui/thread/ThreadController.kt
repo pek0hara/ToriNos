@@ -43,6 +43,7 @@ import com.nostr.torinos.model.toUnicodeReaction
 import com.nostr.torinos.model.toReactionOption
 import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.RelayTarget
+import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.ui.channel.channelThreadReadTarget
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
@@ -537,8 +538,9 @@ internal class ThreadController(
     }
 
     private fun scheduleQuotedEventFetch(eventIds: List<String>) {
+        // 記事などのアドレスは ID で問い合わせられない（混ぜるとリレーが問い合わせごと拒否する）。
         val missingIds = eventIds.filter { id ->
-            id !in _state.value.quotedEvents && pendingQuotedEventIds.add(id)
+            isFullEventId(id) && id !in _state.value.quotedEvents && pendingQuotedEventIds.add(id)
         }
         if (missingIds.isEmpty()) return
         launch {
