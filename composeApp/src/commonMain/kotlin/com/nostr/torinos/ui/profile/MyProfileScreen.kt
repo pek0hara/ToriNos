@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.profile
 
+import com.nostr.torinos.ui.connection.ConnectionMapScreen
+
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -11,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,6 +80,17 @@ fun MyProfileScreen(
             showStatusEdit = false
             viewModel.consumeGeneralStatusPublishResult(succeeded.eventId)
         }
+    }
+
+    // つながりマップ（docs/connection-map-design.md）。プロフィールの上に重ねずに置き換えて出す。
+    var connectionMapOpen by rememberSaveable { mutableStateOf(false) }
+    if (connectionMapOpen) {
+        ConnectionMapScreen(
+            root = ownPubkey,
+            onBack = { connectionMapOpen = false },
+            onUserClick = onUserClick,
+        )
+        return
     }
 
     Scaffold(
@@ -171,6 +185,7 @@ fun MyProfileScreen(
                     onOpenFollowing = onOpenFollowing,
                     onOpenFollowers = onOpenFollowers,
                     onOpenRelays = { showRelayList = true },
+                    onOpenConnectionMap = { connectionMapOpen = true },
                 )
                 HorizontalDivider()
                 PinnedNotesHeaderSection(

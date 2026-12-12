@@ -918,6 +918,8 @@ internal fun ProfileStatsRow(
     interactionCount: Int? = null,
     /** 渡したときだけ「やりとり」の枠を出す（他人のプロフィール）。 */
     onOpenInteractions: (() -> Unit)? = null,
+    /** 渡したときだけ「つながり」の枠を出す（自分のプロフィール、docs/connection-map-design.md C13）。 */
+    onOpenConnectionMap: (() -> Unit)? = null,
 ) {
     Row(modifier = modifier.fillMaxWidth()) {
         UserStatCell(
@@ -955,6 +957,42 @@ internal fun ProfileStatsRow(
                     .clickable { onOpenInteractions() },
             )
         }
+        if (onOpenConnectionMap != null) {
+            ConnectionMapStatCell(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClickLabel = "つながりマップを開く") { onOpenConnectionMap() },
+            )
+        }
+    }
+}
+
+/** 「つながり」の枠。数字の代わりに、点を糸でつないだ小さな絵を出す。 */
+@Composable
+private fun ConnectionMapStatCell(modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.onSurface
+    Column(
+        modifier = modifier.padding(top = 12.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(width = 28.dp, height = 24.dp)) {
+            val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+            val r = size.minDimension * 0.42f
+            val outer = listOf(-90f, 30f, 150f).map { deg ->
+                val rad = deg * kotlin.math.PI.toFloat() / 180f
+                center + androidx.compose.ui.geometry.Offset(r * kotlin.math.cos(rad), r * kotlin.math.sin(rad))
+            }
+            val stroke = 1.5.dp.toPx()
+            outer.forEach { drawLine(color, center, it, stroke) }
+            drawCircle(color, radius = 3.5.dp.toPx(), center = center)
+            outer.forEach { drawCircle(color, radius = 2.5.dp.toPx(), center = it) }
+        }
+        Text(
+            text = "つながり",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

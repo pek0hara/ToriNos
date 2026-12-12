@@ -175,3 +175,15 @@ internal inline fun channelTraceLog(message: () -> String) {
         platformLog("[Channel] +${StartupTrace.elapsedMillis()}ms ${message()}")
     }
 }
+
+/**
+ * trueにするとつながりマップ（docs/connection-map-design.md）の広げる・閉じる・足す・外す・検索の件数と所要時間を
+ * ログ出力する。試作の確認用。pubkey は先頭8文字だけ、検索語は長さだけ出す。
+ */
+private const val ENABLE_CONNECTION_MAP_TRACE_LOGS = false
+
+internal inline fun connectionMapTraceLog(message: () -> String) {
+    if (ENABLE_CONNECTION_MAP_TRACE_LOGS) {
+        platformLog("[ConnMap] +${StartupTrace.elapsedMillis()}ms ${message()}")
+    }
+}
