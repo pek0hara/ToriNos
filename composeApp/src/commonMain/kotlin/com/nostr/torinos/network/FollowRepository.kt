@@ -174,7 +174,8 @@ class FollowRepository internal constructor(
         subId: String,
         onEvent: suspend (NostrEvent) -> Unit,
     ): FollowListQuery = coroutineScope {
-        val targetRelayUrls = NostrRepository.targetRelayUrls(RelayTarget.AllEnabled)
+        val target = ownFollowListRelayTarget()
+        val targetRelayUrls = NostrRepository.targetRelayUrls(target)
         val endedRelayUrls = mutableSetOf<String>()
         val storedEndRelayUrls = mutableSetOf<String>()
         val allEnded = CompletableDeferred<Unit>()
@@ -205,6 +206,7 @@ class FollowRepository internal constructor(
             NostrRepository.subscribe(
                 subId,
                 NostrFilter(kinds = listOf(3), authors = listOf(pk), limit = 1),
+                target,
             )
             withTimeoutOrNull(FOLLOW_LIST_EOSE_TIMEOUT_MS) { allEnded.await() }
         } finally {

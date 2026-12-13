@@ -11,6 +11,20 @@ class FollowListBaseTest {
     private val relays = setOf("wss://a", "wss://b")
 
     @Test
+    fun asksBeyondOwnRelaysForOwnFollowList() {
+        // Damus のアカウントは kind:10002 の書き込みリレー（nos.lol など）に kind:3 が無く、
+        // yabu.me や purplepag.es にだけあることがある。設定中のリレーだけに聞くと見つからない。
+        val urls = ownFollowListQueryRelayUrls(
+            enabledRelayUrls = listOf("wss://nos.lol", "wss://nostr.wine/"),
+            defaultRelayUrls = listOf("wss://yabu.me", "wss://nos.lol"),
+        )
+        assertEquals(
+            listOf("wss://nos.lol", "wss://nostr.wine", "wss://yabu.me", "wss://purplepag.es", "wss://directory.yabu.me"),
+            urls.toList(),
+        )
+    }
+
+    @Test
     fun usesLoadedEventWhenPresent() {
         val event = kind3(tags = listOf(listOf("p", "alice")))
         val base = resolveFollowListBase(me, event, emptySet(), relays, emptySet())

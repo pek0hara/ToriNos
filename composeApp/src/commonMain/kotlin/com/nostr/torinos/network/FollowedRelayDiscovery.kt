@@ -75,10 +75,10 @@ object FollowedRelayDiscovery {
 
     /**
      * キャッシュ済みの write リレー（kind:10002 の marker なしか `write`）。取得済みで持っていない人は空集合、
-     * まだ取っていない人はキーが無い。
+     * まだ取っていない人はキーが無い。クライアントの既定のままの宣言は空にする（[trustedWriteRelays]）。
      */
     suspend fun writeRelays(ownPubkey: String): Map<String, Set<String>> =
-        loadCache(ownPubkey).writeRelayUrlsByPubkey.mapValues { (_, urls) -> urls.toSet() }
+        loadCache(ownPubkey).writeRelayUrlsByPubkey.mapValues { (_, urls) -> trustedWriteRelays(urls.toSet()) }
 
     /** [followedPubkeys] のうちキャッシュに無いか古い人を取り直し、キャッシュを更新する。取る人がいなければ null。 */
     private suspend fun refreshLocked(

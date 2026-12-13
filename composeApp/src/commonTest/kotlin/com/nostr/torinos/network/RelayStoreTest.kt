@@ -87,6 +87,33 @@ class RelayStoreTest {
     }
 
     @Test
+    fun clientDefaultPublishedListDoesNotDisableCurrentRelays() {
+        // Damus の既定のままの kind:10002 で、日本のリレーを無効にしない（docs/author-relay-evidence-design.md 4.3）。
+        val current = listOf(
+            RelayEntry("wss://yabu.me", enabled = true),
+            RelayEntry("wss://r.kojira.io", enabled = true),
+            RelayEntry("wss://nos.lol", enabled = false),
+            RelayEntry("wss://old.example", enabled = false),
+        )
+        val damus = listOf("wss://relay.damus.io", "wss://nostr.land", "wss://nostr.wine", "wss://nos.lol")
+
+        val result = mergeRelayEntriesFromPublishedList(current, damus.map { RelayEntry(it, enabled = true) })
+
+        assertEquals(
+            listOf(
+                RelayEntry("wss://relay.damus.io", enabled = true),
+                RelayEntry("wss://nostr.land", enabled = true),
+                RelayEntry("wss://nostr.wine", enabled = true),
+                RelayEntry("wss://nos.lol", enabled = true),
+                RelayEntry("wss://yabu.me", enabled = true),
+                RelayEntry("wss://r.kojira.io", enabled = true),
+                RelayEntry("wss://old.example", enabled = false),
+            ),
+            result,
+        )
+    }
+
+    @Test
     fun emptyOrInvalidPublishedRelayListKeepsCurrentSettings() {
         val current = listOf(RelayEntry("wss://existing.example", enabled = true))
 

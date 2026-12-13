@@ -517,6 +517,8 @@ internal fun mergeRelayEntriesFromPublishedList(
         )
     }
     if (normalizedPublishedEntries.isEmpty()) return currentEntries
+    // クライアントの既定のままの宣言では、今有効なリレーを無効にしない（docs/author-relay-evidence-design.md 4.3）。
+    val keepCurrentEnabled = isClientDefaultRelayList(normalizedPublishedEntries.keys)
 
     val existingByUrl = currentEntries
         .mapNotNull { entry -> normalizeRelayUrl(entry.url)?.let { it to entry } }
@@ -536,7 +538,7 @@ internal fun mergeRelayEntriesFromPublishedList(
         currentEntries.forEach { entry ->
             val normalizedUrl = normalizeRelayUrl(entry.url) ?: return@forEach
             if (normalizedUrl !in normalizedPublishedEntries) {
-                add(entry.copy(url = normalizedUrl, enabled = false))
+                add(entry.copy(url = normalizedUrl, enabled = keepCurrentEnabled && entry.enabled))
             }
         }
     }.distinctBy { it.url }

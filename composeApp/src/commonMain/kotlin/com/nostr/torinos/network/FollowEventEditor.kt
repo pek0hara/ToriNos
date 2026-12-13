@@ -43,6 +43,28 @@ internal fun NostrEvent.isNewerThan(other: NostrEvent?): Boolean =
 internal fun NostrEvent.isNewerThan(other: NostrEvent?, fallbackCreatedAt: Long): Boolean =
     if (other != null) isNewerThan(other) else createdAt >= fallbackCreatedAt
 
+/**
+ * 自分の kind:3 を問い合わせるリレー。設定中のリレーに、おすすめ（既定のリレー）と索引リレーを足す
+ * （docs/author-relay-evidence-design.md 4.4）。
+ * ほかのクライアント（Damus など）で作ったアカウントは、kind:10002 の書き込みリレーに kind:3 が無く、
+ * よそのリレーにだけ残っていることがある。設定中のリレーだけに聞くと見つからず、
+ * 全部が EOSE を返すと「無い」と決めて空から作り、既存のフォローを消してしまう。
+ */
+internal fun ownFollowListQueryRelayUrls(
+    enabledRelayUrls: Collection<String>,
+    defaultRelayUrls: Collection<String>,
+): Set<String> =
+    (enabledRelayUrls + defaultRelayUrls + INDEXER_RELAYS)
+        .mapNotNullTo(LinkedHashSet(), ::normalizeRelayUrl)
+
+/** 自分の kind:3 を読むときの購読先（[ownFollowListQueryRelayUrls]）。 */
+internal suspend fun ownFollowListRelayTarget(): RelayTarget = RelayTarget.Explicit(
+    ownFollowListQueryRelayUrls(
+        enabledRelayUrls = NostrRepository.targetRelayUrls(RelayTarget.AllEnabled),
+        defaultRelayUrls = recommendedRelayUrls(),
+    ),
+)
+
 /** フォロー更新の元にする kind:3。 */
 internal sealed interface FollowListBase {
     data class Existing(val event: NostrEvent) : FollowListBase

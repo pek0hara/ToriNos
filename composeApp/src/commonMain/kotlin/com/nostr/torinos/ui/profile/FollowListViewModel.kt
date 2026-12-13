@@ -9,7 +9,7 @@ import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
-import com.nostr.torinos.network.RelayTarget
+import com.nostr.torinos.network.ownFollowListRelayTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -126,7 +126,9 @@ class FollowListViewModel(
     private suspend fun loadFollowing() {
         var latestAt = -1L
         var latestPubkeys: List<String> = emptyList()
-        val targetRelayUrls = NostrRepository.targetRelayUrls(RelayTarget.AllEnabled)
+        // kind:3 は設定中のリレーに無いことがある（ほかのクライアントで作ったアカウントなど）ため広く聞く。
+        val target = ownFollowListRelayTarget()
+        val targetRelayUrls = NostrRepository.targetRelayUrls(target)
         val completedRelayUrls = mutableSetOf<String>()
         val allRelaysComplete = CompletableDeferred<Unit>()
 
@@ -162,6 +164,7 @@ class FollowListViewModel(
             NostrRepository.subscribe(
                 followingListSubId,
                 NostrFilter(kinds = listOf(3), authors = listOf(ownPubkey), limit = 1),
+                target,
             )
             withTimeoutOrNull(FOLLOWING_LIST_TIMEOUT_MS) {
                 allRelaysComplete.await()
