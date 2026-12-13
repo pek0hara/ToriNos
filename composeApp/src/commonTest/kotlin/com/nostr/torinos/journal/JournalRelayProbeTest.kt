@@ -35,10 +35,15 @@ class JournalRelayProbeTest {
         probe.probe(OWNER, listOf(A, B)).toList()
         val opened = spec!!
         assertEquals(RelayTarget.Explicit(setOf(A, B)), opened.target)
-        val filter = opened.filters.single()
-        assertEquals(listOf(OWNER), filter.authors)
-        assertEquals(1, filter.limit)
-        assertTrue(listOf(1, 6, 7).all { it in filter.kinds.orEmpty() })
+        // 投稿とリアクションを別々に最新1件ずつ（リアクションが投稿を押しのけないように、6.2）。
+        val (posts, reactions) = opened.filters
+        assertEquals(2, opened.filters.size)
+        opened.filters.forEach { filter ->
+            assertEquals(listOf(OWNER), filter.authors)
+            assertEquals(1, filter.limit)
+        }
+        assertTrue(listOf(1, 6, 16).all { it in posts.kinds.orEmpty() })
+        assertEquals(listOf(7), reactions.kinds)
         assertEquals(false, opened.deduplicateEvents)
         assertEquals(false, opened.replayCachedEvents)
     }
@@ -62,6 +67,24 @@ class JournalRelayProbeTest {
         })
         val last = probe.probe(OWNER, listOf(A, B, C, D)).toList().last()
         assertEquals(JournalRelayProbeState(mapOf(A to HasPosts(300), B to Empty, C to Refused), isComplete = true), last)
+    }
+
+    @Test
+    fun keepsTheNewestPostApartFromTheNewestReaction() = runTest {
+        val probe = JournalRelayProbe(openSession = {
+            FakeSession(
+                SubscriptionSignal.Event(A, event("r1", kind = 7, createdAt = 500), isLive = false),
+                SubscriptionSignal.Eose(A),
+                SubscriptionSignal.Event(B, post("p1", createdAt = 100), isLive = false),
+                SubscriptionSignal.Event(B, event("r2", kind = 7, createdAt = 400), isLive = false),
+                SubscriptionSignal.Eose(B),
+                completed(A to RelayOutcome.Eose, B to RelayOutcome.Eose),
+            )
+        })
+        assertEquals(
+            mapOf(A to HasPosts(newestAt = 500, newestPostAt = null), B to HasPosts(newestAt = 400, newestPostAt = 100)),
+            probe.probe(OWNER, listOf(A, B)).toList().last().results,
+        )
     }
 
     @Test

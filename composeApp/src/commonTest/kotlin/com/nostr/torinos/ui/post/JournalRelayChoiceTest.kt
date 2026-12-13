@@ -165,4 +165,105 @@ class JournalRelayChoiceTest {
             notes,
         )
     }
+    // 6章: Damus で作ったアカウント。リストのリレーにはリアクションしか無く、投稿はリスト外にだけある。
+    private val list = listOf("wss://nos.lol", "wss://nostr.wine")
+    private val outside = listOf("wss://yabu.me", "wss://kojira")
+
+    @Test
+    fun autoRelayPicksAnOutsideRelayWithPostsOverListRelaysWithOnlyReactions() {
+        val probe = mapOf(
+            "wss://nos.lol" to HasPosts(newestAt = 2_000_000, newestPostAt = null),
+            "wss://nostr.wine" to Empty,
+            "wss://yabu.me" to HasPosts(newestAt = 1_000_000, newestPostAt = 1_000_000),
+        )
+        assertEquals("wss://yabu.me", autoProfileRelay(list, null, emptySet(), emptySet(), probe = probe, outside = outside))
+        // リアクションだけのリレーを読んでいても、投稿のあるリレーが分かれば移る。
+        assertEquals("wss://yabu.me", autoProfileRelay(list, "wss://nos.lol", emptySet(), emptySet(), probe = probe, outside = outside))
+    }
+
+    @Test
+    fun autoRelayComparesPostsNotReactions() {
+        // 新しいリアクションがあっても、投稿が古いリレーは古いとみなす。
+        val day = 86_400L
+        val probe = mapOf(
+            "wss://nos.lol" to HasPosts(newestAt = 1_000_000 + 10 * day, newestPostAt = 1_000_000),
+            "wss://yabu.me" to HasPosts(newestAt = 1_000_000 + 5 * day, newestPostAt = 1_000_000 + 5 * day),
+        )
+        assertEquals("wss://yabu.me", autoProfileRelay(list, "wss://nos.lol", emptySet(), emptySet(), probe = probe, outside = outside))
+    }
+
+    @Test
+    fun autoRelayPrefersTheListWhenPostsAreEquallyNew() {
+        val probe = mapOf("wss://nostr.wine" to HasPosts(100), "wss://yabu.me" to HasPosts(100))
+        assertEquals("wss://nostr.wine", autoProfileRelay(list, null, emptySet(), emptySet(), probe = probe, outside = outside))
+    }
+
+    @Test
+    fun autoRelayDoesNotPickOutsideRelaysWithoutKnownPosts() {
+        assertEquals("wss://nos.lol", autoProfileRelay(list, null, emptySet(), emptySet(), outside = outside))
+        val noPosts = list.associateWith { Empty } + ("wss://yabu.me" to Empty)
+        assertEquals("wss://nos.lol", autoProfileRelay(list, null, emptySet(), emptySet(), probe = noPosts, outside = outside))
+    }
+
+    @Test
+    fun autoRelayFallsBackToAnyActivityWhenNoRelayHasPosts() {
+        // どこにも投稿が無ければ、今までどおりリアクションも含めた最新で選ぶ。
+        val probe = mapOf(
+            "wss://nos.lol" to HasPosts(newestAt = 100, newestPostAt = null),
+            "wss://nostr.wine" to HasPosts(newestAt = 200, newestPostAt = null),
+        )
+        assertEquals("wss://nostr.wine", autoProfileRelay(list, null, emptySet(), emptySet(), probe = probe, outside = outside))
+    }
+
+    @Test
+    fun menuListsOutsideRelaysAfterTheList() {
+        val profile = JournalProfileRelays(list, isResolved = true)
+        val choice = journalRelayChoice(profile, "wss://yabu.me", own, null, outsideRelays = outside)
+        assertEquals(JournalRelayChoice(list + outside, "wss://yabu.me", isProfileList = true), choice)
+    }
+
+    @Test
+    fun relayNotesMarkOutsideRelays() {
+        val clock = JournalClock(TimeZone.UTC) { Instant.parse("2026-12-13T12:00:00Z") }
+        val notes = journalRelayNotes(
+            urls = list + outside,
+            readOnly = emptySet(),
+            probe = mapOf(
+                "wss://nos.lol" to HasPosts(Instant.parse("2026-12-13T06:00:00Z").epochSeconds, newestPostAt = null),
+                "wss://yabu.me" to HasPosts(Instant.parse("2026-02-21T01:00:00Z").epochSeconds),
+            ),
+            clock = clock,
+            outside = outside.toSet(),
+        )
+        assertEquals(
+            mapOf(
+                "wss://nos.lol" to "リアクションのみ",
+                "wss://yabu.me" to "リスト外・最新 2/21",
+                "wss://kojira" to "リスト外",
+            ),
+            notes,
+        )
+    }
+
+    @Test
+    fun outsideRelaysAreOwnAndDefaultRelaysMissingFromTheList() {
+        assertEquals(
+            listOf("wss://yabu.me", "wss://kojira"),
+            journalOutsideRelays(list, listOf("wss://nos.lol/", "wss://yabu.me", "wss://kojira", "wss://yabu.me/")),
+        )
+        // リストが無ければ自分のリレー設定から選ぶので、リスト外は無い。
+        assertEquals(emptyList(), journalOutsideRelays(emptyList(), outside))
+    }
+
+    @Test
+    fun remembersAnOutsideRelayOnlyWhenChosenAfterTheProbeFinished() {
+        // docs/author-relay-evidence-design.md 4.2: リスト外を選んだら、宣言とずれた確かな取得先として覚える。
+        val done = JournalRelayProbeState(mapOf("wss://yabu.me" to HasPosts(100)), isComplete = true)
+        assertEquals("wss://yabu.me", journalObservedOutsideRelay("wss://yabu.me", outside, done))
+        // 問い合わせの途中では覚えない。
+        assertNull(journalObservedOutsideRelay("wss://yabu.me", outside, done.copy(isComplete = false)))
+        // リストのリレーを選んだときは、宣言どおりなので覚えない。
+        assertNull(journalObservedOutsideRelay("wss://nos.lol", outside, done))
+        assertNull(journalObservedOutsideRelay(null, outside, done))
+    }
 }

@@ -3,6 +3,7 @@ package com.nostr.torinos.ui.post
 import com.nostr.torinos.journal.JournalClock
 import com.nostr.torinos.journal.JournalRelayProbeResult
 import com.nostr.torinos.journal.JournalRelayProbeState
+import com.nostr.torinos.network.normalizeRelayUrl
 
 /**
  * プロフィールのジャーナルで読む、その人のリレーリスト（kind:10002 の `r` タグの順）。
@@ -35,12 +36,15 @@ internal fun journalRelayChoice(
     ownRelays: List<String>,
     ownSelected: String?,
     awaitingAutoRelay: Boolean = false,
+    /** その人のリストに無い、自分の読むリレー（[journalOutsideRelays]）。メニューでリストの後ろに並べる。 */
+    outsideRelays: List<String> = emptyList(),
 ): JournalRelayChoice? {
     if (profileRelays != null) {
         val urls = profileRelays.urls
         if (urls.isNotEmpty()) {
-            if (awaitingAutoRelay && chosenProfileRelay !in urls) return null
-            return JournalRelayChoice(urls, chosenProfileRelay?.takeIf { it in urls } ?: urls.first(), isProfileList = true)
+            val menu = (urls + outsideRelays).distinct()
+            if (awaitingAutoRelay && chosenProfileRelay !in menu) return null
+            return JournalRelayChoice(menu, chosenProfileRelay?.takeIf { it in menu } ?: urls.first(), isProfileList = true)
         }
         if (!profileRelays.isResolved) return null
     }
@@ -64,17 +68,30 @@ internal fun autoProfileRelay(
     failed: Set<String>,
     readOnly: Set<String> = emptySet(),
     probe: Map<String, JournalRelayProbeResult> = emptyMap(),
+    /** リスト外のリレー。投稿があると分かったときだけ選ぶ（設計書 6.3）。 */
+    outside: List<String> = emptyList(),
 ): String? {
-    val newestAt = probe.values.filterIsInstance<JournalRelayProbeResult.HasPosts>().maxOfOrNull { it.newestAt }
+    val found = probe.values.filterIsInstance<JournalRelayProbeResult.HasPosts>()
+    // どこかに投稿があれば投稿の新しさで比べ、リアクションだけのリレーは避ける（設計書 6.2）。
+    val comparesPosts = found.any { it.newestPostAt != null }
+    fun JournalRelayProbeResult.HasPosts.key(): Long? = if (comparesPosts) newestPostAt else newestAt
+    val newestAt = found.mapNotNull { it.key() }.maxOrNull()
     fun avoided(url: String): Boolean = url in failed || when (val result = probe[url]) {
         JournalRelayProbeResult.Empty, JournalRelayProbeResult.Refused -> true
-        is JournalRelayProbeResult.HasPosts -> newestAt != null && newestAt - result.newestAt >= STALE_SECONDS
+        is JournalRelayProbeResult.HasPosts -> {
+            val at = result.key()
+            at == null || newestAt != null && newestAt - at >= STALE_SECONDS
+        }
         null -> false
     }
-    if (current != null && current in urls && !avoided(current)) return current
+    val outsideOnly = outside.filterNot { it in urls }
+    fun hasKnownPosts(url: String) = (probe[url] as? JournalRelayProbeResult.HasPosts)?.key() != null
+    val eligibleOutside = outsideOnly.filter { !avoided(it) && hasKnownPosts(it) }
+    if (current != null && (current in urls || current in eligibleOutside) && !avoided(current)) return current
     val candidates = urls.filterNot(::avoided)
-    val withPosts = candidates
-        .mapNotNull { url -> (probe[url] as? JournalRelayProbeResult.HasPosts)?.let { url to it.newestAt } }
+    // 同じ新しさならリストが先（sortedByDescending は安定）。
+    val withPosts = (candidates + eligibleOutside)
+        .mapNotNull { url -> (probe[url] as? JournalRelayProbeResult.HasPosts)?.key()?.let { url to it } }
         .sortedByDescending { it.second }
         .map { it.first }
     fun List<String>.connectedFirst() = firstOrNull { it in connected } ?: firstOrNull()
@@ -104,16 +121,41 @@ internal fun journalRelayNotes(
     readOnly: Set<String>,
     probe: Map<String, JournalRelayProbeResult>,
     clock: JournalClock = JournalClock(),
+    /** リスト外のリレー。説明の頭に「リスト外」を付ける。 */
+    outside: Set<String> = emptySet(),
 ): Map<String, String> = urls.mapNotNull { url ->
     val note = when (val result = probe[url]) {
-        is JournalRelayProbeResult.HasPosts -> {
-            val date = clock.dateOf(result.newestAt)
+        is JournalRelayProbeResult.HasPosts -> result.newestPostAt?.let { at ->
+            val date = clock.dateOf(at)
             val day = "${date.month.ordinal + 1}/${date.day}"
             "最新 " + if (date.year == clock.today().year) day else "${date.year}/$day"
-        }
+        } ?: "リアクションのみ"
         JournalRelayProbeResult.Empty -> "投稿なし"
         JournalRelayProbeResult.Refused -> "読めません"
         null -> "受信用".takeIf { url in readOnly }
     }
-    note?.let { url to it }
+    val labeled = if (url in outside) listOfNotNull("リスト外", note).joinToString("・") else note
+    labeled?.let { url to it }
 }.toMap()
+
+/**
+ * プロフィールのジャーナルで、その人のリストに加えて尋ねるリレー（自分の読むリレーと既定のリレー、設計書 6.3）。
+ * ほかのクライアントで作ったアカウントは、投稿がリストのリレーに無くよそにだけあることがある。
+ */
+internal fun journalOutsideRelays(profileRelayUrls: List<String>, ownRelays: List<String>): List<String> =
+    if (profileRelayUrls.isEmpty()) {
+        emptyList()
+    } else {
+        ownRelays.mapNotNull(::normalizeRelayUrl).filterNot { it in profileRelayUrls }.distinct()
+    }
+
+/**
+ * 宣言とずれた取得先として覚えるリレー（docs/author-relay-evidence-design.md 4.2）。
+ * 問い合わせが終わり、自動で選んだのがリスト外なら、それを返す。リスト外は投稿があり、
+ * リストのどれよりも新しいか、リストのものを避けたときだけ選ぶので、宣言とずれている確かな証拠になる。
+ */
+internal fun journalObservedOutsideRelay(
+    autoRelay: String?,
+    outside: List<String>,
+    probe: JournalRelayProbeState?,
+): String? = autoRelay?.takeIf { probe?.isComplete == true && it in outside }

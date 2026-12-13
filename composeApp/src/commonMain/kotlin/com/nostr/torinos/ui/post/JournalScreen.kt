@@ -94,8 +94,10 @@ import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.quotedEventIds
 import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.network.NostrRepository
+import com.nostr.torinos.network.OutboxRelayObservations
 import com.nostr.torinos.network.RelayConnectionState
 import com.nostr.torinos.network.RelayStore
+import com.nostr.torinos.network.recommendedRelayUrls
 import com.nostr.torinos.ui.article.LocalMatometrSelectionEnabled
 import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.DeleteNoteDialog
@@ -116,6 +118,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
+import kotlin.time.Clock
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -441,21 +444,27 @@ internal fun JournalBody(
     // 自分で選んでいないときに読むリレー。つながらないと分かったら、リストの次へ移る。
     // 接続できなかったリレーは取得が終わると接続プールから外れて見えなくなるため、ここで覚えておく。
     val profileRelayUrls = profileRelays?.urls.orEmpty()
+    // リストのリレーに投稿が無い人のため、自分の読むリレーも尋ねる（docs/profile-journal-relay-probe-design.md 6.3）。
+    // 自分のリレーがその人と同じこともある（自分のプロフィールなど）ため、おすすめのリレーも足す。
+    val outsideRelayUrls = remember(profileRelayUrls, relays) {
+        journalOutsideRelays(profileRelayUrls, relays + recommendedRelayUrls())
+    }
+    val probeRelayUrls = remember(profileRelayUrls, outsideRelayUrls) { profileRelayUrls + outsideRelayUrls }
     var autoRelay by remember(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
     var failedProfileRelays by remember(accountKey, targetPubkey) { mutableStateOf(emptySet<String>()) }
     val unavailableRelays by NostrRepository.unavailableRelayUrls.collectAsState()
     val connectionStates by NostrRepository.relayConnectionStates.collectAsState()
-    LaunchedEffect(unavailableRelays, profileRelayUrls) {
-        val newlyFailed = unavailableRelays.filter { it in profileRelayUrls && it !in failedProfileRelays }
+    LaunchedEffect(unavailableRelays, probeRelayUrls) {
+        val newlyFailed = unavailableRelays.filter { it in probeRelayUrls && it !in failedProfileRelays }
         if (newlyFailed.isNotEmpty()) failedProfileRelays = failedProfileRelays + newlyFailed
     }
     // リストの各リレーに投稿があるかを尋ね、投稿の無い・断る・古いリレーを避ける（docs/profile-journal-relay-probe-design.md）。
-    val relayProbe by produceState<JournalRelayProbeState?>(null, targetPubkey, profileRelayUrls) {
+    val relayProbe by produceState<JournalRelayProbeState?>(null, targetPubkey, probeRelayUrls) {
         value = null
         val pubkey = targetPubkey ?: return@produceState
         if (profileRelayUrls.isEmpty()) return@produceState
         try {
-            JournalRelayProbe.Shared.probe(pubkey, profileRelayUrls).collect { value = it }
+            JournalRelayProbe.Shared.probe(pubkey, probeRelayUrls).collect { value = it }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -479,6 +488,7 @@ internal fun JournalBody(
             failed = failedProfileRelays,
             readOnly = profileRelays?.readOnly.orEmpty(),
             probe = relayProbe?.results.orEmpty(),
+            outside = outsideRelayUrls,
         )
     }
     if (nextAutoRelay != autoRelay) {
@@ -490,12 +500,21 @@ internal fun JournalBody(
             autoRelay = nextAutoRelay
         }
     }
+    // リスト外を選んだら、宣言とずれた取得先としてフィードなどの振り分けに教える（docs/author-relay-evidence-design.md 4.2）。
+    val observedOutsideRelay = journalObservedOutsideRelay(autoRelay, outsideRelayUrls, relayProbe)
+    LaunchedEffect(observedOutsideRelay, targetPubkey, ownPubkey) {
+        val relay = observedOutsideRelay ?: return@LaunchedEffect
+        val author = targetPubkey ?: return@LaunchedEffect
+        val account = ownPubkey ?: return@LaunchedEffect
+        OutboxRelayObservations.remember(account, mapOf(author to relay), Clock.System.now().epochSeconds)
+    }
     val relayChoice = journalRelayChoice(
         profileRelays,
         chosenProfileRelay ?: nextAutoRelay,
         relays,
         selectedRelayUrl,
         awaitingAutoRelay = nextAutoRelay == null,
+        outsideRelays = outsideRelayUrls,
     )
     LaunchedEffect(relayChoice?.active) {
         val active = relayChoice?.active ?: return@LaunchedEffect
@@ -619,7 +638,12 @@ internal fun JournalBody(
                         onOpenRelaySettings = onOpenRelaySettings,
                         menuDescription = if (isProfileList) "この人のリレーリスト" else "ジャーナルを取るリレー",
                         relayNotes = if (isProfileList) {
-                            journalRelayNotes(profileRelayUrls, profileRelays?.readOnly.orEmpty(), relayProbe?.results.orEmpty())
+                            journalRelayNotes(
+                                urls = relayChoice?.menuRelays.orEmpty(),
+                                readOnly = profileRelays?.readOnly.orEmpty(),
+                                probe = relayProbe?.results.orEmpty(),
+                                outside = outsideRelayUrls.toSet(),
+                            )
                         } else {
                             emptyMap()
                         },

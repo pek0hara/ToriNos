@@ -20,8 +20,11 @@ import kotlin.time.TimeSource
 
 /** 1つのリレーに、その人のジャーナルの投稿があるか。分からない（時間切れ・接続できない）ものは結果に入れない。 */
 internal sealed interface JournalRelayProbeResult {
-    /** 1件以上あった。[newestAt]はいちばん新しいものの時刻。 */
-    data class HasPosts(val newestAt: Long) : JournalRelayProbeResult
+    /**
+     * 1件以上あった。[newestAt]はいちばん新しいものの時刻（リアクションを含む）。
+     * [newestPostAt]は投稿の種類（[PROBE_POST_KINDS]）のいちばん新しいもの。リアクションしか無ければ null。
+     */
+    data class HasPosts(val newestAt: Long, val newestPostAt: Long? = newestAt) : JournalRelayProbeResult
 
     /** 何も返さずに EOSE。このリレーには無い。 */
     data object Empty : JournalRelayProbeResult
@@ -60,6 +63,7 @@ internal class JournalRelayProbe(
             return@flow
         }
         val newest = mutableMapOf<String, Long>()
+        val newestPost = mutableMapOf<String, Long>()
         val results = linkedMapOf<String, JournalRelayProbeResult>()
         suspend fun set(relayUrl: String, result: JournalRelayProbeResult) {
             if (results[relayUrl] == result) return
@@ -69,8 +73,10 @@ internal class JournalRelayProbe(
         val session = openSession(
             SubscriptionSpec(
                 id = "journal-probe-${Random.nextLong().toULong()}",
+                // リアクションが投稿の最新1件を押しのけないよう、別々に尋ねる。
                 filters = listOf(
-                    NostrFilter(kinds = PROBE_KINDS, authors = listOf(pubkey), limit = 1),
+                    NostrFilter(kinds = PROBE_POST_KINDS, authors = listOf(pubkey), limit = 1),
+                    NostrFilter(kinds = PROBE_REACTION_KINDS, authors = listOf(pubkey), limit = 1),
                 ),
                 target = RelayTarget.Explicit(targets.toSet()),
                 behavior = SubscriptionBehavior.Fetch(timeoutMillis),
@@ -83,9 +89,13 @@ internal class JournalRelayProbe(
             session.signals.collect { signal ->
                 when (signal) {
                     is SubscriptionSignal.Event -> if (signal.event.pubkey == pubkey) {
-                        val at = maxOf(newest[signal.relayUrl] ?: Long.MIN_VALUE, signal.event.createdAt)
-                        newest[signal.relayUrl] = at
-                        set(signal.relayUrl, JournalRelayProbeResult.HasPosts(at))
+                        val relayUrl = signal.relayUrl
+                        val createdAt = signal.event.createdAt
+                        newest[relayUrl] = maxOf(newest[relayUrl] ?: Long.MIN_VALUE, createdAt)
+                        if (signal.event.kind in PROBE_POST_KINDS) {
+                            newestPost[relayUrl] = maxOf(newestPost[relayUrl] ?: Long.MIN_VALUE, createdAt)
+                        }
+                        set(relayUrl, JournalRelayProbeResult.HasPosts(newest.getValue(relayUrl), newestPost[relayUrl]))
                     }
                     is SubscriptionSignal.Eose ->
                         if (signal.relayUrl !in newest) set(signal.relayUrl, JournalRelayProbeResult.Empty)
@@ -126,6 +136,7 @@ internal class JournalRelayProbe(
 private fun RetryDisposition.isRefusal(): Boolean = this != RetryDisposition.RetryWithBackoff
 
 /** ジャーナルに出る、本人が書く種類。 */
-private val PROBE_KINDS = listOf(1, 6, 16, 7, COMMENT_EVENT_KIND)
+private val PROBE_POST_KINDS = listOf(1, 6, 16, COMMENT_EVENT_KIND)
+private val PROBE_REACTION_KINDS = listOf(7)
 private const val PROBE_TIMEOUT_MS = 6_000L
 private val CACHE_TTL = 10.minutes
