@@ -11,9 +11,12 @@ import platform.UIKit.UIKeyboardDidShowNotification
 import platform.UIKit.UIKeyInputProtocol
 import platform.UIKit.UIKeyboardWillShowNotification
 import platform.UIKit.UIPasteboard
+import platform.UIKit.UITextInputProtocol
 import platform.UIKit.UIView
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
 /**
  * キーボードの候補欄に出る「〜からペースト」を使えるようにする。
@@ -69,12 +72,32 @@ private fun pasteFromKeyboard() {
         if (pasteboard.hasImages) KeyboardImagePaste.paste()
         return
     }
-    val windows = UIApplication.sharedApplication.connectedScenes
-        .filterIsInstance<UIWindowScene>()
-        .flatMap { it.windows.filterIsInstance<UIWindow>() }
-    val responder = windows.firstNotNullOfOrNull { findFirstResponder(it) } as? UIKeyInputProtocol ?: return
+    val responder = currentFirstResponder() as? UIKeyInputProtocol ?: return
     responder.insertText(text)
 }
+
+/**
+ * 画像を貼った後、キーボードの入力を始め直す。
+ *
+ * 画像を貼っても本文は変わらないので、Compose はキーボードに何も知らせない。そのためか、まれに候補欄が
+ * 「〜からペースト」のまま固まり、日本語の変換ができなくなる。入力ビューのフォーカスを取り直して防ぐ。
+ * `paste:` の途中で外さないよう、次のループで行う。変換中の文字は、
+ * フォーカスを外すとキーボードが確定する(こちらで unmarkText すると二重に入る)。
+ */
+internal fun restartKeyboardInput() {
+    dispatch_async(dispatch_get_main_queue()) {
+        val responder = currentFirstResponder() ?: return@dispatch_async
+        if (responder !is UITextInputProtocol) return@dispatch_async
+        responder.resignFirstResponder()
+        responder.becomeFirstResponder()
+    }
+}
+
+private fun currentFirstResponder(): UIView? =
+    UIApplication.sharedApplication.connectedScenes
+        .filterIsInstance<UIWindowScene>()
+        .flatMap { it.windows.filterIsInstance<UIWindow>() }
+        .firstNotNullOfOrNull { findFirstResponder(it) }
 
 private fun findFirstResponder(view: UIView): UIView? {
     if (view.isFirstResponder()) return view

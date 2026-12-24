@@ -89,6 +89,7 @@ actual fun rememberClipboardImageReader(
         {
             val image = UIPasteboard.generalPasteboard.image
             currentOnResult.value(image?.let(::createOptimizedImageData))
+            restartKeyboardInput()
         }
     }
 }
