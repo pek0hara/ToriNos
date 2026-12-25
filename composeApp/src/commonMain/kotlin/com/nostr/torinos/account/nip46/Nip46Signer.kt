@@ -107,30 +107,46 @@ internal class Nip46AccountSigner(
     ).also { it.start() }
 
     /** 要求に使う接続を取る。古いとした接続は、済んでいない要求がなければここで作り直す。 */
-    private fun acquireClient(): Nip46Client = clientLock.withLock {
-        if (stale && inFlight == 0) replaceClientLocked("stale")
-        inFlight++
-        client
+    private fun acquireClient(): Nip46Client {
+        var replaced: Nip46Client? = null
+        val acquired = clientLock.withLock {
+            if (stale && inFlight == 0) replaced = replaceClientLocked("stale")
+            inFlight++
+            client
+        }
+        replaced?.close()
+        return acquired
     }
 
     /**
      * [used] での要求が済んだ。[timedOut] なら、その接続を古いとする。
      * もう作り直した後の接続なら何もせず、false を返す（新しい接続を古い扱いにしない）。
      */
-    private fun releaseClient(used: Nip46Client, timedOut: Boolean): Boolean = clientLock.withLock {
-        if (used !== client) return@withLock false
-        inFlight--
-        if (timedOut) stale = true
-        if (stale && inFlight == 0) replaceClientLocked("stale")
-        true
+    private fun releaseClient(used: Nip46Client, timedOut: Boolean): Boolean {
+        var replaced: Nip46Client? = null
+        val current = clientLock.withLock {
+            if (used !== client) return@withLock false
+            inFlight--
+            if (timedOut) stale = true
+            if (stale && inFlight == 0) replaced = replaceClientLocked("stale")
+            true
+        }
+        replaced?.close()
+        return current
     }
 
-    private fun replaceClientLocked(reason: String) {
+    /**
+     * 接続を新しいものに差し替え、古い接続を返す。古い接続は [clientLock] を放してから閉じること。
+     * 閉じると待っていた要求が同じスレッドでその場で動き出し（Main.immediate など）、[releaseClient] でロックを取りに来る。
+     * ロックを持ったまま閉じると、iOS（NSLock は二重に取れない）ではそこで固まる。
+     */
+    private fun replaceClientLocked(reason: String): Nip46Client {
         signerTraceLog { "nip46 rebuild connection ($reason)" }
-        client.close()
+        val old = client
         client = newClient()
         inFlight = 0
         stale = false
+        return old
     }
 
     private suspend fun call(method: String, params: List<String>): String {
@@ -174,7 +190,7 @@ internal class Nip46AccountSigner(
 
     /** 接続を作り直し、応答があるかを確かめる。 */
     override suspend fun reconnect() {
-        clientLock.withLock { replaceClientLocked("reconnect") }
+        clientLock.withLock { replaceClientLocked("reconnect") }.close()
         call("ping", emptyList())
         _attention.value = null
     }
@@ -183,12 +199,12 @@ internal class Nip46AccountSigner(
     override fun onAppForeground() {
         clientLock.withLock {
             stale = true
-            if (inFlight == 0) replaceClientLocked("foreground")
-        }
+            if (inFlight == 0) replaceClientLocked("foreground") else null
+        }?.close()
     }
 
     override fun close() {
-        clientLock.withLock { client.close() }
+        clientLock.withLock { client }.close()
         if (ownsScope) scope.cancel()
     }
 }

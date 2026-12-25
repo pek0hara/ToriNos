@@ -18,6 +18,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -373,5 +378,31 @@ class Nip46Test {
         assertTrue(spare.requests.isEmpty())
         assertNull(signer.attention.value)
         assertEquals(0L, signer.attentionRequests.value)
+    }
+
+    @Test
+    fun reconnectDoesNotDeadlockWhenTheCutOffRequestResumesOnTheSameThread() = runTest {
+        // 画面のスコープ（Main.immediate）で待っている要求は、接続を閉じるとその場（同じスレッド）で動き出し、
+        // 済んだことを知らせに来る。再接続がロックを持ったまま閉じると、そこで自分を待って固まる（実機で強制終了された）。
+        val inline = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val old = FakeRemote(respond = { _, _ -> emptyList() })
+            val fresh = FakeRemote()
+            val signer = signer(listOf(old, fresh), inline)
+            val cutOff = inline.async { runCatching { signer.encryptToSelf("text") } }
+            assertEquals(1, old.ids.size)
+
+            val reconnecting = CoroutineScope(Dispatchers.Default).async { runCatching { signer.reconnect() } }
+            val finished = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { reconnecting.await() } }
+
+            assertTrue(finished != null, "reconnect did not finish (deadlock)")
+            assertTrue(finished.isSuccess, "reconnect failed: ${finished.exceptionOrNull()}")
+            assertIs<SignerException>(cutOff.await().exceptionOrNull())
+            assertTrue(old.closed)
+            assertEquals(listOf("ping"), fresh.requests.map { it.first })
+            assertNull(signer.attention.value)
+        } finally {
+            inline.cancel()
+        }
     }
 }
