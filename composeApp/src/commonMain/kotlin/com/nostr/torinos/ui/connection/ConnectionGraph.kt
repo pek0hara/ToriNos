@@ -1,6 +1,6 @@
 package com.nostr.torinos.ui.connection
 
-import kotlin.math.ln
+import com.nostr.torinos.interaction.DirectedPair
 
 /** 1人から伸ばす人数（docs/connection-map-design.md C2）。 */
 internal const val CONNECTIONS_PER_PERSON = 5
@@ -8,8 +8,14 @@ internal const val CONNECTIONS_PER_PERSON = 5
 /** 図に出す人数の上限（C5）。 */
 internal const val MAX_CONNECTION_NODES = 50
 
-/** [from]が広げたときに[to]へ伸ばした糸。[weight]はやりとりの件数。 */
-internal data class ConnectionEdge(val from: String, val to: String, val weight: Int) {
+/** 知人どうしを線で結ぶ件数（直近30日の、両方向の合計。C23）。 */
+internal const val MIN_LINK_INTERACTIONS = 10
+
+/**
+ * [from]が広げたときに[to]へ伸ばした糸。[weight]はやりとりの件数。
+ * [link]は、誰も広げなくても出す知人どうしの線（C23）。どちらかをたたんでも消さない。
+ */
+internal data class ConnectionEdge(val from: String, val to: String, val weight: Int, val link: Boolean = false) {
     fun connects(a: String, b: String): Boolean = (from == a && to == b) || (from == b && to == a)
 }
 
@@ -62,11 +68,26 @@ internal data class ConnectionGraph(
         return ExpandResult(copy(nodes = nextNodes, edges = nextEdges, expanded = expanded + pubkey), added, limitReached)
     }
 
+    /** 図にいる人どうしのうち、[counts]の両方向の合計が[minimum]件以上の組を線で結ぶ（C23）。人は増やさない。 */
+    fun linkPeople(counts: Map<DirectedPair, Int>, minimum: Int = MIN_LINK_INTERACTIONS): ConnectionGraph {
+        val next = edges.toMutableList()
+        nodes.forEachIndexed { i, a ->
+            nodes.drop(i + 1).forEach { b ->
+                val total = (counts[DirectedPair(a, b)] ?: 0) + (counts[DirectedPair(b, a)] ?: 0)
+                if (total < minimum) return@forEach
+                val existing = next.indexOfFirst { it.connects(a, b) }
+                if (existing < 0) next += ConnectionEdge(a, b, total, link = true)
+                else next[existing] = next[existing].copy(link = true)
+            }
+        }
+        return copy(edges = next)
+    }
+
     /**
      * [pubkey]が伸ばした糸を外し、[root]からたどれなくなった人を消す（C6）。
      * ほかの人の糸でつながっている人は残す。
      */
-    fun collapse(pubkey: String): ConnectionGraph = pruned(edges.filterNot { it.from == pubkey }, expanded - pubkey, pinned)
+    fun collapse(pubkey: String): ConnectionGraph = pruned(edges.filterNot { it.from == pubkey && !it.link }, expanded - pubkey, pinned)
 
     /**
      * 検索から人を足す（C15）。線は引かずに置く（つながりはその人を広げて決まる）。
@@ -127,7 +148,3 @@ private fun topConnections(
     .filter { (other, _) -> other != pubkey && other !in muted }
     .take(count)
     .toList()
-
-/** 糸の太さ（dp）。件数の対数で 1〜6（C12）。1件で1dp、10件で約2.8dp、50件で約4.1dp、150件で約5dp。 */
-internal fun connectionEdgeWidthDp(weight: Int): Float =
-    (1f + ln(weight.coerceAtLeast(1).toFloat()) * 0.8f).coerceIn(1f, 6f)

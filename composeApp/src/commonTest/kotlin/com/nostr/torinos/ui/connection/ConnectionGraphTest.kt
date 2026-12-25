@@ -89,13 +89,6 @@ class ConnectionGraphTest {
     }
 
     @Test
-    fun edgeWidthGrowsWithWeightWithinBounds() {
-        assertEquals(1f, connectionEdgeWidthDp(1))
-        assertTrue(connectionEdgeWidthDp(10) > connectionEdgeWidthDp(2))
-        assertEquals(6f, connectionEdgeWidthDp(10_000))
-    }
-
-    @Test
     fun addedPersonStartsWithoutLines() {
         val graph = ConnectionGraph.start(me).expand(me, ranked("a")).graph
         val added = graph.addPerson("z")!!
@@ -145,5 +138,14 @@ class ConnectionGraphTest {
         val smaller = ConnectionGraph.start(me).expand(me, listOf("a" to 9)).graph
             .expand("a", listOf(me to 7)).graph
         assertEquals(9, smaller.edges.single { it.connects(me, "a") }.weight)
+    }
+
+    @Test
+    fun linksBetweenPeopleStayWhenOneOfThemIsCollapsed() {
+        val linked = ConnectionGraph.start("me").expand("me", listOf("a" to 3, "b" to 2)).graph
+            .linkPeople(mapOf(com.nostr.torinos.interaction.DirectedPair("a", "b") to 10))
+        val collapsed = linked.expand("a", listOf("b" to 20, "x" to 5)).graph.collapse("a")
+        assertEquals(listOf("me", "a", "b"), collapsed.nodes)
+        assertEquals(1, collapsed.edges.count { it.connects("a", "b") })
     }
 }

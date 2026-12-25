@@ -194,6 +194,8 @@ import kotlin.time.Clock
 )
 /** 当時のタイムライン（docs/timeline-at-post-design.md）。 */
 @Serializable data class TimelineAtRoute(val eventId: String, val createdAt: Long)
+/** つながりマップ（docs/connection-map-design.md C14）。[root]を中心にする。 */
+@Serializable data class ConnectionMapRoute(val root: String)
 @Serializable data class ThreadRoute(
     val eventId: String,
     val initialTab: String = "auto",
@@ -416,6 +418,15 @@ internal fun AppSessionCoordinator(
         fun openProfileDrawer(pubkey: String) {
             drawerCoordinator.openProfile(pubkey)
         }
+
+
+
+
+
+
+
+
+
 
         // 作者の記事一覧がすでにスタックにあれば、積み増さずにそこへ戻る。
         fun openUserArticles(pubkey: String) {
@@ -1122,6 +1133,11 @@ internal fun AppSessionCoordinator(
                                         closeProfileDrawerAndThen { openSettings() }
                                     },
                                     onUserClick = ::openProfileDrawer,
+                                    onOpenConnectionMap = {
+                                        closeProfileDrawerAndThen {
+                                            nav.navigate(ConnectionMapRoute(drawerDestination.pubkey)) { launchSingleTop = true }
+                                        }
+                                    },
                                     onReply = { event, preview ->
                                         closeProfileDrawerAndThen {
                                             openReplyComposer(event, preview, NoteContext.Timeline)
@@ -1139,6 +1155,11 @@ internal fun AppSessionCoordinator(
                                 UserProfileScreen(
                                     pubkey = drawerDestination.pubkey,
                                     onBack = drawerCoordinator::navigateBackOrCloseProfile,
+                                    onOpenConnectionMap = { root ->
+                                        closeProfileDrawerAndThen {
+                                            nav.navigate(ConnectionMapRoute(root)) { launchSingleTop = true }
+                                        }
+                                    },
                                     isOwnProfile = false,
                                     ownPubkey = ownPubkey,
                                     onOpenFollowing = {
@@ -2116,6 +2137,15 @@ internal fun AppSessionCoordinator(
                             ownPubkey = ownPubkey,
                         )
                     }
+                    composable<ConnectionMapRoute> { backStack ->
+                        val route = backStack.toRoute<ConnectionMapRoute>()
+                        com.nostr.torinos.ui.connection.ConnectionMapScreen(
+                            root = route.root,
+                            onBack = dropUnlessResumed { nav.popBackStack() },
+                            onUserClick = ::openProfileDrawer,
+                            onOpenThread = { eventId -> nav.navigate(ThreadRoute(eventId)) },
+                        )
+                    }
                     composable<TimelineAtRoute> { backStack ->
                         val route = backStack.toRoute<TimelineAtRoute>()
                         com.nostr.torinos.ui.feed.TimelineAtScreen(
@@ -2170,6 +2200,7 @@ internal fun AppSessionCoordinator(
                             onOpenAccountSwitcher = { showAccountSwitcher = true },
                             onOpenStatus = { nav.navigate(StatusPageRoute) { launchSingleTop = true } },
                             onOpenSettings = { openSettings() },
+                            onOpenConnectionMap = { nav.navigate(ConnectionMapRoute(pubkey)) { launchSingleTop = true } },
                             onUserClick = { pk ->
                                 openProfileDrawer(pk)
                             },
@@ -2270,6 +2301,7 @@ internal fun AppSessionCoordinator(
                         UserProfileScreen(
                             pubkey = route.pubkey,
                             onBack = dropUnlessResumed { nav.popBackStack() },
+                            onOpenConnectionMap = { root -> nav.navigate(ConnectionMapRoute(root)) { launchSingleTop = true } },
                             isOwnProfile = isOwnRouteProfile,
                             ownPubkey = ownPubkey,
                             onOpenFollowing = {

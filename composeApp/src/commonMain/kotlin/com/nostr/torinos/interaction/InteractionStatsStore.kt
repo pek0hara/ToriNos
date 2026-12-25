@@ -37,6 +37,8 @@ data class InteractionSummary(
     val byPerson: Map<String, InteractionStats>,
     val fetchedAtMillis: Long,
     val complete: Boolean,
+    /** 取る件数の上限に達していて、それより古いやりとりが抜けているか（つながりマップ用）。 */
+    val truncated: Boolean = false,
 ) {
     val ranked: List<Pair<String, InteractionStats>> by lazy { rankInteractions(byPerson) }
 
@@ -50,6 +52,7 @@ internal data class InteractionFetchResult(
     val complete: Boolean,
     /** ログ用。リレーごとの結果と件数。 */
     val relaySummary: String = "",
+    val truncated: Boolean = false,
 )
 
 /** やりとりを取る先。届いたイベントは[onEvent]で1件ずつ渡す。 */
@@ -61,6 +64,10 @@ internal interface InteractionSource {
 
     /** [subject]と[other]の間でやりとりしたかもしれないイベント（互いに`p`タグで指したもの）を取る。 */
     suspend fun fetchBetween(subject: String, other: String, since: Long): InteractionFetchResult =
+        InteractionFetchResult(emptyList(), complete = true)
+
+    /** [people]の間のやりとりかもしれないイベント（互いに`p`タグで指したもの）を、1回の問い合わせで取る。 */
+    suspend fun fetchAmong(people: List<String>, since: Long): InteractionFetchResult =
         InteractionFetchResult(emptyList(), complete = true)
 
     /** [ids]のイベントを取る。取れなかったものは含めない。 */
@@ -81,8 +88,16 @@ internal class InteractionStatsStore(
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val maxStoredSubjects: Int = MAX_STORED_SUBJECTS,
     private val partialIntervalMillis: Long = PARTIAL_INTERVAL_MS,
+    /** 端末に保存するキーの頭。取り方の違う置き場どうしが混ざらないよう分ける。 */
+    private val keyPrefix: String = STATS_KEY_PREFIX,
+    /** そろわなかった取得の結果（2つ目）より、前の結果（1つ目）を残すか。 */
+    private val keepPrevious: (InteractionSummary, InteractionSummary) -> Boolean =
+        { previous, next -> next.totalInteractions < previous.totalInteractions },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val indexKey = "${keyPrefix}_index"
+
+    private fun keyFor(subject: String) = "${keyPrefix}_$subject"
     private val mutex = Mutex()
     private val mutableSummaries = MutableStateFlow<Map<String, InteractionSummary>>(emptyMap())
     private val mutableLoading = MutableStateFlow<Set<String>>(emptySet())
@@ -167,11 +182,12 @@ internal class InteractionStatsStore(
                 byPerson = trimmed(counted),
                 fetchedAtMillis = nowMillis(),
                 complete = result.complete,
+                truncated = result.truncated,
             )
             partialJob?.cancel()
             val previous = mutableSummaries.value[subject]?.takeIf { it.fetchedAtMillis > 0 }
-            if (!result.complete && previous != null && summary.totalInteractions < previous.totalInteractions) {
-                // そろわなかった取得（リレーが答えなかった・時間切れ）で、前に取った結果より少ないなら、
+            if (!result.complete && previous != null && keepPrevious(previous, summary)) {
+                // そろわなかった取得（リレーが答えなかった・時間切れ）で、前に取った結果より少ないなら（[keepPrevious]）、
                 // 無いと決めつけず前の結果を残す。取得の時刻も進めないので、次に開いたときにまた取りに行く。
                 mutableSummaries.update { it + (subject to previous) }
             } else {
@@ -221,7 +237,7 @@ internal class InteractionStatsStore(
 
     private suspend fun orderLocked(): MutableList<String> {
         storedOrder?.let { return it }
-        val saved = readStorage(INDEX_KEY)
+        val saved = readStorage(indexKey)
         val order = saved?.let {
             runCatching { json.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull()
         }.orEmpty().toMutableList()
@@ -240,7 +256,7 @@ internal class InteractionStatsStore(
             order.remove(oldest)
             writeStorage(keyFor(oldest), null)
         }
-        writeStorage(INDEX_KEY, json.encodeToString(ListSerializer(String.serializer()), order))
+        writeStorage(indexKey, json.encodeToString(ListSerializer(String.serializer()), order))
     }
 
     companion object {
@@ -252,10 +268,33 @@ internal class InteractionStatsStore(
         const val MAX_PEOPLE_PER_SUBJECT = 500
         private const val MAX_KNOWN_AUTHORS = 5_000
         private const val PARTIAL_INTERVAL_MS = 200L
-        private const val INDEX_KEY = "interaction_stats_v1_index"
-
-        private fun keyFor(subject: String) = "interaction_stats_v1_$subject"
+        private const val STATS_KEY_PREFIX = "interaction_stats_v1"
+        /** v2 で種類ごとに500件ずつに変えた（v1 は全種類で500件）。 */
+        private const val CONNECTION_KEY_PREFIX = "connection_window_v2"
 
         val shared: InteractionStatsStore by lazy { InteractionStatsStore(NostrInteractionSource()) }
+
+        /**
+         * つながりマップ用（docs/connection-map-design.md C17）。その人が出した分を、種類ごとに直近500件ずつ取って数える。
+         * 「やりとり順」の並び（[shared]）とは取り方が違うので、別に持つ。
+         */
+        val connections: InteractionStatsStore by lazy {
+            InteractionStatsStore(
+                NostrInteractionSource.connectionWindow(),
+                keyPrefix = CONNECTION_KEY_PREFIX,
+                keepPrevious = ::keepPreviousConnectionWindow,
+            )
+        }
     }
+}
+
+/**
+ * つながりマップで、そろわなかった取得の結果[next]より前の結果[previous]を残すか（docs/connection-map-design.md C17）。
+ * 直近の件数で区切るので、新しいやりとりが入ると合計は少し減ることがある。少し減っただけで捨てると古い集計のままに
+ * なるので、前より新しいやりとりが入っていれば、合計が半分を切らない限り新しいほうを使う。
+ */
+internal fun keepPreviousConnectionWindow(previous: InteractionSummary, next: InteractionSummary): Boolean {
+    if (next.totalInteractions >= previous.totalInteractions) return false
+    fun InteractionSummary.newest() = byPerson.values.maxOfOrNull { it.lastAt } ?: 0L
+    return next.newest() <= previous.newest() || next.totalInteractions * 2 < previous.totalInteractions
 }

@@ -14,6 +14,7 @@ internal data class LayoutPoint(val x: Float, val y: Float)
 /**
  * 力学モデルの配置（docs/connection-map-design.md C10）。
  * 点同士は距離の2乗に反比例して反発し、糸はばねとして[springLength]へ引く。中心の人は原点に固定する。
+ * [COLLISION_DISTANCE]より近い2点は、重なった分だけ強く押し返す（線が多く引き合う網の図でも重ならないように）。
  */
 internal class ConnectionLayout(
     val springLength: Float = 110f,
@@ -22,6 +23,8 @@ internal class ConnectionLayout(
     private val gravity: Float = 0.004f,
     private val damping: Float = 0.82f,
     private val maxSpeed: Float = 30f,
+    /** [COLLISION_DISTANCE]より近い2点を押し返す強さ。重なりの深さに比例する（C10）。 */
+    private val collisionStrength: Float = 0.5f,
 ) {
     private val positions = LinkedHashMap<String, LayoutPoint>()
     private val velocities = HashMap<String, LayoutPoint>()
@@ -90,7 +93,9 @@ internal class ConnectionLayout(
                     dx = 1f; dy = 0.5f; d2 = 1.25f
                 }
                 val d = sqrt(d2)
-                val f = repulsion / d2
+                // 近すぎる2点は、反発に加えて重なった分だけ押し返す（アイコンと名前が重ならないように、C10）。
+                val overlap = (COLLISION_DISTANCE - d).coerceAtLeast(0f)
+                val f = repulsion / d2 + collisionStrength * overlap
                 val fx = f * dx / d
                 val fy = f * dy / d
                 force.getValue(keys[i]).let { it[0] += fx; it[1] += fy }
@@ -134,6 +139,8 @@ internal class ConnectionLayout(
     companion object {
         /** これより動きが小さければ落ち着いたとみなし、こまを止める。 */
         const val SETTLED = 0.05f
+        /** 点どうしがこれより近づかないようにする距離（dp、C10）。アイコンと名前が重ならない幅。 */
+        const val COLLISION_DISTANCE = 80f
         private const val ISLAND_DISTANCE = 2.6
         private const val GOLDEN_ANGLE = 2.399963
     }

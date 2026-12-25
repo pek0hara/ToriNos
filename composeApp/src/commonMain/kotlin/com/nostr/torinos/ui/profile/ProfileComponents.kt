@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -918,12 +919,10 @@ internal fun ProfileStatsRow(
     onOpenFollowing: (() -> Unit)? = null,
     onOpenFollowers: (() -> Unit)? = null,
     onOpenRelays: (() -> Unit)? = null,
-    /** 自分とのやりとりの件数（docs/interaction-ranking-design.md 3.2）。null ならまだ数えていない。 */
-    interactionCount: Int? = null,
-    /** 渡したときだけ「やりとり」の枠を出す（他人のプロフィール）。 */
-    onOpenInteractions: (() -> Unit)? = null,
-    /** 渡したときだけ「つながり」の枠を出す（自分のプロフィール、docs/connection-map-design.md C13）。 */
+    /** 渡したときだけ「つながり」の枠を出す（docs/connection-map-design.md C13）。 */
     onOpenConnectionMap: (() -> Unit)? = null,
+    /** 「つながり」の枠に顔を重ねて出す人（やりとりの多い順）。空なら点と糸の絵。 */
+    connectionPreview: List<String> = emptyList(),
 ) {
     Row(modifier = modifier.fillMaxWidth()) {
         UserStatCell(
@@ -952,17 +951,9 @@ internal fun ProfileStatsRow(
                 .weight(1f)
                 .then(if (onOpenRelays != null) Modifier.clickable { onOpenRelays() } else Modifier),
         )
-        if (onOpenInteractions != null) {
-            UserStatCell(
-                label = "やりとり",
-                countText = interactionCount?.toString() ?: "…",
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onOpenInteractions() },
-            )
-        }
         if (onOpenConnectionMap != null) {
             ConnectionMapStatCell(
+                preview = connectionPreview,
                 modifier = Modifier
                     .weight(1f)
                     .clickable(onClickLabel = "つながりマップを開く") { onOpenConnectionMap() },
@@ -971,16 +962,37 @@ internal fun ProfileStatsRow(
     }
 }
 
-/** 「つながり」の枠。数字の代わりに、点を糸でつないだ小さな絵を出す。 */
+/**
+ * 「つながり」の枠。数字の代わりに、やりとりの多い人の顔を重ねて出す（C13）。
+ * 保存済みの集計がなければ、点を糸でつないだ小さな絵。
+ */
 @Composable
-private fun ConnectionMapStatCell(modifier: Modifier = Modifier) {
+private fun ConnectionMapStatCell(preview: List<String>, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.onSurface
+    val profiles = rememberCachedProfiles(preview)
     Column(
         modifier = modifier.padding(top = 12.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        androidx.compose.foundation.Canvas(Modifier.size(width = 28.dp, height = 24.dp)) {
+        if (preview.isNotEmpty()) {
+            // 左の人が上に来るよう、右から重ねる。
+            Box(Modifier.size(width = (24 + 14 * (preview.size - 1)).dp, height = 24.dp)) {
+                preview.asReversed().forEachIndexed { reversedIndex, pubkey ->
+                    val index = preview.size - 1 - reversedIndex
+                    val profile = profiles[pubkey]
+                    AvatarCircle(
+                        pubkey = pubkey,
+                        name = profile?.bestName,
+                        pictureUrl = profile?.picture,
+                        size = 24,
+                        modifier = Modifier
+                            .offset(x = (14 * index).dp)
+                            .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    )
+                }
+            }
+        } else androidx.compose.foundation.Canvas(Modifier.size(width = 28.dp, height = 24.dp)) {
             val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
             val r = size.minDimension * 0.42f
             val outer = listOf(-90f, 30f, 150f).map { deg ->

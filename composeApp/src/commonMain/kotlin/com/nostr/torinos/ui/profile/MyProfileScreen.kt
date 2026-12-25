@@ -1,6 +1,6 @@
 package com.nostr.torinos.ui.profile
 
-import com.nostr.torinos.ui.connection.ConnectionMapScreen
+import com.nostr.torinos.ui.connection.rememberConnectionPreview
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +37,8 @@ fun MyProfileScreen(
     onReply: ((event: NostrEvent, preview: String) -> Unit)? = null,
     onOpenReplies: (eventId: String) -> Unit = {},
     onOpenRelaySettings: () -> Unit = {},
+    /** つながりマップを開く（中央の画面、docs/connection-map-design.md C14）。 */
+    onOpenConnectionMap: () -> Unit = {},
     longBackgroundResetRequest: Int = 0,
     viewModel: MyProfileViewModel = accountSessionViewModel(
         key = "my-profile-$ownPubkey",
@@ -82,16 +83,8 @@ fun MyProfileScreen(
         }
     }
 
-    // つながりマップ（docs/connection-map-design.md）。プロフィールの上に重ねずに置き換えて出す。
-    var connectionMapOpen by rememberSaveable { mutableStateOf(false) }
-    if (connectionMapOpen) {
-        ConnectionMapScreen(
-            root = ownPubkey,
-            onBack = { connectionMapOpen = false },
-            onUserClick = onUserClick,
-        )
-        return
-    }
+    // 「つながり」の枠に出す、やりとりの多い3人（docs/connection-map-design.md C13）。
+    val connectionPreview = rememberConnectionPreview(ownPubkey)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -185,7 +178,8 @@ fun MyProfileScreen(
                     onOpenFollowing = onOpenFollowing,
                     onOpenFollowers = onOpenFollowers,
                     onOpenRelays = { showRelayList = true },
-                    onOpenConnectionMap = { connectionMapOpen = true },
+                    onOpenConnectionMap = onOpenConnectionMap,
+                    connectionPreview = connectionPreview,
                 )
                 HorizontalDivider()
                 PinnedNotesHeaderSection(

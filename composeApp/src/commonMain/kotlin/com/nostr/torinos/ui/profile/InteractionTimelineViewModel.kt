@@ -4,16 +4,11 @@ import com.nostr.torinos.interaction.InteractionItem
 import com.nostr.torinos.interaction.InteractionSource
 import com.nostr.torinos.interaction.InteractionStatsStore
 import com.nostr.torinos.interaction.NostrInteractionSource
-import com.nostr.torinos.interaction.interactionTargetsToResolve
-import com.nostr.torinos.interaction.interactionsBetween
-import com.nostr.torinos.journal.activityTargetId
+import com.nostr.torinos.interaction.loadPairInteractions
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
-import com.nostr.torinos.model.quotedEventIds
-import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
-import com.nostr.torinos.network.isFullEventId
 import com.nostr.torinos.ui.SafeViewModel
 import com.nostr.torinos.util.interactionTraceLog
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,19 +58,12 @@ class InteractionTimelineViewModel internal constructor(
     private suspend fun load() {
         val since = Clock.System.now().epochSeconds - InteractionStatsStore.LOOKBACK_SECONDS
         try {
-            val events = source.fetchBetween(subject, other, since).events
-            // 返信先・引用先・反応の対象。表示に使い、作者で2人の間のやりとりかを確かめる。
-            val referenceIds = events.flatMapTo(mutableSetOf()) { it.referencedIds() } +
-                interactionTargetsToResolve(events, subject)
-            val known = events.associateBy { it.id }
-            val fetched = (referenceIds - known.keys).takeIf { it.isNotEmpty() }
-                ?.let { ids -> runCatching { source.fetchEvents(ids) }.getOrDefault(emptyList()) }
-                .orEmpty()
-            val referenced = known + fetched.associateBy { it.id }
-            val items = interactionsBetween(events, subject, other, referenced.mapValues { it.value.pubkey })
+            val loaded = source.loadPairInteractions(subject, other, since)
+            val items = loaded.items
+            val referenced = loaded.referenced
             interactionTraceLog {
-                "pair subject=${subject.take(8)} other=${other.take(8)} events=${events.size} " +
-                    "refsAsked=${referenceIds.size} refsFetched=${fetched.size} items=${items.size}"
+                "pair subject=${subject.take(8)} other=${other.take(8)} " +
+                    "refs=${referenced.size} items=${items.size} answered=${loaded.answered}"
             }
             _state.update { it.copy(isLoading = false, items = items, referencedEvents = referenced) }
             watchProfiles(referenced.values.mapTo(mutableSetOf()) { it.pubkey })
@@ -96,12 +84,6 @@ class InteractionTimelineViewModel internal constructor(
             _state.update { it.copy(profiles = it.profiles + ProfileRepository.getCached(added).filterValuesNotNull()) }
         }
     }
-
-    private fun NostrEvent.referencedIds(): Set<String> = buildSet {
-        replyTargetId()?.let(::add)
-        addAll(quotedEventIds(this@referencedIds))
-        if (kind in listOf(6, 16, 7)) activityTargetId()?.let(::add)
-    }.filterTo(mutableSetOf(), ::isFullEventId)
 
     private companion object {
         const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L

@@ -47,6 +47,7 @@ class InteractionStatsStoreTest {
         storage: MutableMap<String, String>,
         clock: Clock,
         maxStored: Int = 50,
+        keyPrefix: String = "interaction_stats_v1",
     ) = InteractionStatsStore(
         source = source,
         scope = backgroundScope,
@@ -54,7 +55,24 @@ class InteractionStatsStoreTest {
         writeStorage = { key, value -> if (value == null) storage.remove(key) else storage[key] = value },
         nowMillis = { clock.now },
         maxStoredSubjects = maxStored,
+        keyPrefix = keyPrefix,
     )
+
+    @Test
+    fun anotherKeyPrefixKeepsTheStoresApart() = runTest {
+        val storage = mutableMapOf<String, String>()
+        val clock = Clock()
+        val connections = store(FakeSource(listOf(like(11, me, bob))), storage, clock, keyPrefix = "connection_window_v1")
+        connections.request(me)
+        runCurrent()
+        assertTrue(storage.keys.isNotEmpty())
+        assertTrue(storage.keys.all { it.startsWith("connection_window_v1_") }, storage.keys.toString())
+
+        val stats = store(FakeSource(), storage, clock)
+        stats.loadSaved(me)
+        runCurrent()
+        assertTrue(me !in stats.summaries.value)
+    }
 
     @Test
     fun fetchesOnceAndReusesAFreshResult() = runTest {

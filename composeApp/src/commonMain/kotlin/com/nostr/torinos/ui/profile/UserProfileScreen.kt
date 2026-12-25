@@ -1,7 +1,6 @@
 package com.nostr.torinos.ui.profile
 
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.nostr.torinos.interaction.InteractionStatsStore
+import com.nostr.torinos.ui.connection.rememberConnectionPreview
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -46,6 +45,8 @@ fun UserProfileScreen(
     onOpenStatusList: (() -> Unit)? = null,
     onOpenBookmarks: (() -> Unit)? = null,
     onOpenRelaySettings: () -> Unit = {},
+    /** その人を中心にしたつながりマップを開く（docs/connection-map-design.md C13）。 */
+    onOpenConnectionMap: ((String) -> Unit)? = null,
     longBackgroundResetRequest: Int = 0,
 ) {
     val ownerKey = ownPubkey ?: "anonymous"
@@ -134,26 +135,9 @@ fun UserProfileScreen(
         )
     }
 
-    // 自分とのやりとり（docs/interaction-ranking-design.md 3.2）。件数はフォロー一覧と同じ自分の集計から引くので、
-    // 数字を出すための取得はしない（古ければ置き場が裏で取り直す）。
-    val interactionStore = InteractionStatsStore.shared
-    val interactionSummary by remember(ownPubkey) {
-        ownPubkey?.let(interactionStore::observe) ?: kotlinx.coroutines.flow.flowOf(null)
-    }.collectAsState(initial = null)
-    LaunchedEffect(ownPubkey) { ownPubkey?.let(interactionStore::request) }
-    val showsInteractions = ownPubkey != null && !isOwnProfile && pubkey != ownPubkey
-    var interactionsOpen by rememberSaveable(pubkey) { mutableStateOf(false) }
-    if (showsInteractions && interactionsOpen && ownPubkey != null) {
-        InteractionTimelineScreen(
-            subject = ownPubkey,
-            other = pubkey,
-            accountPubkey = ownPubkey,
-            onBack = { interactionsOpen = false },
-            onUserClick = onUserClick,
-            onOpenThread = onOpenReplies,
-        )
-        return
-    }
+    // 「つながり」の枠。その人とやりとりの多い3人の顔を出し、押すとその人を中心にしたマップを開く
+    // （docs/connection-map-design.md C13）。2人のやりとりの投稿一覧は、マップのカードの「あなたとのやりとり」から開く。
+    val connectionPreview = rememberConnectionPreview(pubkey)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -215,13 +199,8 @@ fun UserProfileScreen(
                     onOpenFollowing = onOpenFollowing,
                     onOpenFollowers = onOpenFollowers,
                     onOpenRelays = { showRelayList = true },
-                    interactionCount = interactionSummary?.takeIf { it.fetchedAtMillis > 0 }
-                        ?.let { it.byPerson[pubkey]?.total ?: 0 },
-                    onOpenInteractions = if (showsInteractions) {
-                        { interactionsOpen = true }
-                    } else {
-                        null
-                    },
+                    onOpenConnectionMap = onOpenConnectionMap?.let { open -> { open(pubkey) } },
+                    connectionPreview = connectionPreview,
                 )
                 HorizontalDivider()
                 PinnedNotesHeaderSection(
