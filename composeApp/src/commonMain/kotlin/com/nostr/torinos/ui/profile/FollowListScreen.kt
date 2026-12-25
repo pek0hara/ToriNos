@@ -158,15 +158,16 @@ fun FollowListScreen(
                     }
 
                     val isSearching = query.isNotBlank()
-                    // やりとりの箱の幅は、検索で絞っても変わらないよう、一覧全体のいちばん多い件数に合わせる。
-                    val interactionDigits = interactionCountDigits(state.entries.mapNotNull { it.interactions?.total })
                     if (!isSearching && state.isCountingInteractions) {
                         item(key = "interactions-counting", contentType = "section") {
                             SectionLabel("やりとりを集計中…")
                         }
                     } else if (!isSearching && filteredEntries.firstOrNull()?.interactions != null) {
                         item(key = "interactions-header", contentType = "section") {
-                            SectionLabel("最近30日のやりとり")
+                            SectionLabel(
+                                text = "最近30日のやりとりが多い順",
+                                description = "お互いの返信やいいねなどの合計",
+                            )
                         }
                     }
 
@@ -175,7 +176,6 @@ fun FollowListScreen(
                             pubkey = entry.pubkey,
                             profile = entry.profile,
                             interactions = entry.interactions,
-                            interactionDigits = interactionDigits,
                             onOpenInteractions = { interactionsWith = entry.pubkey },
                             onClick = { onUserClick(entry.pubkey) },
                         )
@@ -197,13 +197,24 @@ fun FollowListScreen(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun SectionLabel(text: String, description: String? = null) {
+    Column(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-    )
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (description != null) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 private fun List<FollowListEntry>.filterByQuery(query: String): List<FollowListEntry> {
@@ -229,7 +240,6 @@ private fun UserRow(
     pubkey: String,
     profile: NostrProfile?,
     interactions: InteractionStats?,
-    interactionDigits: Int,
     onOpenInteractions: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -279,7 +289,6 @@ private fun UserRow(
         if (interactions != null) {
             InteractionCountLink(
                 stats = interactions,
-                digits = interactionDigits,
                 onClick = onOpenInteractions,
             )
         }

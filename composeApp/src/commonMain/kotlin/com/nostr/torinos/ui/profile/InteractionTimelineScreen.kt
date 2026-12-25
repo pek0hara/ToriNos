@@ -74,10 +74,16 @@ internal fun InteractionTimelineScreen(
             AppTopBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // 名前が2つ入ることがあり、標準の大きさでは「のやりとり」が切れやすい。
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         if (!state.isLoading) {
                             Text(
-                                text = "最近30日・${state.items.size}件",
+                                text = "最近30日・お互いに合計${state.items.size}件",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
