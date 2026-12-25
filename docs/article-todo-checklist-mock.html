@@ -1,0 +1,214 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<title>記事のチェックリスト（Todo）要件と画面イメージ</title>
+<style>
+:root{--p:#2292FF;--pc:#D6EAFF;--on:#1D2024;--sv:#F2F4F7;--osv:#5F6670;--line:#E1E4E8}
+*{box-sizing:border-box}body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--on);margin:0;background:#fafbfc;line-height:1.6}
+main{max-width:1180px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px;border-left:4px solid var(--p);padding-left:10px}
+.sub{color:var(--osv);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--sv);white-space:nowrap}
+td.id{font-family:ui-monospace,monospace;white-space:nowrap;color:var(--osv)}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+.shot{width:320px}.cap{font-size:13px;margin-top:8px}.cap b{display:block;font-size:14px}
+.phone{width:320px;height:620px;border:10px solid #1d2024;border-radius:36px;background:#fff;overflow:hidden;position:relative;font-size:14px}
+.status{height:24px;font-size:11px;padding:4px 18px;display:flex;justify-content:space-between}
+.bar{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line);font-weight:600}
+.bar .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ic{width:24px;text-align:center;color:var(--osv);font-weight:400}
+.body{padding:14px 18px}
+.saving{font-size:11px;color:var(--osv);font-weight:400}
+.task{display:flex;gap:10px;align-items:flex-start;padding:5px 0}
+.cb{flex:none;width:20px;height:20px;border:2px solid var(--osv);border-radius:4px;margin-top:2px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px}
+.cb.on{background:var(--p);border-color:var(--p)}
+.cb.dis{border-color:#bfc4ca}.cb.dis.on{background:#bfc4ca;border-color:#bfc4ca}
+.done{color:var(--osv);text-decoration:line-through}
+.indent{margin-left:24px}
+h3{font-size:15px;margin:14px 0 4px}
+.author{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--osv);margin:4px 0 10px}
+.av{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#9cc9ff,#2292FF)}
+.chip{display:inline-flex;white-space:nowrap;align-items:center;gap:4px;font-size:12px;border-radius:10px;padding:1px 8px;background:var(--sv);color:var(--osv)}
+.chip.all{background:var(--pc);color:#003A80;font-weight:600}
+.card{border-bottom:1px solid var(--line);padding:12px 16px}
+.card .ttl{font-weight:700}.card .sm{font-size:12px;color:var(--osv)}
+.meta{display:flex;gap:6px;white-space:nowrap;align-items:center;margin-top:6px;font-size:12px;color:var(--osv)}
+.seg{display:flex;margin:8px 16px;border:1px solid var(--line);border-radius:18px;overflow:hidden;font-size:12px}
+.seg div{flex:1;text-align:center;padding:5px}.seg .sel{background:var(--pc);color:#003A80;font-weight:600}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs div{flex:1;text-align:center;padding:9px;font-size:13px;color:var(--osv)}
+.tabs .sel{color:var(--p);border-bottom:2px solid var(--p);font-weight:600}
+.tb{display:flex;gap:4px;background:#E9ECF0;padding:4px 8px;border-radius:4px 4px 0 0;margin:0 14px;font-size:15px}
+.tb span{width:34px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:6px}
+.tb .new{background:var(--pc);outline:2px solid var(--p)}
+.field{margin:0 14px;border:1px solid var(--line);border-top:none;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre;line-height:1.7;height:250px}
+.caret{border-left:2px solid var(--p)}
+.label{margin:10px 14px 4px;font-size:12px;color:var(--osv)}
+.input{margin:0 14px;border:1px solid var(--line);border-radius:4px;padding:8px;font-size:13px}
+.snack{position:absolute;left:12px;right:12px;bottom:18px;background:#2f3338;color:#fff;border-radius:6px;padding:10px 12px;font-size:12.5px;display:flex;gap:10px;align-items:center}
+.snack b{color:#80BFFF;white-space:nowrap}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+.dlg{background:#fff;border-radius:24px;padding:22px;width:270px}.dlg h4{margin:0 0 10px;font-size:17px}.dlg p{font-size:13px;color:var(--osv);margin:0}
+.btns{display:flex;justify-content:flex-end;gap:18px;margin-top:18px;color:var(--p);font-weight:600;font-size:13px}
+.tag{display:inline-block;white-space:nowrap;font-size:11px;padding:0 6px;border-radius:4px;background:var(--sv);color:var(--osv);margin-right:4px}
+.unsaved{font-size:11px;color:#B3261E;font-weight:400}
+.dim{opacity:.55}
+.note{font-size:12px;background:#fff8e1;border:1px solid #f0dc9a;border-radius:6px;padding:8px 10px;margin-top:6px}
+</style></head><body><main>
+<h1>記事のチェックリスト（Todo管理）要件と画面イメージ</h1>
+<div class="sub">2026-12-12 ／ 設計書: docs/article-todo-checklist-design.md ／ 画面はイメージで、実際の部品・余白は既存画面に合わせる</div>
+
+<h2>要件</h2>
+<table>
+<tr><th>ID</th><th>要件</th><th>補足</th></tr>
+<tr><td class="id">R1</td><td>記事本文の <code>- [ ] 本文</code> / <code>- [x] 本文</code>（<code>*</code> <code>+</code>、<code>X</code> も可）をチェックボックス付きの行として表示する</td><td>行頭の空白0〜3文字まで。コードブロック内・本文のない <code>- [ ]</code>・番号付きリストは対象外</td></tr>
+<tr><td class="id">R2</td><td>完了した項目は本文を薄くし、取り消し線を付ける</td><td></td></tr>
+<tr><td class="id">R3</td><td>自分の公開記事の詳細画面で、チェックをタップして付け外しできる。他人の記事は表示だけ</td><td>ログイン中・入力凍結でない・削除中でないとき</td></tr>
+<tr><td class="id">R4</td><td>公開記事のチェックは画面にすぐ反映し、最後のタップから1.5秒後か画面を離れたときに、まとめて1つの版として公開する</td><td>タイトル・トピック・公開日時は変えず本文だけ変える。並び順は変わらない</td></tr>
+<tr><td class="id">R5</td><td>保存されていない間は、ヘッダーに「保存中…」を出す</td><td></td></tr>
+<tr><td class="id">R6</td><td>送信の直前に最新版を確認する。他の端末で更新されていれば、チェックだけを最新版へ当て直して公開する</td><td>当て直せないときは公開せず、画面のチェックを元に戻して知らせる</td></tr>
+<tr><td class="id">R7</td><td>最新版を確認できない・送信に失敗したときは公開しない。画面のチェックを「未保存」で残し、再試行できる</td><td>一部のリレーが落ちていても、応答したリレーで判断して進める</td></tr>
+<tr><td class="id">R8</td><td>非公開の Todo は下書きとして持つ。編集画面のプレビューでチェックを付け外しでき、通常の自動保存（自分宛て暗号化）で保存する</td><td>まとめ記事の「カードで並べる」では表示だけ</td></tr>
+<tr><td class="id">R9</td><td>チェックリストを含む下書きを一覧から開くと、狭い画面ではプレビュータブを先に表示する</td><td></td></tr>
+<tr><td class="id">R10</td><td>記事一覧のカードと下書き一覧の行に、進捗 <code>☑ 完了数/総数</code> を出す。全部完了なら強調色</td><td>専用一覧・「Todoだけ」の絞り込みは作らない</td></tr>
+<tr><td class="id">R11</td><td>編集画面のツールバーに「チェックリスト」ボタンを追加する。カーソル行の行頭に <code>- [ ] </code> を付ける／外す</td><td></td></tr>
+<tr><td class="id">R12</td><td>チェックリストを含む下書きを新しく公開するときは、誰でも読めるようになる旨の確認を出す</td><td>非公開 Todo の誤公開防止。含まない記事は従来どおり確認なし</td></tr>
+<tr><td class="id">R13</td><td>同じ記事の更新下書きで上書きするとき、チェックが下書き時点に戻る旨を上書き確認に出す</td><td>チェックリストを含む記事のときだけ</td></tr>
+</table>
+
+<h2>画面イメージ</h2>
+<div class="grid">
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">←</span><span class="t">年末の片付け</span><span class="saving">保存中…</span><span class="ic">🗑</span><span class="ic">✎</span></div>
+<div class="body">
+<div style="font-weight:700">年末の片付け</div>
+<div class="author"><div class="av"></div>とりのす · 12/10</div>
+<h3>買い物</h3>
+<div class="task"><div class="cb on">✓</div><span class="done">ゴミ袋 45L</span></div>
+<div class="task"><div class="cb on">✓</div><span class="done">洗剤</span></div>
+<div class="task"><div class="cb"></div><span>電球（<span style="color:var(--p)">型番メモ</span>）</span></div>
+<h3>掃除</h3>
+<div class="task"><div class="cb on">✓</div><span class="done">換気扇</span></div>
+<div class="task"><div class="cb"></div><span>窓</span></div>
+<div class="task indent"><div class="cb"></div><span>網戸も</span></div>
+<div class="task"><div class="cb"></div><span>ベランダ</span></div>
+<p style="font-size:13px;margin:10px 0 6px">終わったら粗大ゴミの予約。</p>
+<span class="chip">#todo</span>
+</div></div>
+<div class="cap"><b>① 自分の公開記事の詳細（R1〜R5）</b>タップするとすぐ反映し、ヘッダーに「保存中…」。1.5秒後にまとめて公開。リンクのタップはリンクを優先。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">←</span><span class="t">リリース作業の進み具合</span></div>
+<div class="body">
+<div style="font-weight:700">リリース作業の進み具合</div>
+<div class="author"><div class="av" style="background:linear-gradient(135deg,#ffd29c,#ff8a22)"></div>だれか · 12/11</div>
+<div class="task"><div class="cb dis on">✓</div><span class="done">翻訳の更新</span></div>
+<div class="task"><div class="cb dis on">✓</div><span class="done">スクリーンショット差し替え</span></div>
+<div class="task"><div class="cb dis"></div><span>審査提出</span></div>
+<div class="task"><div class="cb dis"></div><span>告知</span></div>
+<div style="margin-top:16px;font-size:12px;color:var(--osv)">♡ 12　💬 3</div>
+</div></div>
+<div class="cap"><b>② 他人の記事の詳細（R3）</b>チェックは表示だけで押せない（灰色）。リアクション・コメントは従来どおり。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span><span style="font-size:12px;color:var(--osv);font-weight:400">✎ 下書き</span></div>
+<div class="seg"><div>すべて</div><div class="sel">フォロー</div><div>自分</div></div>
+<div class="card"><div class="author" style="margin:0 0 4px"><div class="av"></div>とりのす</div>
+<div class="ttl">年末の片付け</div><div class="sm">買い物 ゴミ袋 45L 洗剤 電球…</div>
+<div class="meta"><span class="chip">☑ 3/7</span><span class="chip">#todo</span><span style="margin-left:auto">♡ 2</span></div></div>
+<div class="card"><div class="author" style="margin:0 0 4px"><div class="av" style="background:linear-gradient(135deg,#ffd29c,#ff8a22)"></div>だれか</div>
+<div class="ttl">引っ越しチェックリスト</div><div class="sm">役所の手続き 電気・ガス…</div>
+<div class="meta"><span class="chip all">☑ 12/12</span><span style="margin-left:auto">♡ 8 💬 1</span></div></div>
+<div class="card"><div class="author" style="margin:0 0 4px"><div class="av" style="background:linear-gradient(135deg,#c2f0c2,#3aa76d)"></div>ほか</div>
+<div class="ttl">Nostr クライアント比較</div><div class="sm">普通の記事にはバッジが出ない</div>
+<div class="meta"><span class="chip">#nostr</span><span style="margin-left:auto">♡ 30</span></div></div>
+</div>
+<div class="cap"><b>③ 記事一覧（R10）</b>チェックリストを含むカードに進捗。全部完了は強調色。Todo だけの絞り込みは作らない。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">←</span><span class="t">記事下書き</span></div>
+<div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算 歯医者の予約…</div>
+<div class="meta"><span class="tag">通常記事</span><span class="chip">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span></div></div>
+<div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div>
+<div class="meta"><span class="tag">通常記事</span><span class="chip all">☑ 3/3</span><span style="margin-left:auto">昨日</span></div></div>
+<div class="card"><div class="ttl">年末の片付け</div><div class="sm">買い物 ゴミ袋 45L…</div>
+<div class="meta"><span class="tag">通常記事</span><span class="tag">公開済み</span><span class="chip">☑ 3/7</span><span style="margin-left:auto">3日前</span></div></div>
+<div class="card"><div class="ttl">冬のおすすめ記事まとめ</div><div class="sm">5件の投稿をまとめた記事</div>
+<div class="meta"><span class="tag">まとめ</span><span style="margin-left:auto">12/1</span></div></div>
+</div>
+<div class="cap"><b>④ 下書き一覧＝非公開 Todo（R8, R10）</b>公開していない下書きがそのまま非公開の Todo。進捗を出す。タップで⑤へ。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">✕</span><span class="t">記事を編集</span><span class="saving">保存済み</span><span style="color:var(--p);font-size:13px">公開</span></div>
+<div class="tabs"><div>編集</div><div class="sel">プレビュー</div></div>
+<div class="body">
+<div style="font-weight:700">今週やること</div>
+<div class="task" style="margin-top:8px"><div class="cb on">✓</div><span class="done">企画書の見直し</span></div>
+<div class="task"><div class="cb"></div><span>経費精算</span></div>
+<div class="task"><div class="cb"></div><span>歯医者の予約</span></div>
+<div class="task"><div class="cb"></div><span>年賀状</span></div>
+<div class="note">プレビューで押すと本文の <code>[ ]</code>↔<code>[x]</code> が書き換わり、自動保存（自分宛て暗号化）される</div>
+</div></div>
+<div class="cap"><b>⑤ 下書きのプレビュー（R8, R9）</b>チェックリストを含む下書きは、狭い画面ではプレビュータブを先に開く。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">✕</span><span class="t">記事を編集</span><span class="saving">保存中…</span><span style="color:var(--p);font-size:13px">公開</span></div>
+<div class="tabs"><div class="sel">編集</div><div>プレビュー</div></div>
+<div class="label">タイトル</div><div class="input">今週やること</div>
+<div class="label">本文</div>
+<div class="tb"><span>T</span><span><b>B</b></span><span>🔗</span><span>🖼</span><span class="new">☑</span><span style="margin-left:auto">⤢</span></div>
+<div class="field">- [x] 企画書の見直し
+- [ ] 経費精算
+- [ ] 歯医者の予約
+- [ ] <span class="caret"></span>年賀状
+</div>
+</div>
+<div class="cap"><b>⑥ 編集画面のツールバー（R11）</b>新しい「☑」ボタン。カーソル行の行頭に <code>- [ ] </code> を付ける。付いている行では外す。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar dim"><span class="ic">✕</span><span class="t">記事を編集</span><span style="color:var(--p);font-size:13px">公開</span></div>
+<div class="body dim"><div style="font-weight:700">今週やること</div></div>
+<div class="scrim"><div class="dlg"><h4>記事として公開しますか？</h4>
+<p>チェックリストを含む記事を公開します。公開すると誰でも読めるようになります。自分だけの Todo にするなら、下書きのままにしてください。</p>
+<div class="btns"><span>下書きのままにする</span><span>公開</span></div></div></div>
+</div>
+<div class="cap"><b>⑦ 新しく公開するときの確認（R12）</b>チェックリストを含む下書きだけに出す。非公開 Todo の誤公開防止。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">←</span><span class="t">年末の片付け</span><span class="unsaved">未保存</span><span class="ic">🗑</span><span class="ic">✎</span></div>
+<div class="body">
+<div style="font-weight:700">年末の片付け</div>
+<div class="author"><div class="av"></div>とりのす · 12/10</div>
+<h3>買い物</h3>
+<div class="task"><div class="cb on">✓</div><span class="done">ゴミ袋 45L</span></div>
+<div class="task"><div class="cb on">✓</div><span class="done">洗剤</span></div>
+<div class="task"><div class="cb on">✓</div><span class="done">電球</span></div>
+</div>
+<div class="snack"><span style="flex:1">チェックを保存できませんでした</span><b>再試行</b></div>
+</div>
+<div class="cap"><b>⑧ 保存できないとき（R7）</b>最新版を確認できない・送信失敗。チェックは残して「未保存」。知らない新しい版を上書きしないため公開しない。</div></div>
+
+<div class="shot"><div class="phone">
+<div class="status"><span>9:41</span><span>●●● ▮</span></div>
+<div class="bar"><span class="ic">←</span><span class="t">年末の片付け</span><span class="ic">🗑</span><span class="ic">✎</span></div>
+<div class="body">
+<div style="font-weight:700">年末の片付け</div>
+<div class="author"><div class="av"></div>とりのす · 12/10</div>
+<h3>買い物</h3>
+<div class="task"><div class="cb on">✓</div><span class="done">ゴミ袋 45L</span></div>
+<div class="task"><div class="cb"></div><span>洗剤（詰め替え）</span></div>
+<div class="task"><div class="cb"></div><span>電球</span></div>
+</div>
+<div class="snack"><span style="flex:1">記事が別の場所で更新されたため、チェックを反映できませんでした</span><b>読み込む</b></div>
+</div>
+<div class="cap"><b>⑨ 当て直せない競合（R6）</b>他の端末で項目の本文が変わっていた。画面のチェックを元に戻して知らせる。当て直せる場合は何も出さずに公開する。</div></div>
+
+</div>
+</main></body></html>

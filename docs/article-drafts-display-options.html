@@ -1,0 +1,67 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>下書き・非公開記事の見せ方 比較</title><style>
+:root{--p:#2292FF;--pc:#D6EAFF;--on:#1D2024;--sv:#F2F4F7;--osv:#5F6670;--line:#E1E4E8}
+*{box-sizing:border-box}body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--on);margin:0;background:#fafbfc;line-height:1.6}
+main{max-width:1180px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px;border-left:4px solid var(--p);padding-left:10px}
+.sub{color:var(--osv);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--sv);white-space:nowrap}
+td.id{font-family:ui-monospace,monospace;white-space:nowrap;color:var(--osv)}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+.shot{width:320px}.cap{font-size:13px;margin-top:8px}.cap b{display:block;font-size:14px}
+.phone{width:320px;height:620px;border:10px solid #1d2024;border-radius:36px;background:#fff;overflow:hidden;position:relative;font-size:14px}
+.status{height:24px;font-size:11px;padding:4px 18px;display:flex;justify-content:space-between}
+.bar{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line);font-weight:600}
+.bar .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ic{width:24px;text-align:center;color:var(--osv);font-weight:400}
+.body{padding:14px 18px}
+.saving{font-size:11px;color:var(--osv);font-weight:400}
+.task{display:flex;gap:10px;align-items:flex-start;padding:5px 0}
+.cb{flex:none;width:20px;height:20px;border:2px solid var(--osv);border-radius:4px;margin-top:2px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px}
+.cb.on{background:var(--p);border-color:var(--p)}
+.cb.dis{border-color:#bfc4ca}.cb.dis.on{background:#bfc4ca;border-color:#bfc4ca}
+.done{color:var(--osv);text-decoration:line-through}
+.indent{margin-left:24px}
+h3{font-size:15px;margin:14px 0 4px}
+.author{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--osv);margin:4px 0 10px}
+.av{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#9cc9ff,#2292FF)}
+.chip{display:inline-flex;white-space:nowrap;align-items:center;gap:4px;font-size:12px;border-radius:10px;padding:1px 8px;background:var(--sv);color:var(--osv)}
+.chip.all{background:var(--pc);color:#003A80;font-weight:600}
+.card{border-bottom:1px solid var(--line);padding:12px 16px}
+.card .ttl{font-weight:700}.card .sm{font-size:12px;color:var(--osv)}
+.meta{display:flex;gap:6px;white-space:nowrap;align-items:center;margin-top:6px;font-size:12px;color:var(--osv)}
+.seg{display:flex;margin:8px 16px;border:1px solid var(--line);border-radius:18px;overflow:hidden;font-size:12px}
+.seg div{flex:1;text-align:center;padding:5px}.seg .sel{background:var(--pc);color:#003A80;font-weight:600}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs div{flex:1;text-align:center;padding:9px;font-size:13px;color:var(--osv)}
+.tabs .sel{color:var(--p);border-bottom:2px solid var(--p);font-weight:600}
+.tb{display:flex;gap:4px;background:#E9ECF0;padding:4px 8px;border-radius:4px 4px 0 0;margin:0 14px;font-size:15px}
+.tb span{width:34px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:6px}
+.tb .new{background:var(--pc);outline:2px solid var(--p)}
+.field{margin:0 14px;border:1px solid var(--line);border-top:none;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre;line-height:1.7;height:250px}
+.caret{border-left:2px solid var(--p)}
+.label{margin:10px 14px 4px;font-size:12px;color:var(--osv)}
+.input{margin:0 14px;border:1px solid var(--line);border-radius:4px;padding:8px;font-size:13px}
+.snack{position:absolute;left:12px;right:12px;bottom:18px;background:#2f3338;color:#fff;border-radius:6px;padding:10px 12px;font-size:12.5px;display:flex;gap:10px;align-items:center}
+.snack b{color:#80BFFF;white-space:nowrap}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+.dlg{background:#fff;border-radius:24px;padding:22px;width:270px}.dlg h4{margin:0 0 10px;font-size:17px}.dlg p{font-size:13px;color:var(--osv);margin:0}
+.btns{display:flex;justify-content:flex-end;gap:18px;margin-top:18px;color:var(--p);font-weight:600;font-size:13px}
+.tag{display:inline-block;white-space:nowrap;font-size:11px;padding:0 6px;border-radius:4px;background:var(--sv);color:var(--osv);margin-right:4px}
+.unsaved{font-size:11px;color:#B3261E;font-weight:400}
+.dim{opacity:.55}
+.note{font-size:12px;background:#fff8e1;border:1px solid #f0dc9a;border-radius:6px;padding:8px 10px;margin-top:6px}
+</style></head><body><main>
+<h1>下書き・非公開記事の見せ方（比較案）</h1><div class="sub">非公開記事＝下書きの仕組み（NIP-37、自分宛て暗号化）で保存し、「非公開」の印で下書きと区別する</div>
+<h2>案</h2><div class="grid">
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span></div><div class="seg"><div class="">フォロー</div><div class="">すべて</div><div class="sel">自分</div></div><div style="display:flex;gap:6px;margin:0 16px 6px"><span class="chip all" style="padding:3px 10px">すべて</span><span class="chip " style="padding:3px 10px">公開</span><span class="chip " style="padding:3px 10px">非公開</span><span class="chip " style="padding:3px 10px">下書き</span></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算…</div><div class="meta"><span class="tag" style="background:#fdecea;color:#8c1d18">🔒 非公開</span><span class="chip ">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span></div></div><div class="card"><div class="ttl">Nostr の記事の書き方</div><div class="sm">見出しの付け方と…</div><div class="meta"><span class="tag" style="background:#fff4d6;color:#7a5600">✎ 下書き</span><span style="margin-left:auto">昨日</span></div></div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av"></div>とりのす</div><div class="ttl">年末の片付け</div><div class="sm">買い物 ゴミ袋 45L…</div><div class="meta"><span class="tag">公開</span><span class="chip ">☑ 3/7</span><span style="margin-left:auto">12/10</span></div></div><div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div><div class="meta"><span class="tag" style="background:#fdecea;color:#8c1d18">🔒 非公開</span><span class="chip all">☑ 3/3</span><span style="margin-left:auto">12/8</span></div></div><div style="position:absolute;right:16px;bottom:20px;width:52px;height:52px;border-radius:16px;background:var(--pc);display:flex;align-items:center;justify-content:center;font-size:22px;color:#003A80">✎</div></div><div class="cap"><b>A.「自分」に公開・非公開・下書きをまとめる（推奨）</b>「自分」を選ぶと2段目のチップで絞れる。既定は「すべて」で、公開・非公開・下書きを更新順に混ぜ、印で見分ける。ヘッダーの「下書き」ボタンと下書き一覧画面はなくす。新規作成は右下のボタン</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span></div><div class="seg"><div class="">フォロー</div><div class="">すべて</div><div class="">自分</div><div class="sel">非公開</div></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算…</div><div class="meta"><span class="chip ">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span></div></div><div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div><div class="meta"><span class="chip all">☑ 3/3</span><span style="margin-left:auto">12/8</span></div></div><div class="card"><div class="ttl">読みたい本</div><div class="sm">積読の整理</div><div class="meta"><span style="margin-left:auto">11/30</span></div></div><div style="font-size:12px;color:var(--osv);padding:10px 16px">下書きは「自分」の一覧の先頭に表示</div><div style="position:absolute;right:16px;bottom:20px;width:52px;height:52px;border-radius:16px;background:var(--pc);display:flex;align-items:center;justify-content:center;font-size:22px;color:#003A80">✎</div></div><div class="cap"><b>B. 4つ目の区分「非公開」を足す</b>非公開記事へ1タップで行ける。下書きは「自分」の先頭に並べる。区分が4つになり、セグメントが詰まる</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span><span style="font-size:12px;color:var(--osv);font-weight:400">🗂 自分用</span></div><div class="seg"><div class="sel">フォロー</div><div class="">すべて</div><div class="">自分</div></div><div style="padding:4px 16px;font-size:12px;color:var(--osv)">（通常の記事一覧）</div><div style="position:absolute;inset:72px 0 0 0;background:#fff;border-top-left-radius:16px;border-top-right-radius:16px;box-shadow:0 -4px 16px rgba(0,0,0,.15)"><div style="width:36px;height:4px;background:#ccc;border-radius:2px;margin:8px auto"></div><div class="tabs"><div class="sel">非公開</div><div>下書き</div></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算…</div><div class="meta"><span class="chip ">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span></div></div><div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div><div class="meta"><span class="chip all">☑ 3/3</span><span style="margin-left:auto">12/8</span></div></div></div></div><div class="cap"><b>C. 自分用のシートにまとめる</b>ヘッダーの「自分用」から、非公開・下書きをタブで切り替えるシートを開く。今の下書きボタンの置き換えに近い。記事一覧には混ざらない</div></div>
+</div>
+<h2>比べるところ</h2><table>
+<tr><th></th><th>A. 自分に集約</th><th>B. 非公開区分</th><th>C. シート</th></tr>
+<tr><td>Todo を開くまで</td><td>「自分」→（必要なら「非公開」）</td><td>「非公開」1タップ</td><td>「自分用」1タップ</td></tr>
+<tr><td>記事タブとのつながり</td><td>同じ一覧・同じカード</td><td>同じ一覧・同じカード</td><td>別の入れ物</td></tr>
+<tr><td>下書きの居場所</td><td>「自分」の中</td><td>「自分」の先頭</td><td>シートの「下書き」タブ</td></tr>
+<tr><td>今からの変更量</td><td>中（下書き一覧画面をなくし、一覧に合流）</td><td>中</td><td>小（下書き一覧画面を作り替える）</td></tr>
+<tr><td>気になる点</td><td>2段目のチップが増える。並び順は公開記事＝公開日時、非公開・下書き＝更新日時になる</td><td>「自分」と「非公開」の区別が分かりにくい</td><td>記事一覧に出ないという今の不満が残る</td></tr>
+</table></main></body></html>

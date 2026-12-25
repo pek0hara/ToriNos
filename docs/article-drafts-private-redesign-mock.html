@@ -1,0 +1,99 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>下書きを非公開記事として扱う 画面イメージ</title><style>
+:root{--p:#2292FF;--pc:#D6EAFF;--on:#1D2024;--sv:#F2F4F7;--osv:#5F6670;--line:#E1E4E8}
+*{box-sizing:border-box}body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--on);margin:0;background:#fafbfc;line-height:1.6}
+main{max-width:1180px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:40px 0 12px;border-left:4px solid var(--p);padding-left:10px}
+.sub{color:var(--osv);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--sv);white-space:nowrap}
+td.id{font-family:ui-monospace,monospace;white-space:nowrap;color:var(--osv)}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+.shot{width:320px}.cap{font-size:13px;margin-top:8px}.cap b{display:block;font-size:14px}
+.phone{width:320px;height:620px;border:10px solid #1d2024;border-radius:36px;background:#fff;overflow:hidden;position:relative;font-size:14px}
+.status{height:24px;font-size:11px;padding:4px 18px;display:flex;justify-content:space-between}
+.bar{height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line);font-weight:600}
+.bar .t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ic{width:24px;text-align:center;color:var(--osv);font-weight:400}
+.body{padding:14px 18px}
+.saving{font-size:11px;color:var(--osv);font-weight:400}
+.task{display:flex;gap:10px;align-items:flex-start;padding:5px 0}
+.cb{flex:none;width:20px;height:20px;border:2px solid var(--osv);border-radius:4px;margin-top:2px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px}
+.cb.on{background:var(--p);border-color:var(--p)}
+.cb.dis{border-color:#bfc4ca}.cb.dis.on{background:#bfc4ca;border-color:#bfc4ca}
+.done{color:var(--osv);text-decoration:line-through}
+.indent{margin-left:24px}
+h3{font-size:15px;margin:14px 0 4px}
+.author{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--osv);margin:4px 0 10px}
+.av{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#9cc9ff,#2292FF)}
+.chip{display:inline-flex;white-space:nowrap;align-items:center;gap:4px;font-size:12px;border-radius:10px;padding:1px 8px;background:var(--sv);color:var(--osv)}
+.chip.all{background:var(--pc);color:#003A80;font-weight:600}
+.card{border-bottom:1px solid var(--line);padding:12px 16px}
+.card .ttl{font-weight:700}.card .sm{font-size:12px;color:var(--osv)}
+.meta{display:flex;gap:6px;white-space:nowrap;align-items:center;margin-top:6px;font-size:12px;color:var(--osv)}
+.seg{display:flex;margin:8px 16px;border:1px solid var(--line);border-radius:18px;overflow:hidden;font-size:12px}
+.seg div{flex:1;text-align:center;padding:5px}.seg .sel{background:var(--pc);color:#003A80;font-weight:600}
+.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs div{flex:1;text-align:center;padding:9px;font-size:13px;color:var(--osv)}
+.tabs .sel{color:var(--p);border-bottom:2px solid var(--p);font-weight:600}
+.tb{display:flex;gap:4px;background:#E9ECF0;padding:4px 8px;border-radius:4px 4px 0 0;margin:0 14px;font-size:15px}
+.tb span{width:34px;height:30px;display:flex;align-items:center;justify-content:center;border-radius:6px}
+.tb .new{background:var(--pc);outline:2px solid var(--p)}
+.field{margin:0 14px;border:1px solid var(--line);border-top:none;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px;white-space:pre;line-height:1.7;height:250px}
+.caret{border-left:2px solid var(--p)}
+.label{margin:10px 14px 4px;font-size:12px;color:var(--osv)}
+.input{margin:0 14px;border:1px solid var(--line);border-radius:4px;padding:8px;font-size:13px}
+.snack{position:absolute;left:12px;right:12px;bottom:18px;background:#2f3338;color:#fff;border-radius:6px;padding:10px 12px;font-size:12.5px;display:flex;gap:10px;align-items:center}
+.snack b{color:#80BFFF;white-space:nowrap}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+.dlg{background:#fff;border-radius:24px;padding:22px;width:270px}.dlg h4{margin:0 0 10px;font-size:17px}.dlg p{font-size:13px;color:var(--osv);margin:0}
+.btns{display:flex;justify-content:flex-end;gap:18px;margin-top:18px;color:var(--p);font-weight:600;font-size:13px}
+.tag{display:inline-block;white-space:nowrap;font-size:11px;padding:0 6px;border-radius:4px;background:var(--sv);color:var(--osv);margin-right:4px}
+.unsaved{font-size:11px;color:#B3261E;font-weight:400}
+.dim{opacity:.55}
+.note{font-size:12px;background:#fff8e1;border:1px solid #f0dc9a;border-radius:6px;padding:8px 10px;margin-top:6px}
+
+.lock{display:inline-block;font-size:11px;padding:0 6px;border-radius:4px;background:#fdecea;color:#8c1d18;white-space:nowrap}
+.editing{display:inline-block;font-size:11px;padding:0 6px;border-radius:4px;background:#fff4d6;color:#7a5600;white-space:nowrap}
+.sec{display:flex;align-items:center;gap:6px;padding:8px 16px 2px;font-size:12px;font-weight:700;color:var(--osv)}
+.sec .r{margin-left:auto;font-weight:400}
+.more{padding:6px 16px 10px;font-size:12.5px;color:var(--p);border-bottom:6px solid var(--sv)}
+.band{background:#fdecea;color:#8c1d18;font-size:12px;padding:6px 10px;border-radius:6px;margin-bottom:10px}
+.eband{background:#fff4d6;color:#5c4100;font-size:12px;padding:8px 10px;border-radius:6px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.eband b{color:var(--p);white-space:nowrap;margin-left:auto}
+.fab{position:absolute;right:16px;bottom:20px;width:52px;height:52px;border-radius:16px;background:var(--pc);display:flex;align-items:center;justify-content:center;font-size:26px;color:#003A80;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+.menu{position:absolute;right:14px;background:#fff;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);font-size:13px;width:150px;padding:4px 0}
+.menu div{padding:9px 14px}.menu .red{color:#B3261E}.menu hr{border:none;border-top:1px solid var(--line);margin:2px 0}
+.kebab{color:var(--osv);margin-left:4px}
+.old .phone{border-color:#9aa0a6}.old .cap b{color:var(--osv)}
+.cbtn{font-size:12px;color:var(--p);font-weight:600;white-space:nowrap}
+</style></head><body><main>
+<h1>記事の下書きを「非公開記事」として扱う — 画面イメージ</h1>
+<div class="sub">2026-12-12 ／ 要件: docs/article-drafts-private-redesign.md（各画面の記号は要件番号）／ 部品・余白は既存画面に合わせる</div>
+<h2>方針</h2>
+<table><tr><th>B1</th><td>自分の記事は「公開」と「非公開」の2つ。非公開＝今の下書き（kind 31234）そのもので、新しい印は持たない</td></tr>
+<tr><th>B2</th><td>呼び名は「下書き」をやめて「🔒 非公開」にそろえる</td></tr>
+<tr><th>B3</th><td>公開記事の編集中の版は別の行にせず、その公開記事の「✎ 編集中」として見せる</td></tr>
+<tr><th>B4</th><td>非公開記事は記事タブの「自分」に並べる。ヘッダーの「下書き」ボタンと下書き一覧画面はなくす</td></tr>
+<tr><th>B5</th><td>保存の仕組み（自動保存・暗号化・公開後の削除）は変えない</td></tr></table>
+<h2>現状</h2><div class="grid">
+<div class="shot old"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span><span style="font-size:12px;color:var(--osv);font-weight:400">✎ 下書き</span></div><div class="seg"><div class="">フォロー</div><div class="">すべて</div><div class="sel">自分</div></div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av"></div>とりのす</div><div class="ttl">年末の片付け</div><div class="sm">買い物 ゴミ袋 45L…</div><div class="meta"><span class="chip ">#todo</span><span style="margin-left:auto">12/10</span></div></div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av"></div>とりのす</div><div class="ttl">Nostr クライアント比較</div><div class="sm">…</div><div class="meta"><span style="margin-left:auto">11/20</span></div></div><div class="fab">＋</div></div><div class="cap"><b>現状: 記事タブ「自分」</b>公開記事だけ。下書きはヘッダーの「下書き」から別画面</div></div>
+<div class="shot old"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span style="color:var(--p);font-size:13px">戻る</span><span class="t">記事下書き（3件）</span><span style="color:var(--p);font-size:13px">再取得</span></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し…</div><div class="meta"><span class="tag">通常記事</span><span style="margin-left:auto">今日 8:12</span>⋮</div></div><div class="card"><div class="ttl"><span class="editing" style="background:#e8def8;color:#4a3a6b">更新</span> 年末の片付け</div><div class="sm">買い物…</div><div class="meta"><span class="tag">通常記事</span>12/10に公開済み<span style="margin-left:auto">昨日</span>⋮</div></div><div class="card"><div class="ttl">Nostr の記事の書き方</div><div class="sm">見出しの付け方…</div><div class="meta"><span class="tag">通常記事</span><span style="margin-left:auto">3日前</span>⋮</div></div></div><div class="cap"><b>現状: 記事下書き一覧</b>公開記事の編集中の版も「更新」として別の行で並ぶ</div></div>
+</div>
+<h2>改善後</h2><div class="grid">
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span></div><div class="seg"><div class="">フォロー</div><div class="">すべて</div><div class="sel">自分</div></div><div style="display:flex;gap:6px;margin:0 16px 4px"><span class="chip all" style="padding:3px 12px">すべて</span><span class="chip " style="padding:3px 12px">公開</span><span class="chip " style="padding:3px 12px">非公開</span></div><div class="sec">🔒 非公開<span class="r">取得中…</span></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算…</div><div class="meta"><span class="lock">🔒 非公開</span><span class="chip ">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span><span class="kebab">⋮</span></div></div><div class="card"><div class="ttl">Nostr の記事の書き方</div><div class="sm">見出しの付け方と…</div><div class="meta"><span class="lock">🔒 非公開</span><span style="margin-left:auto">昨日</span><span class="kebab">⋮</span></div></div><div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div><div class="meta"><span class="lock">🔒 非公開</span><span class="chip all">☑ 3/3</span><span style="margin-left:auto">12/8</span><span class="kebab">⋮</span></div></div><div class="more">非公開をすべて見る（5件）›</div><div class="sec">公開</div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av"></div>とりのす</div><div class="ttl"><span class="editing">✎ 編集中</span> 年末の片付け</div><div class="sm">買い物 ゴミ袋 45L…</div><div class="meta"><span class="chip ">☑ 3/7</span><span class="chip ">#todo</span><span style="margin-left:auto">12/10</span><span class="kebab">⋮</span></div></div><div class="fab">＋</div></div><div class="cap"><b>① 自分 ›「すべて」（L1, L2, L6, L7, F2）</b>上に非公開の欄（最大3件、更新順）、下に公開記事（公開日時順）。公開記事に編集中の版があれば「✎ 編集中」</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span></div><div class="seg"><div class="">フォロー</div><div class="">すべて</div><div class="sel">自分</div></div><div style="display:flex;gap:6px;margin:0 16px 4px"><span class="chip " style="padding:3px 12px">すべて</span><span class="chip " style="padding:3px 12px">公開</span><span class="chip all" style="padding:3px 12px">非公開</span></div><div class="card"><div class="ttl">今週やること</div><div class="sm">企画書の見直し 経費精算…</div><div class="meta"><span class="lock">🔒 非公開</span><span class="chip ">☑ 1/4</span><span style="margin-left:auto">今日 8:12</span><span class="kebab">⋮</span></div></div><div class="card"><div class="ttl">Nostr の記事の書き方</div><div class="sm">見出しの付け方と…</div><div class="meta"><span class="lock">🔒 非公開</span><span style="margin-left:auto">昨日</span><span class="kebab">⋮</span></div></div><div class="menu" style="top:262px"><div>✎ 編集</div><div>🌐 公開する…</div><hr><div class="red">🗑 削除</div></div><div class="card"><div class="ttl">買うものリスト</div><div class="sm">卵 牛乳 パン</div><div class="meta"><span class="lock">🔒 非公開</span><span class="chip all">☑ 3/3</span><span style="margin-left:auto">12/8</span><span class="kebab">⋮</span></div></div><div class="card"><div class="ttl">冬のおすすめ記事まとめ</div><div class="sm">5件の投稿をまとめた記事</div><div class="meta"><span class="lock">🔒 非公開</span><span class="chip ">まとめ</span><span style="margin-left:auto">12/1</span><span class="kebab">⋮</span></div></div><div style="font-size:11.5px;color:var(--osv);padding:8px 16px">取得できていないリレー: relay.slow.example</div><div style="font-size:11.5px;color:#B3261E;padding:0 16px">読み込めない非公開記事 1件 ›</div><div class="fab">＋</div></div><div class="cap"><b>② 自分 ›「非公開」（L3, L8, F3, F5）</b>非公開記事だけ。⋮ は 編集／公開する…／削除。取得できないリレー・読み込めない件数は末尾に1行</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="av" style="width:28px;height:28px"></span><span class="t" style="font-weight:400;font-size:13px">wss://relay.example ▾</span></div><div class="seg"><div class="sel">フォロー</div><div class="">すべて</div><div class="">自分</div></div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av" style="background:linear-gradient(135deg,#ffd29c,#ff8a22)"></div>だれか</div><div class="ttl">引っ越しチェックリスト</div><div class="sm">役所の手続き…</div><div class="meta"><span class="chip all">☑ 12/12</span><span style="margin-left:auto">♡ 8</span></div></div><div class="card"><div class="author" style="margin:0 0 4px"><div class="av" style="background:linear-gradient(135deg,#c2f0c2,#3aa76d)"></div>ほか</div><div class="ttl">Nostr クライアント比較</div><div class="sm">…</div><div class="meta"><span class="chip ">#nostr</span><span style="margin-left:auto">♡ 30</span></div></div><div class="fab">＋</div></div><div class="cap"><b>③ フォロー（L4, L9）</b>他人の記事を読む区分には非公開を出さない。新規作成は右下の「＋」（既存）</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="ic">←</span><span class="t">今週やること</span><span class="ic">✎</span><span class="cbtn">公開</span><span class="ic">⋮</span></div><div class="body"><div class="band">🔒 非公開 · 自分だけが見られます</div><div style="font-weight:700">今週やること</div><div class="author">12/12 8:12 に更新 · 非公開で保存済み</div><div class="task"><div class="cb on">✓</div><span class="done">企画書の見直し</span></div><div class="task"><div class="cb"></div><span>経費精算</span></div><div class="task"><div class="cb"></div><span>歯医者の予約</span></div><div class="task"><div class="cb"></div><span>年賀状</span></div><p style="font-size:13px;margin:12px 0 8px">金曜までに。</p><span class="chip">#todo</span><div style="margin-top:22px;font-size:12px;color:var(--osv)">リアクション・コメント・共有は、公開するまで出さない</div></div></div><div class="cap"><b>④ 非公開記事の閲覧（V1〜V3）</b>記事詳細と同じ見た目に「🔒 非公開」の帯。チェックはここで押して自動保存。ヘッダーは 編集／公開／⋮（削除）</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="ic">✕</span><span class="t">記事を書く</span><span class="saving">🔒 非公開で保存済み</span><span style="color:var(--p);font-size:13px">公開</span></div><div class="tabs"><div class="sel">編集</div><div>プレビュー</div></div><div class="label">タイトル</div><div class="input">今週やること</div><div class="label">本文</div><div class="tb"><span>T</span><span><b>B</b></span><span>🔗</span><span>🖼</span><span>☑</span><span style="margin-left:auto">⤢</span></div><div class="field" style="height:200px">- [x] 企画書の見直し
+- [ ] 経費精算
+- [ ] 歯医者の予約
+- [ ] 年賀状
+
+金曜までに。</div><div style="font-size:11.5px;color:var(--osv);padding:8px 14px">✕ で閉じると閲覧画面へ戻る。入力は自動で非公開のまま保存</div></div><div class="cap"><b>⑤ 編集画面（E1, E2）</b>保存状態は「非公開で保存済み／保存中…／保存できません」。閉じると④へ戻る</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar dim"><span class="ic">←</span><span class="t">今週やること</span></div><div class="body dim"><div class="band">🔒 非公開</div></div><div class="scrim"><div class="dlg"><h4>記事を公開しますか？</h4><p>「今週やること」を公開します。公開すると誰でも読めるようになり、非公開には戻せません。</p><div class="btns"><span>キャンセル</span><span>公開</span></div></div></div></div><div class="cap"><b>⑥ 公開の確認（E3, E7）</b>非公開記事の公開では毎回確認する。公開記事を非公開に戻す操作は作らない</div></div>
+<div class="shot"><div class="phone"><div class="status"><span>9:41</span><span>●●● ▮</span></div><div class="bar"><span class="ic">←</span><span class="t">年末の片付け</span><span class="ic">🗑</span><span class="ic">✎</span></div><div class="body"><div class="eband">✎ 編集中の版があります（昨日）<b>続きを編集</b><span class="kebab">⋮</span></div><div style="font-weight:700">年末の片付け</div><div class="author"><div class="av"></div>とりのす · 12/10</div><h3>買い物</h3><div class="task"><div class="cb on">✓</div><span class="done">ゴミ袋 45L</span></div><div class="task"><div class="cb on">✓</div><span class="done">洗剤</span></div><div class="task"><div class="cb"></div><span>電球</span></div><div style="margin-top:16px;font-size:12px;color:var(--osv)">♡ 2　💬 0</div></div></div><div class="cap"><b>⑦ 編集中の版がある公開記事（V5, E6）</b>本文の上に帯。「続きを編集」でその版を開く。帯の ⋮ は「続きを編集／編集中の版を破棄」</div></div>
+</div>
+<h2>未決事項</h2><table>
+<tr><th>1</th><td>呼び名を「非公開」だけにするか、「非公開（下書き）」のように両方残すか（他のクライアントでは同じものが「下書き」と表示される）</td></tr>
+<tr><th>2</th><td>「すべて」の非公開の欄に出す件数（3件）と、未完了のチェックリストを含むものを優先するか</td></tr>
+<tr><th>3</th><td>編集中の版の元の公開記事を取得できないときの見せ方（非公開の欄に「編集中（元の記事を確認できません）」として出す案）</td></tr>
+</table></main></body></html>

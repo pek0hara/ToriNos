@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ToriNos ポモドーロ 画面イメージ</title>
+<style>
+  :root{
+    --primary:#2292FF; --pc:#D6EAFF; --onpc:#003A80;
+    --bg:#FFFFFF; --on:#1D2024; --sv:#F2F4F7; --onsv:#5F6670;
+    --outline:#8D949E; --ov:#D7DCE2; --high:#ECEFF3;
+    --rest:#1E9E6A; --rest-c:#D3F5E6; --tomato:#E8553E;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px;background:#E9ECF1;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--on)}
+  h1{font-size:22px;margin:0 0 4px}
+  .lead{color:var(--onsv);font-size:13px;margin:0 0 28px;line-height:1.7}
+  .row{display:flex;flex-wrap:wrap;gap:36px;align-items:flex-start}
+  .item{width:300px}
+  .cap{font-size:13px;font-weight:700;margin:0 0 4px}
+  .note{font-size:12px;color:var(--onsv);margin:8px 2px 0;line-height:1.6}
+  .phone{width:300px;height:620px;background:var(--bg);border-radius:36px;border:8px solid #1b1d21;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+  .sbar{height:28px;font-size:11px;font-weight:600;display:flex;justify-content:space-between;align-items:center;padding:0 18px;flex:none}
+  .top{height:48px;display:flex;align-items:center;padding:0 12px;gap:10px;border-bottom:1px solid var(--ov);flex:none}
+  .top .t{font-weight:700;font-size:16px;flex:1}
+  .ic{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--onsv);font-size:16px}
+  .content{flex:1;overflow:hidden;position:relative}
+  .tabs{display:flex;height:56px;border-top:1px solid var(--ov);flex:none;background:#fff}
+  .tabs div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:var(--onsv)}
+  .tabs div b{font-size:15px;font-weight:400;filter:grayscale(1);opacity:.75;padding:1px 14px;border-radius:12px}
+  .tabs .on{color:var(--on);font-weight:700}
+  .tabs .on b{background:var(--pc);filter:none;opacity:1}
+  .tabs .pressed b{background:var(--high)}
+  .chips{display:flex;gap:6px;padding:10px 12px;overflow:hidden}
+  .chip{font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid var(--ov);white-space:nowrap}
+  .chip.on{background:var(--pc);border-color:var(--pc);color:var(--onpc);font-weight:600}
+  .st{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--ov)}
+  .av{width:36px;height:36px;border-radius:50%;flex:none}
+  .st .n{font-size:12px;font-weight:700}
+  .st .n span{font-weight:400;color:var(--onsv);margin-left:4px}
+  .st .b{font-size:13px;margin-top:2px}
+  .st .m{font-size:11px;color:var(--onsv);margin-top:3px}
+  .tag{display:inline-block;font-size:10px;padding:1px 6px;border-radius:6px;background:var(--sv);color:var(--onsv);margin-right:4px}
+  .prog{height:4px;border-radius:2px;background:var(--high);margin-top:6px;overflow:hidden;width:180px}
+  .prog i{display:block;height:100%;background:var(--tomato)}
+  .fab{position:absolute;right:14px;bottom:14px;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+  .fab .s{background:#fff;color:var(--on);border:1px solid var(--ov);border-radius:20px;padding:7px 12px;font-size:12px;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+  .fab .p{width:54px;height:54px;border-radius:16px;background:var(--primary);color:#fff;font-size:26px;display:grid;place-items:center;box-shadow:0 3px 8px rgba(0,0,0,.2)}
+  .callout{position:absolute;border:2px dashed var(--tomato);border-radius:12px;pointer-events:none}
+  .new{display:inline-block;font-size:9px;font-weight:700;color:#fff;background:var(--tomato);border-radius:6px;padding:1px 5px;margin-left:6px;vertical-align:2px}
+  .dd{position:absolute;right:8px;bottom:4px;width:178px;background:#fff;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.22);padding:6px 0}
+  .dd div{display:flex;align-items:center;gap:12px;padding:10px 14px;font-size:13px}
+  .dd div b{width:18px;text-align:center;font-weight:400;filter:grayscale(1);opacity:.7}
+  .dd .hl{background:#FFF1EE}
+  .dd .hl b{filter:none;opacity:1}
+  .dd hr{border:none;border-top:1px solid var(--ov);margin:4px 0}
+  .phase{display:flex;justify-content:center;gap:6px;margin:12px 0 2px}
+  .phase span{font-size:11px;padding:4px 10px;border-radius:12px;background:var(--sv);color:var(--onsv)}
+  .phase .on{background:#FDE1DC;color:#A8321F;font-weight:700}
+  .phase .on.rest{background:var(--rest-c);color:#0E6B45}
+  .ring{width:190px;height:190px;margin:8px auto 0;position:relative}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .ring .time{font-size:42px;font-weight:300;letter-spacing:1px;font-variant-numeric:tabular-nums}
+  .ring .end{font-size:12px;color:var(--onsv);margin-top:2px}
+  .dots{display:flex;justify-content:center;gap:8px;margin:10px 0 3px}
+  .dots i{width:10px;height:10px;border-radius:50%;background:var(--high)}
+  .dots i.done{background:var(--tomato)}
+  .dots i.cur{background:#fff;border:2px solid var(--tomato)}
+  .dotcap{text-align:center;font-size:11px;color:var(--onsv)}
+  .ctrl{display:flex;justify-content:center;align-items:center;gap:22px;margin-top:12px}
+  .btn-c{width:44px;height:44px;border-radius:50%;background:var(--sv);display:grid;place-items:center;font-size:15px;color:var(--onsv)}
+  .btn-m{width:62px;height:62px;border-radius:50%;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:22px;box-shadow:0 3px 8px rgba(34,146,255,.35)}
+  .ctrl-l{display:flex;justify-content:center;gap:22px;font-size:10px;color:var(--onsv);margin-top:3px}
+  .ctrl-l span{width:44px;text-align:center}.ctrl-l span.m{width:62px}
+  .pub{margin:10px 14px 0;background:var(--sv);border-radius:12px;padding:9px 12px;font-size:12px}
+  .pub .h{display:flex;justify-content:space-between;color:var(--onsv);font-size:11px;margin-bottom:3px}
+  .ok{color:var(--rest);font-weight:700}
+  .ng{color:#C62828;font-weight:700}
+  .primary-btn{display:block;margin:14px 14px 0;background:var(--primary);color:#fff;text-align:center;border-radius:22px;padding:11px;font-weight:700;font-size:14px}
+  .text-btn{display:block;text-align:center;margin-top:9px;font-size:13px;color:var(--primary);font-weight:600}
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:22px 22px 0 0;padding:8px 16px 14px}
+  .grab{width:36px;height:4px;border-radius:2px;background:var(--ov);margin:0 auto 10px}
+  .sheet h3{margin:0 0 8px;font-size:15px}
+  .field{margin-bottom:9px}
+  .field label{font-size:11px;color:var(--onsv);display:block;margin-bottom:3px}
+  .seg{display:flex;border:1px solid var(--outline);border-radius:18px;overflow:hidden}
+  .seg div{flex:1;text-align:center;font-size:12px;padding:6px 0;border-left:1px solid var(--outline)}
+  .seg div:first-child{border-left:none}
+  .seg .on{background:var(--pc);color:var(--onpc);font-weight:700}
+  .inp{border:1px solid var(--outline);border-radius:8px;padding:7px 10px;font-size:12px}
+  .nums{display:flex;gap:8px}
+  .nums .inp{flex:1;text-align:center}
+  .nums small{display:block;font-size:10px;color:var(--onsv)}
+  .switch{display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:5px 0;gap:8px}
+  .sw{width:38px;height:22px;border-radius:11px;background:var(--primary);position:relative;flex:none}
+  .sw::after{content:"";position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff}
+  .mini{position:absolute;left:10px;right:10px;bottom:10px;background:#2A2D33;color:#fff;border-radius:14px;padding:9px 12px;display:flex;align-items:center;gap:10px;font-size:12px;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+  .mini .tm{font-size:16px;font-variant-numeric:tabular-nums;font-weight:600}
+  .mini .pr{position:absolute;left:12px;right:12px;bottom:3px;height:2px;background:rgba(255,255,255,.2);border-radius:1px}
+  .mini .pr i{display:block;height:100%;width:42%;background:var(--tomato)}
+  .post{padding:10px 12px;border-bottom:1px solid var(--ov);display:flex;gap:10px}
+  .post .l{flex:1}
+  .ln{height:8px;background:var(--high);border-radius:4px;margin-top:6px}
+  .feedtabs{display:flex;gap:16px;padding:0 14px;border-bottom:1px solid var(--ov);font-size:12px;color:var(--onsv);height:34px;align-items:center;flex:none}
+  .feedtabs .on{color:var(--primary);font-weight:700;border-bottom:2px solid var(--primary);padding:8px 0 6px}
+  .lock{background:linear-gradient(160deg,#334a6b,#1b2638);color:#fff}
+  .lock .clock{text-align:center;font-size:56px;font-weight:200;margin-top:40px}
+  .lock .date{text-align:center;font-size:13px;opacity:.8}
+  .notif{margin:24px 10px 0;background:rgba(255,255,255,.85);color:#111;border-radius:16px;padding:10px 12px;font-size:12px}
+  .notif .h{display:flex;align-items:center;gap:6px;font-size:11px;color:#555;margin-bottom:3px}
+  .notif .h i{width:16px;height:16px;border-radius:4px;background:var(--primary);display:inline-block}
+  .notif .t{font-weight:700;font-size:13px}
+  .nacts{display:flex;gap:8px;margin:6px 10px 0}
+  .nacts div{flex:1;background:rgba(255,255,255,.85);color:#111;border-radius:12px;text-align:center;padding:9px;font-size:12px;font-weight:600}
+  .legend{margin-top:36px;background:#fff;border-radius:14px;padding:16px 20px;font-size:13px;line-height:1.8;max-width:1300px}
+  .legend code{background:var(--sv);padding:1px 5px;border-radius:4px;font-size:12px}
+  .flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-top:6px}
+  .flow span{background:var(--sv);border-radius:8px;padding:4px 10px}
+</style>
+</head>
+<body>
+<h1>ポモドーロタイマー 画面イメージ（ToriNos）</h1>
+<p class="lead">変更点：入口を「メニュー」の項目（<code>FooterItem.Pomodoro</code>、既定はメニュー内）に変更。ステータスタブからは補助的な入口として残す。フッターは実アプリの既定（フィード / ジャーナル / チャット / メニュー）に合わせた。<br>
+ポモドーロはタブの1つなので、タイマー画面はフッター付きで開く。メニュー内の画面を開いているときはメニューが選択色になる（既存の挙動）。</p>
+
+<div class="row">
+
+<div class="item">
+<p class="cap">① 入口：フッターの「メニュー」</p>
+<div class="phone">
+  <div class="sbar"><span>14:00</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">フィード</span><span class="ic">🔍</span></div>
+  <div class="feedtabs"><span class="on">フォロー</span><span>グローバル</span></div>
+  <div class="content">
+    <div class="post"><div class="av" style="background:#F4B183"></div><div class="l"><div class="ln" style="width:40%"></div><div class="ln"></div><div class="ln" style="width:70%"></div></div></div>
+    <div class="post"><div class="av" style="background:#9DC3E6"></div><div class="l"><div class="ln" style="width:30%"></div><div class="ln"></div></div></div>
+    <div class="post"><div class="av" style="background:#A9D18E"></div><div class="l"><div class="ln" style="width:50%"></div><div class="ln"></div><div class="ln" style="width:60%"></div></div></div>
+    <div class="dd">
+      <div><b>💬</b>チャンネル</div>
+      <div><b>📄</b>記事</div>
+      <div><b>😊</b>絵文字</div>
+      <div><b>📣</b>ステータス</div>
+      <div><b>🔖</b>ブックマーク</div>
+      <div class="hl"><b>🍅</b>ポモドーロ<span class="new">NEW</span></div>
+      <hr>
+      <div><b>⚙</b>設定</div>
+    </div>
+  </div>
+  <div class="tabs"><div class="on"><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="pressed"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">新しい項目は既定の置き場所（メニュー）の末尾、設定の上に自動で入る。既存の利用者の並びは変わらない。</p>
+</div>
+
+<div class="item">
+<p class="cap">② 補助の入口：ステータスタブのヘッダー</p>
+<div class="phone">
+  <div class="sbar"><span>14:00</span><span>●●● ▮</span></div>
+  <div class="top" style="position:relative"><span class="t">ステータス</span><span class="ic" style="position:relative;font-size:15px">🍅<i style="position:absolute;right:3px;top:3px;width:7px;height:7px;border-radius:50%;background:var(--tomato);border:1.5px solid #fff"></i></span><span class="ic">⇄</span><div class="callout" style="right:44px;top:6px;width:38px;height:36px"></div></div>
+  <div class="content">
+    <div class="chips"><span class="chip on">general</span><span class="chip on">music</span><span class="chip on">pomodoro</span><span class="chip">+</span></div>
+    <div class="st"><div class="av" style="background:#F4B183"></div><div><div class="n">ことり<span>3分前</span></div><div class="b">🍅 集中しています（14:22まで）</div><div class="m"><span class="tag">pomodoro</span>2/4 セット目</div><div class="prog"><i style="width:30%"></i></div></div></div>
+    <div class="st"><div class="av" style="background:#9DC3E6"></div><div><div class="n">nos<span>12分前</span></div><div class="b">おなかすいた</div><div class="m"><span class="tag">general</span></div></div></div>
+    <div class="st"><div class="av" style="background:#A9D18E"></div><div><div class="n">すずめ<span>1分前</span></div><div class="b">☕ 休憩中（14:05まで）</div><div class="m"><span class="tag">pomodoro</span>3/4 セット目</div><div class="prog"><i style="width:80%;background:var(--rest)"></i></div></div></div>
+    <div class="fab"><div class="p">＋</div></div>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">リレー切り替え（⇄）の左に🍅アイコンを置き、一覧には重ねない。タイマーの実行中は赤い点を付ける。押すとポモドーロのタブへ切り替える（別の画面は重ねない）。</p>
+</div>
+
+<div class="item">
+<p class="cap">③ ポモドーロ タブ（開始前）</p>
+<div class="phone">
+  <div class="sbar"><span>14:00</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">ポモドーロ</span><span class="ic">⚙</span></div>
+  <div class="content">
+    <div class="phase"><span class="on">集中</span><span>休憩</span><span>長休憩</span></div>
+    <div class="ring">
+      <svg width="190" height="190"><circle cx="95" cy="95" r="86" fill="none" stroke="#ECEFF3" stroke-width="10"/></svg>
+      <div class="c"><div class="time">25:00</div><div class="end">開始すると 14:25 まで</div></div>
+    </div>
+    <div class="dots"><i class="cur"></i><i></i><i></i><i></i></div>
+    <div class="dotcap">4セットで長い休憩</div>
+    <div class="pub"><div class="h"><span>開始時に送るステータス</span><span>d=pomodoro</span></div>🍅 集中しています（14:25まで）</div>
+    <span class="primary-btn">▶ 集中をはじめる</span>
+    <span class="text-btn">ステータスを送らずにはじめる</span>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">タブなので戻るボタンはない。ゲストのときは「ステータスを送らずにはじめる」だけを出す。</p>
+</div>
+
+<div class="item">
+<p class="cap">④ 集中中</p>
+<div class="phone">
+  <div class="sbar"><span>14:11</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">ポモドーロ</span><span class="ic">⚙</span></div>
+  <div class="content">
+    <div class="phase"><span class="on">集中</span><span>休憩</span><span>長休憩</span></div>
+    <div class="ring">
+      <svg width="190" height="190"><circle cx="95" cy="95" r="86" fill="none" stroke="#ECEFF3" stroke-width="10"/><circle cx="95" cy="95" r="86" fill="none" stroke="#E8553E" stroke-width="10" stroke-linecap="round" stroke-dasharray="540" stroke-dashoffset="302"/></svg>
+      <div class="c"><div class="time">13:42</div><div class="end">14:25 まで</div></div>
+    </div>
+    <div class="dots"><i class="done"></i><i class="cur"></i><i></i><i></i></div>
+    <div class="dotcap">2 / 4 セット目</div>
+    <div class="ctrl"><div class="btn-c">■</div><div class="btn-m">❚❚</div><div class="btn-c">⏭</div></div>
+    <div class="ctrl-l"><span>終了</span><span class="m">一時停止</span><span>スキップ</span></div>
+    <div class="pub"><div class="h"><span>ステータス</span><span class="ok">✓ 送信済み 14:00</span></div>🍅 集中しています（14:25まで）</div>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">残り時間は端末内だけで更新する。ステータスは区間の切り替わりでだけ送る。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑤ 休憩中（送信失敗の例）</p>
+<div class="phone">
+  <div class="sbar"><span>14:27</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">ポモドーロ</span><span class="ic">⚙</span></div>
+  <div class="content">
+    <div class="phase"><span>集中</span><span class="on rest">休憩</span><span>長休憩</span></div>
+    <div class="ring">
+      <svg width="190" height="190"><circle cx="95" cy="95" r="86" fill="none" stroke="#ECEFF3" stroke-width="10"/><circle cx="95" cy="95" r="86" fill="none" stroke="#1E9E6A" stroke-width="10" stroke-linecap="round" stroke-dasharray="540" stroke-dashoffset="216"/></svg>
+      <div class="c"><div class="time">03:00</div><div class="end">14:30 まで</div></div>
+    </div>
+    <div class="dots"><i class="done"></i><i class="done"></i><i></i><i></i></div>
+    <div class="dotcap">2 / 4 セット完了</div>
+    <div class="ctrl"><div class="btn-c">■</div><div class="btn-m">❚❚</div><div class="btn-c">⏭</div></div>
+    <div class="ctrl-l"><span>終了</span><span class="m">一時停止</span><span>スキップ</span></div>
+    <div class="pub"><div class="h"><span>ステータス</span><span class="ng">⚠ 送信できませんでした</span></div>☕ 休憩中（14:30まで）<span style="float:right;color:var(--primary);font-weight:700">再送信</span></div>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">休憩は緑で区別する。送信に失敗してもタイマーは止めない。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑥ 設定シート（⚙）</p>
+<div class="phone">
+  <div class="sbar"><span>14:00</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">ポモドーロ</span><span class="ic">⚙</span></div>
+  <div class="content">
+    <div class="scrim"></div>
+    <div class="sheet">
+      <div class="grab"></div>
+      <h3>ポモドーロの設定</h3>
+      <div class="field"><label>時間（分）とセット数</label>
+        <div class="nums"><div class="inp">25<small>集中</small></div><div class="inp">5<small>休憩</small></div><div class="inp">15<small>長休憩</small></div><div class="inp">4<small>セット</small></div></div></div>
+      <div class="field"><label>ステータスの出し先</label>
+        <div class="seg"><div class="on">pomodoro</div><div>general</div><div>送らない</div></div></div>
+      <div class="field"><label>集中中の本文（{end} は終了時刻）</label><div class="inp">🍅 集中しています（{end}まで）</div></div>
+      <div class="field"><label>休憩中の本文</label><div class="inp">☕ 休憩中（{end}まで）</div></div>
+      <div class="switch">前面にいる間は次の区間へ自動で進む<span class="sw"></span></div>
+      <div class="switch">終了時に音を鳴らす<span class="sw"></span></div>
+    </div>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">general を選んだときは、元のステータスを上書きすることを注記する。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑦ ほかのタブでのミニ表示</p>
+<div class="phone">
+  <div class="sbar"><span>14:11</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">フィード</span><span class="ic">🔍</span></div>
+  <div class="feedtabs"><span class="on">フォロー</span><span>グローバル</span></div>
+  <div class="content">
+    <div class="post"><div class="av" style="background:#F4B183"></div><div class="l"><div class="ln" style="width:40%"></div><div class="ln"></div><div class="ln" style="width:70%"></div></div></div>
+    <div class="post"><div class="av" style="background:#9DC3E6"></div><div class="l"><div class="ln" style="width:30%"></div><div class="ln"></div></div></div>
+    <div class="post"><div class="av" style="background:#A9D18E"></div><div class="l"><div class="ln" style="width:50%"></div><div class="ln"></div><div class="ln" style="width:60%"></div><div class="ln" style="width:80%"></div></div></div>
+    <div class="post"><div class="av" style="background:#C9B3E6"></div><div class="l"><div class="ln" style="width:35%"></div><div class="ln"></div></div></div>
+    <div class="mini"><span>🍅</span><span class="tm">13:42</span><span style="flex:1;opacity:.75">集中 2/4</span><span>❚❚</span><span style="opacity:.6">✕</span><div class="pr"><i></i></div></div>
+  </div>
+  <div class="tabs"><div class="on"><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">フッターの上に小さく出す。タップでポモドーロのタブへ移る。✕は表示を隠すだけで、タイマーは続く。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑧ フッターに出した場合（設定で変更）</p>
+<div class="phone">
+  <div class="sbar"><span>14:11</span><span>●●● ▮</span></div>
+  <div class="top"><span class="t">ポモドーロ</span><span class="ic">⚙</span></div>
+  <div class="content">
+    <div class="phase"><span class="on">集中</span><span>休憩</span><span>長休憩</span></div>
+    <div class="ring">
+      <svg width="190" height="190"><circle cx="95" cy="95" r="86" fill="none" stroke="#ECEFF3" stroke-width="10"/><circle cx="95" cy="95" r="86" fill="none" stroke="#E8553E" stroke-width="10" stroke-linecap="round" stroke-dasharray="540" stroke-dashoffset="302"/></svg>
+      <div class="c"><div class="time">13:42</div><div class="end">14:25 まで</div></div>
+    </div>
+    <div class="dots"><i class="done"></i><i class="cur"></i><i></i><i></i></div>
+    <div class="dotcap">2 / 4 セット目</div>
+    <div class="ctrl"><div class="btn-c">■</div><div class="btn-m">❚❚</div><div class="btn-c">⏭</div></div>
+    <div class="ctrl-l"><span>終了</span><span class="m">一時停止</span><span>スキップ</span></div>
+  </div>
+  <div class="tabs"><div><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div class="on"><b>🍅</b>ポモドーロ</div><div><b>☰</b>メニュー</div></div>
+  <div class="callout" style="left:170px;right:56px;bottom:2px;height:52px"></div>
+</div>
+<p class="note">既存のフッター設定でポモドーロをフッターへ移すと、そのまま項目として並ぶ。実行中はラベルを残り時間にする案もある（未定）。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑨ 区間終了の通知（裏にいるとき）</p>
+<div class="phone lock">
+  <div class="sbar"><span></span><span>●●● ▮</span></div>
+  <div class="clock">14:25</div>
+  <div class="date">12月12日 土曜日</div>
+  <div class="notif"><div class="h"><i></i>ToriNos・今</div><div class="t">🍅 集中おつかれさまでした</div>5分の休憩をはじめますか？ タップすると休憩ステータスを送ります。</div>
+  <div class="nacts"><div>休憩する</div><div>あとで</div></div>
+</div>
+<p class="note">裏では次の区間を自動で送らない。前の区間のステータスは expiration で消える。</p>
+</div>
+
+<div class="item">
+<p class="cap">⑩ 自分のプロフィールでの見え方</p>
+<div class="phone">
+  <div class="sbar"><span>14:11</span><span>●●● ▮</span></div>
+  <div class="top"><span class="ic">←</span><span class="t">プロフィール</span><span class="ic">⋯</span></div>
+  <div class="content">
+    <div style="height:90px;background:linear-gradient(120deg,#80BFFF,#2292FF)"></div>
+    <div style="padding:0 14px;margin-top:-28px"><div class="av" style="width:60px;height:60px;border:3px solid #fff;background:#F4B183"></div>
+      <div style="font-weight:700;margin-top:6px">ことり</div>
+      <div style="font-size:11px;color:var(--onsv)">npub1kotori…x9a2</div>
+      <div style="margin-top:12px;font-size:11px;color:var(--onsv)">ステータス</div>
+      <div style="background:var(--sv);border-radius:10px;padding:8px 10px;font-size:13px;margin-top:4px">💻 ToriNos の機能を作ってます</div>
+      <div style="background:#FDE1DC;border-radius:10px;padding:8px 10px;font-size:13px;margin-top:6px">🍅 集中しています（14:25まで）<div style="color:#A8321F;font-size:11px;margin-top:2px;text-align:right">あと13分 ›</div></div>
+      <div style="display:flex;gap:8px;margin-top:14px"><div class="ln" style="flex:1;height:30px;border-radius:15px"></div><div class="ln" style="flex:1;height:30px;border-radius:15px"></div></div>
+    </div>
+  </div>
+  <div class="tabs"><div class="on"><b>🌐</b>フィード</div><div><b>📅</b>ジャーナル</div><div><b>👥</b>チャット</div><div><b>☰</b>メニュー</div></div>
+</div>
+<p class="note">専用タグなので general と並べて出す。自分のものはタップでポモドーロのタブへ。</p>
+</div>
+
+</div>
+
+<div class="legend">
+<b>入口と遷移</b>
+<div class="flow"><span>☰ メニュー → 🍅 ポモドーロ</span>／<span>ステータスタブのヘッダーの🍅</span>／<span>ミニ表示をタップ</span>／<span>通知をタップ</span>／<span>プロフィールのポモドーロ欄をタップ</span>→ <span><b>ポモドーロ タブ</b>（どこから開いても同じタイマー）</span></div>
+<div style="margin-top:10px"><b>送信されるイベントの例（④の開始時）</b><br>
+<code>kind: 30315</code> ／ <code>content: "🍅 集中しています（14:25まで）"</code><br>
+<code>tags: [["d","pomodoro"], ["expiration","&lt;14:25のepoch秒&gt;"], ["pomodoro","focus","2","4","&lt;開始epoch&gt;","1500"]]</code>　※最後の独自タグは②の進み具合バー用（後回し候補）</div>
+</div>
+</body>
+</html>
