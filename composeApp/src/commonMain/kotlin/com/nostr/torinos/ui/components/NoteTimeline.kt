@@ -99,6 +99,13 @@ fun NoteTimeline(
     resetToTopRequest: Int = 0,
     /** 投稿したばかりの投稿を見える位置まで出す（届くまで待つ）。 */
     showPostRequest: com.nostr.torinos.ui.feed.ShowPostRequest? = null,
+    /**
+     * 最初に見せる投稿（当時のタイムライン。docs/timeline-at-post-design.md T4）。[stageInitialEvents] のとき、
+     * この投稿が一覧に入るまでスケルトンのまま待ち、入ったらその位置で一覧を出す。
+     */
+    initialPostId: String? = null,
+    /** [initialPostId] を探す読み込みが終わった（届かないとわかった）。待つのをやめて先頭から出す。 */
+    initialPostSearchDone: Boolean = true,
     listState: LazyListState? = null,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -219,13 +226,70 @@ fun NoteTimeline(
         }
     }
 
-    LaunchedEffect(initialEventRevealRequest, resetToTopRequest, stageInitialEvents) {
-        if (!stageInitialEvents || initialEventRevealRequest <= 0) return@LaunchedEffect
+    // 最初に見せる投稿（docs/timeline-at-post-design.md T4）。済んだら戻ってきたときにまた動かさない。
+    var isInitialPostHandled by rememberSaveable(initialPostId) { mutableStateOf(initialPostId == null) }
+    val initialPostIndex = if (initialPostId == null || isInitialPostHandled) {
+        -1
+    } else {
+        state.events.indexOfFirst { it.id == initialPostId }
+    }
+    var isInitialPostHoldExpired by remember(initialPostId) { mutableStateOf(false) }
+    LaunchedEffect(initialPostId) {
+        if (initialPostId == null) return@LaunchedEffect
+        delay(InitialPostHoldMillis)
+        isInitialPostHoldExpired = true
+    }
+    // 対象が届くまで一覧を出さない。先頭を見せてから飛ぶと、飛ぶまでの時差が見える。
+    val holdsRevealForInitialPost = stageInitialEvents &&
+        !isInitialPostHandled &&
+        initialPostIndex < 0 &&
+        !initialPostSearchDone &&
+        !isInitialPostHoldExpired
+    // TEMP-VERIFY
+    if (initialPostId != null) {
+        LaunchedEffect(state.events.size, state.events.indexOfFirst { it.id == initialPostId }, holdsRevealForInitialPost, initialReveal.isContentVisible, initialEventRevealRequest) {
+            com.nostr.torinos.util.appLog(
+                "[TLAT] t=${com.nostr.torinos.util.StartupTrace.elapsedMillis()} events=${state.events.size} " +
+                    "oldest=${state.events.lastOrNull()?.createdAt} idx=${state.events.indexOfFirst { it.id == initialPostId }} first=${timelineListState.firstVisibleItemIndex} hold=$holdsRevealForInitialPost " +
+                    "searchDone=$initialPostSearchDone expired=$isInitialPostHoldExpired handled=$isInitialPostHandled " +
+                    "visible=${initialReveal.isContentVisible} revealReq=$initialEventRevealRequest staged=$stageInitialEvents " +
+                    "initialLoad=${state.isInitialLoad} loadingMore=${state.isLoadingMore} canMore=${state.canLoadMore}",
+            )
+        }
+    }
+    val currentEventsForScroll = rememberUpdatedState(state)
+    // 対象へ飛んだあと、しばらく対象を先頭に保つ。
+    var followsInitialPost by remember(initialPostId) { mutableStateOf(false) }
+    suspend fun scrollToPostIndex(index: Int) {
+        // 一覧の頭の「新しい履歴を表示」の分をずらす。
+        val target = index + if (currentEventsForScroll.value.hasNewerStoredEvents) 1 else 0
+        // 行を足した直後は前の行数で丸められるので、配置に行数が出るまで待つ。
+        kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+            snapshotFlow { timelineListState.layoutInfo.totalItemsCount }.first { it > target }
+        }
+        // 行数は配置の途中で届くので、配置を終えてから動かす（配置の中で動かすと例外になる）。
+        withFrameNanos { }
+        timelineListState.scrollToItem(target)
+        followsInitialPost = true
+    }
+
+    LaunchedEffect(initialEventRevealRequest, resetToTopRequest, stageInitialEvents, holdsRevealForInitialPost) {
+        if (!stageInitialEvents || initialEventRevealRequest <= 0 || holdsRevealForInitialPost) return@LaunchedEffect
         // 合図の重複や、スクロールがユーザー操作で打ち切られても、表示は必ず完了させる。
         initialReveal.reveal {
             withFrameNanos { }
             startupTraceName?.let { StartupTrace.mark("$it.composedFrame") }
-            timelineListState.scrollToItem(0)
+            val postIndex = if (isInitialPostHandled) {
+                -1
+            } else {
+                currentEventsForScroll.value.events.indexOfFirst { it.id == initialPostId }
+            }
+            if (postIndex >= 0) {
+                isInitialPostHandled = true
+                scrollToPostIndex(postIndex)
+            } else {
+                timelineListState.scrollToItem(0)
+            }
             startupTraceName?.let { StartupTrace.mark("$it.scrolledToTop") }
         }
     }
@@ -330,6 +394,44 @@ fun NoteTimeline(
         // 一覧の頭の「新しい履歴を表示」の分をずらす。
         val leading = if (currentState.value.hasNewerStoredEvents) 1 else 0
         timelineListState.animateScrollToItem(index + leading)
+    }
+
+    // 対象が届く前に一覧を出したとき（待ちきれなかった・段階表示でない）は、届いたところで飛ぶ。
+    LaunchedEffect(initialPostId) {
+        if (initialPostId == null || isInitialPostHandled) return@LaunchedEffect
+        snapshotFlow { currentReveal.value.isContentVisible }.first { it }
+        if (isInitialPostHandled) return@LaunchedEffect
+        val index = kotlinx.coroutines.withTimeoutOrNull(ShowPostWaitMillis) {
+            snapshotFlow { currentState.value.events.indexOfFirst { it.id == initialPostId } }.first { it >= 0 }
+        }
+        if (isInitialPostHandled) return@LaunchedEffect
+        isInitialPostHandled = true
+        if (index != null) scrollToPostIndex(index)
+    }
+
+    // 対象が一覧の末尾近くだと先頭まで上げられず、手前で止まる（上の分が先に届いたとき。2026-12-12 iPhone 実機で
+    // 3行ずれた）。下の投稿が届くたびに対象へ寄せ直す。利用者が一覧を動かしたら、そこでやめる。
+    LaunchedEffect(followsInitialPost) {
+        if (!followsInitialPost) return@LaunchedEffect
+        val postId = initialPostId ?: return@LaunchedEffect
+        val follow = launch {
+            snapshotFlow {
+                val index = currentEventsForScroll.value.events.indexOfFirst { it.id == postId }
+                val row = if (index < 0) -1 else index + if (currentEventsForScroll.value.hasNewerStoredEvents) 1 else 0
+                row to timelineListState.layoutInfo.totalItemsCount
+            }.collect { (row, total) ->
+                if (row < 0 || total <= row || timelineListState.firstVisibleItemIndex == row) return@collect
+                // 行数は配置の途中で届くので、配置を終えてから動かす。
+                withFrameNanos { }
+                timelineListState.scrollToItem(row)
+            }
+        }
+        kotlinx.coroutines.withTimeoutOrNull(InitialPostFollowMillis) {
+            timelineListState.interactionSource.interactions
+                .first { it is androidx.compose.foundation.interaction.DragInteraction.Start }
+        }
+        follow.cancel()
+        followsInitialPost = false
     }
 
     LaunchedEffect(resetToTopRequest) {
@@ -563,3 +665,12 @@ internal fun prefetchCandidateEvents(
 
 /** 投稿したばかりの投稿が一覧に届くのを待つ時間。リレーから返ってこなければあきらめる。 */
 private const val ShowPostWaitMillis = 15_000L
+
+/**
+ * 最初に見せる投稿が届くまで、スケルトンのまま一覧を出さずに待つ上限。過ぎたら先頭から出し、
+ * 届いたところで飛ぶ（[ShowPostWaitMillis] まで）。
+ */
+private const val InitialPostHoldMillis = 8_000L
+
+/** 対象へ飛んだあと、下の投稿が届くたびに対象を先頭へ寄せ直す時間。利用者が一覧を動かせばそこでやめる。 */
+private const val InitialPostFollowMillis = 15_000L

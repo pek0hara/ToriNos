@@ -2835,10 +2835,15 @@ class FeedControllerAsyncRegressionTest {
 
     // --- 当時のタイムライン（docs/timeline-at-post-design.md） ---
 
-    private fun kotlinx.coroutines.test.TestScope.anchoredController(gateway: FakeGateway, until: Long = 1_000L) = FeedController(
+    private fun kotlinx.coroutines.test.TestScope.anchoredController(
+        gateway: FakeGateway,
+        until: Long = 1_000L,
+        newerUntil: Long? = null,
+    ) = FeedController(
         authorPubkeys = listOf(FOLLOW_A, FOLLOW_B),
         includeRepostsInFeed = true,
         historyUntil = until,
+        historyNewerUntil = newerUntil,
         computeDispatcher = Dispatchers.Unconfined,
         scope = backgroundScope,
         subscriptions = gateway,
@@ -2883,6 +2888,65 @@ class FeedControllerAsyncRegressionTest {
         assertTrue(gateway.liveSessions.none { it.id.startsWith("feed-") }, "ライブ購読を開いた")
         assertTrue(gateway.feedFetchSessions.none { "-sync-" in it.id }, "差分取得を始めた")
         assertEquals(listOf("past"), controller.state.value.events.map { it.id })
+        controller.close()
+    }
+
+    @Test
+    fun anchoredTimelineFetchesTheNewerWindowSeparatelyAndPutsItAbove() = runTest {
+        // 第2版（T4）: 過去へは投稿の時刻から読み、対象を最初のページに入れる。そのあとの時間は別に取って上に足す。
+        val gateway = FakeGateway()
+        val controller = anchoredController(gateway, until = 1_000L, newerUntil = 1_600L)
+        runCurrent()
+
+        val history = gateway.feedFetchSessions.single()
+        assertTrue(history.filters.all { it.until == 1_000L }, "${history.filters}")
+        history.event(event("target", 1_000, pubkey = FOLLOW_A))
+        history.event(event("before", 900, pubkey = FOLLOW_B))
+        history.complete()
+        settleTimeline()
+        assertEquals(listOf("target", "before"), controller.state.value.events.map { it.id })
+
+        // 上の分は、対象のページのあとに取る（取得の順番待ちで、対象のページを先にする）。
+        val newer = gateway.feedFetchSessions.single { "-sync-" in it.id }
+        assertTrue(newer.filters.all { it.since == 1_000L && it.until == 1_600L }, "${newer.filters}")
+        assertTrue(newer.filters.all { it.authors == listOf(FOLLOW_A, FOLLOW_B) }, "${newer.filters}")
+        assertTrue(gateway.liveSessions.none { it.id.startsWith("feed-") }, "ライブ購読を開いた")
+
+        // 対象の位置で読んでいる（先頭ではない）ときに上の分が届いても、新着とは数えない。
+        controller.setAtTop(false)
+        newer.event(event("after", 1_300, pubkey = FOLLOW_B))
+        newer.event(event("target", 1_000, pubkey = FOLLOW_A))
+        newer.complete()
+        settleTimeline()
+        assertEquals(listOf("after", "target", "before"), controller.state.value.events.map { it.id })
+        assertEquals(0, controller.state.value.newPostCount)
+        controller.close()
+    }
+
+    @Test
+    fun anchoredTimelineDoesNotRefetchTheNewerWindowWhenResumed() = runTest {
+        val gateway = FakeGateway()
+        val controller = anchoredController(gateway, until = 1_000L, newerUntil = 1_600L)
+        runCurrent()
+        gateway.feedFetchSessions.single().event(event("target", 1_000, pubkey = FOLLOW_A))
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+        // 上の分も取りきる。
+        gateway.completeInitialFeedHistory()
+        settleTimeline()
+        val syncCount = gateway.feedFetchSessions.count { "-sync-" in it.id }
+        assertEquals(1, syncCount)
+
+        controller.stopSubscriptions()
+        runCurrent()
+        controller.startSubscriptions()
+        runCurrent()
+        controller.refresh()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(syncCount, gateway.feedFetchSessions.count { "-sync-" in it.id }, "上の分を取り直した")
+        assertTrue(gateway.liveSessions.none { it.id.startsWith("feed-") }, "ライブ購読を開いた")
         controller.close()
     }
 

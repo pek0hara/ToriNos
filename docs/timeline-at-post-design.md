@@ -33,14 +33,47 @@
   - `FeedViewModel(authorPubkeys = フォロー＋自分, includeRepostsInFeed = true, historyUntil = createdAt + 10分)`。
   - 一覧はホームと同じ `FeedTimelinePane` を使う（`historyUntil` を受け取れるようにし、`internal` にする）。
   - フォロー一覧の読み込み中はスケルトン。
-  - 一覧を作ったあとに `ShowPostRequest(1, eventId)` を出す（作る前にある要求は無視される作りのため）。
+  - ~~一覧を作ったあとに `ShowPostRequest(1, eventId)` を出す~~（2026-12-12 に第2版へ置き換え。下記）。
+
+### 第2版：対象の位置で一覧を出す（2026-12-12）
+
+第1版は、最初のページで一覧を先頭から出し、対象が届いてから先頭→対象へアニメーションでスクロールしていた。
+フォローが多いと続きのページを読む間ずっと先頭が見えていて、「投稿に飛ぶまでの時差」が目に見えた。
+
+- `NoteTimeline(initialPostId, initialPostSearchDone)` を足す。段階表示（`stageInitialEvents`）のとき、対象が一覧に入るまで
+  スケルトンのまま一覧を出さない。入ったら、透明な組み立ての段で対象の行へ `scrollToItem`（アニメーションなし）してから見せる。
+- 待つのをやめて先頭から出すのは、`FeedTimelinePane` の自動読み込みが終わったとき（`loadOlderThan` より前まで届いた・
+  10ページ読んだ・続きがない）か、開いてから8秒（`InitialPostHoldMillis`）たったとき。そのあと15秒以内に対象が届けば、そこへ飛ぶ。
+- 済んだかどうかは `rememberSaveable` で持ち、カードから戻ってきたときに動かさない。
+- `TimelineAtScreen` は `ShowPostRequest` を出さない（出すと先頭へのスクロールが挟まる）。
+- テスト：`iosTest/.../NoteTimelineInitialPostTest`（届くまでスケルトン・先頭を見せずに対象で開く・届かないと決まれば先頭から）。
+
+### 第2版の読み方：対象の時刻から読む（2026-12-12）
+
+表示を待つだけでは、対象が数ページ先にあるとき、続きのページの遅さがそのまま待ち時間になった
+（iPhone 実機：最初のページは0.9秒で届いたが、続きのページが7〜10秒止まり、対象まで約11秒）。
+対象が最初のページに入れば約1秒で開けた。
+
+- 過去へは対象の時刻から読む（`historyUntil = createdAt`。`until` は含むので対象が先頭に来る）。
+- そのあとの10分は、`FeedController(historyNewerUntil = createdAt + 10分)` で、`startFeedSync(since = createdAt, until = createdAt + 10分)`
+  を一度だけ行って上に足す。取得の順番待ち（`fetchArbiter`）で、対象のページのあとに取る。
+  - 上に足した分は新着と数えない（`newPostCount` を増やさない）。一覧は表示中の行のキーで位置を保つので、対象は動かない。
+  - 止めて再開したときは、残っていればその続きだけを行う。新しく取り直さない。
+  - 件数の上限（500件）を超えたら、最新から読み直さず、そこで取得を終える。
+- `loadOlderThan = createdAt` はそのまま（対象がフォロー外の投稿のときに、最初のページで探し終わる）。
+- 上の分が先に届くと、対象が一覧の末尾になる。末尾の行は先頭まで上げられないので、手前で止まる（iPhone 実機で3行ずれた）。
+  飛んだあと15秒（`InitialPostFollowMillis`）は、下の投稿が届くたびに対象へ寄せ直す。利用者が一覧をドラッグしたらやめる。
+  テスト：`NoteTimelineInitialPostTest.keepsTargetAtTopWhenOlderPostsArriveAfterIt`。
+- T3 の「10分あとから読む」は、この形に置き換える。
+- テスト：`FeedControllerAsyncRegressionTest.anchoredTimelineFetchesTheNewerWindowSeparatelyAndPutsItAbove`・
+  `anchoredTimelineDoesNotRefetchTheNewerWindowWhenResumed`。
 - `AppSessionCoordinator`：`composable<TimelineAtRoute>` を足し、`LocalOpenTimelineAt` で `nav.navigate(TimelineAtRoute(...))` を配る。
   NavHost の内側だけでなく、プロフィール・通知のドロワーと PC の左右パネルにも届くよう、いちばん外側の `CompositionLocalProvider`（中央・左・右）で配る。ドロワーの中から開いたときは、ドロワーを閉じてから中央に出す（`closeDrawersAndThen`）。
 
 ## 制限（今回はしない）
 
 - 開いた時刻より新しい方向へは読まない（10分ぶんだけ）。
-- 対象の投稿がフォロー中の人の投稿でなければ、一覧には出ない（その時刻の位置までは読む）。スクロールは待ち時間（15秒）で諦める。
+- 対象の投稿がフォロー中の人の投稿でなければ、一覧には出ない（その時刻の位置までは読む）。スクロールは待ち時間（8秒＋15秒）で諦める。
 - 自動で読み進めるのは10ページまで。それでも届かなければ、スクロールせずに一覧の先頭のまま。
 
 ## テスト

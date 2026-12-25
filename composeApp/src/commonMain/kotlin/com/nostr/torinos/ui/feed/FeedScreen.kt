@@ -742,11 +742,15 @@ internal fun FeedTimelinePane(
     longBackgroundResetRequest: Int = 0,
     /** 当時のタイムライン（docs/timeline-at-post-design.md）。この時刻から過去へ読み、新着は取らない。 */
     historyUntil: Long? = null,
+    /** 当時のタイムラインで、[historyUntil] からこの時刻までを別に取って上に足す（T4 第2版）。 */
+    historyNewerUntil: Long? = null,
     /**
      * 一覧の一番古い投稿がこの時刻より古くなるまで、続きを自動で読む（当時のタイムラインで、対象の投稿まで
      * 届かせるため。docs/timeline-at-post-design.md T4）。読むのは [AUTO_LOAD_OLDER_MAX_PAGES] ページまで。
      */
     loadOlderThan: Long? = null,
+    /** 最初に見せる投稿（当時のタイムライン。docs/timeline-at-post-design.md T4）。届くまで一覧を出さずに待つ。 */
+    initialPostId: String? = null,
 ) {
     val viewModel: FeedViewModel = accountSessionViewModel(
         key = viewModelKey,
@@ -763,6 +767,7 @@ internal fun FeedTimelinePane(
             startupTraceName = startupTraceName,
             reactionTimeline = reactionTimeline,
             historyUntil = historyUntil,
+            historyNewerUntil = historyNewerUntil,
             outboxRouting = outboxRouting,
             shareFollowedReplies = shareFollowedReplies,
         )
@@ -770,6 +775,8 @@ internal fun FeedTimelinePane(
     if (startupTraceName != null) {
         LaunchedEffect(Unit) { StartupTrace.mark("$startupTraceName.paneComposed") }
     }
+    // 続きを自動で読み終えた（[loadOlderThan] より前まで届いた・読めるだけ読んだ）。
+    var isAutoLoadOlderDone by remember(viewModel, loadOlderThan) { mutableStateOf(loadOlderThan == null) }
     if (loadOlderThan != null) {
         LaunchedEffect(viewModel, loadOlderThan) {
             var requested = 0
@@ -781,8 +788,15 @@ internal fun FeedTimelinePane(
                 }
                 .distinctUntilChanged()
                 .collect { s ->
-                    if (s.initialLoad || s.loadingMore || !s.canLoadMore || s.oldestAt == null) return@collect
-                    if (s.oldestAt < loadOlderThan || requested >= AUTO_LOAD_OLDER_MAX_PAGES) return@collect
+                    com.nostr.torinos.util.appLog("[TLAT] autoload $s requested=$requested target=$loadOlderThan") // TEMP-VERIFY
+                    if (s.initialLoad || s.loadingMore) return@collect
+                    if (
+                        !s.canLoadMore || s.oldestAt == null ||
+                        s.oldestAt < loadOlderThan || requested >= AUTO_LOAD_OLDER_MAX_PAGES
+                    ) {
+                        isAutoLoadOlderDone = true
+                        return@collect
+                    }
                     requested++
                     viewModel.loadMore()
                 }
@@ -855,6 +869,8 @@ internal fun FeedTimelinePane(
             scrollToTopRequest = scrollToTopRequest,
             resetToTopRequest = resetToTopRequest,
             showPostRequest = showPostRequest,
+            initialPostId = initialPostId,
+            initialPostSearchDone = isAutoLoadOlderDone,
             listState = listState,
             isRefreshing = state.isRefreshing,
             emptyStateDelayMillis = 500L,

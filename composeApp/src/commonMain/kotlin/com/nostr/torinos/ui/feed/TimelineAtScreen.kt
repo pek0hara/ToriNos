@@ -14,12 +14,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.model.NostrEvent
@@ -85,7 +81,6 @@ internal fun TimelineAtScreen(
         } else {
             (followedPubkeys + listOfNotNull(ownPubkey)).distinct().sorted()
         }
-        var showPostRequest by remember { mutableStateOf<ShowPostRequest?>(null) }
         FeedTimelinePane(
             viewModelKey = "timeline-at-$eventId-$createdAt-${ownPubkey ?: "anonymous"}",
             authorPubkey = null,
@@ -103,12 +98,13 @@ internal fun TimelineAtScreen(
             onOpenLikes = onOpenLikes,
             onOpenReposts = onOpenReposts,
             onHashtagClick = onHashtagClick,
-            showPostRequest = showPostRequest,
-            historyUntil = createdAt + TIMELINE_AT_AFTER_SECONDS,
+            // 過去へは対象の時刻から読み、対象を最初のページに入れる。そのあとの10分は別に取って上に足す（T4 第2版）。
+            historyUntil = createdAt,
+            historyNewerUntil = createdAt + TIMELINE_AT_AFTER_SECONDS,
             // フォローが多いと最初のページに対象の投稿が入らない。その時刻より前まで読み進める。
             loadOlderThan = createdAt,
+            // 対象が届くまでスケルトンのまま待ち、その位置で一覧を出す（T4）。
+            initialPostId = eventId,
         )
-        // 一覧を作る前の要求は無視されるので、作ったあとに出す（T4）。戻ってきたときは処理済みとして扱われる。
-        LaunchedEffect(Unit) { showPostRequest = ShowPostRequest(sequence = 1, eventId = eventId) }
     }
 }

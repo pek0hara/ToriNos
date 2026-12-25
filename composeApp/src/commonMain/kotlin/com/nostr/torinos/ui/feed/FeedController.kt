@@ -166,6 +166,11 @@ internal class FeedController(
      */
     private val historyUntil: Long? = null,
     /**
+     * 当時のタイムラインで、[historyUntil] からこの時刻までを、過去への取得とは別に一度だけ取って上に足す
+     * （docs/timeline-at-post-design.md T4 第2版）。過去へは対象の投稿の時刻から読み、対象を最初のページに入れる。
+     */
+    private val historyNewerUntil: Long? = null,
+    /**
      * フォロー中フィードで、投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。
      * null なら全員を全リレーから取る。
      */
@@ -867,7 +872,11 @@ internal class FeedController(
                 // 手動更新は、拒否や再試行待ちで止まっているリレーにもすぐ問い合わせ直す。
                 if (refreshing) relayHistoryCoordinator?.retryStalledRelays()
                 if (historyUntil != null) {
-                    // 当時のタイムラインは新着を取らない（T5）。
+                    // 当時のタイムラインは新着を取らない（T5）。上の分の取得が残っていれば、その続きだけ行う。
+                    feedSyncs.values.toList().forEach {
+                        it.coordinator.resume()
+                        if (refreshing) it.coordinator.retryStalledRelays()
+                    }
                     trace.log { "start: 再開（時刻指定のためライブ・差分取得なし） refresh=$refreshing" }
                     if (refreshing) clearRefreshIndicator()
                     engagementFetcher.resubscribe(retryPartialHistory = true)
@@ -1085,6 +1094,11 @@ internal class FeedController(
         // 登録時の状態通知で消さないよう、取得を始める直前に手動更新の表示を引き受ける。
         historyOwnsRefresh = forRefresh
         coordinator.start()
+        // 当時のタイムライン：対象より新しい分は、過去への取得と並べて一度だけ取り、上に足す（T4 第2版）。
+        val newerUntil = historyNewerUntil
+        if (historyUntil != null && newerUntil != null && newerUntil > historyUntil) {
+            startFeedSync(since = historyUntil, until = newerUntil)
+        }
     }
 
     private fun scheduleInitialFeedSlowState() {
@@ -1370,6 +1384,11 @@ internal class FeedController(
      */
     private fun onFeedSyncOverflow(key: String, sync: FeedSync) {
         if (closed || feedSyncs[key] !== sync) return
+        // 当時のタイムラインは最新から読み直す意味がない。上の分の取得をそこで終える。
+        if (historyUntil != null) {
+            finishFeedSync(key, sync)
+            return
+        }
         if (key != ALL_RELAYS_SYNC_KEY) {
             appLog("[FeedController] live gap recovery stopped after ${liveGapRecoveryAddedCount()} events")
             feedSyncs.filterKeys { it != ALL_RELAYS_SYNC_KEY }.values.forEach { relaySync ->
@@ -1901,7 +1920,8 @@ internal class FeedController(
         if (closed || pendingTimelineEvents.isEmpty()) return
         val additions = pendingTimelineEvents.values.toList()
         pendingTimelineEvents.clear()
-        if (!isAtTop) {
+        // 当時のタイムラインで上に足す分は新着ではない（T4 第2版）。
+        if (!isAtTop && historyUntil == null) {
             val cur = currentFeedState()
             // 過去ページ(loadMore)も同じ経路で流れ込むため、現在の最上部より新しいものだけを新着として数える。
             val newestSortTime = cur.events.firstOrNull()?.let { eventSortTimes[it.id] ?: it.createdAt }
