@@ -83,6 +83,24 @@ internal fun sortAllByCreatedAt(refs: List<BookmarkRef>, createdAtOf: (BookmarkR
     return known.sortedByDescending { createdAtOf(it) } + unknown
 }
 
+/**
+ * 「すべて」に出す [visibleCount] 件。投稿の時刻は取るまで分からないので、[blockSize] 件ずつ区切って取り、その中で新しい順に並べる。
+ * 前の区切りの並びは、続きを読んでも変わらない。
+ */
+internal fun visibleAllRefs(
+    refs: List<BookmarkRef>,
+    visibleCount: Int,
+    blockSize: Int,
+    createdAtOf: (BookmarkRef) -> Long?,
+): List<BookmarkRef> =
+    refs.take(allFetchCount(visibleCount, blockSize))
+        .chunked(blockSize)
+        .flatMap { sortAllByCreatedAt(it, createdAtOf) }
+        .take(visibleCount)
+
+/** 「すべて」で [visibleCount] 件を出すために取る件数（区切りの単位に切り上げる）。 */
+internal fun allFetchCount(visibleCount: Int, blockSize: Int): Int = (visibleCount + blockSize - 1) / blockSize * blockSize
+
 /** ほかの人の kind 10003 / 30003 を、公開の項目だけで読む（B14）。リストごとに最も新しい版。 */
 internal fun publicBookmarkLists(events: List<NostrEvent>, pubkey: String): List<BookmarkList> =
     newestPerList(events.filter { it.pubkey == pubkey && (it.kind == KIND_BOOKMARKS || it.kind == KIND_BOOKMARK_SETS) })

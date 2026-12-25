@@ -74,6 +74,17 @@ class BookmarkViewTest {
     }
 
     @Test
+    fun allShowsOnePageAndKeepsEarlierBlocksInPlace() {
+        val refs = (0 until 10).map { BookmarkRef.note(it.toString().repeat(64)) }
+        val times = refs.mapIndexed { index, ref -> ref.key to index.toLong() }.toMap()
+        fun shown(count: Int) = visibleAllRefs(refs, count, blockSize = 4) { times[it.key] }.map { times.getValue(it.key) }
+        assertEquals(listOf(3L, 2L), shown(2))
+        assertEquals(listOf(3L, 2L, 1L, 0L, 7L, 6L), shown(6))
+        assertEquals(listOf(3L, 2L, 1L, 0L, 7L, 6L, 5L, 4L, 9L, 8L), shown(12))
+        assertEquals(listOf(4, 4, 8), listOf(1, 4, 5).map { allFetchCount(it, blockSize = 4) })
+    }
+
+    @Test
     fun othersListsUsePublicItemsOnly() {
         val events = listOf(
             list(alice, KIND_BOOKMARKS, listOf(listOf("e", a)), content = "secret"),

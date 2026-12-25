@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -45,7 +46,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +109,8 @@ import com.nostr.torinos.engagement.displayOwnEmojiReactionEventIds
 import com.nostr.torinos.ui.components.formatTimestamp
 import com.nostr.torinos.ui.profile.AvatarCircle
 import com.nostr.torinos.ui.service.ServiceHeaderDivider
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /** 投稿・記事を開く・人を開くなど、ブックマークの画面から外へ出る操作。 */
@@ -120,6 +123,9 @@ internal class BookmarkNavigation(
     /** 返信の入力欄を開く（フィードと同じ）。 */
     val onReply: (event: com.nostr.torinos.model.NostrEvent, preview: String) -> Unit,
 )
+
+/** 末尾からこの行数まで近づいたら続きを読む（フィードと同じ）。 */
+private const val LoadMoreAheadCount = 10
 
 private enum class BookmarkTabMode { Mine, Following }
 
@@ -385,7 +391,20 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
     // 自分のフォルダは行の長押しで削除できる（開かずに消せるように）。
     var deleting by remember { mutableStateOf<BookmarkFolderNode?>(null) }
     val scope = rememberCoroutineScope()
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
+    val listState = rememberLazyListState()
+    // フィードと同じく、末尾に近づいたら続きを読む。前の分を読み終えるまでは次を読まない。
+    LaunchedEffect(listState, state.location, state.canLoadMore, state.entries.size) {
+        if (!state.canLoadMore) return@LaunchedEffect
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= 0 && lastVisible >= layoutInfo.totalItemsCount - LoadMoreAheadCount
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { viewModel.loadMore() }
+    }
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
         if (state.listsIncomplete) {
             item(key = "incomplete") {
                 Text(
@@ -414,7 +433,7 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
             LocationRow(
                 Icons.Default.Folder,
                 folder.name,
-                folder.totalItemCount(),
+                remember(folder) { folder.totalItemCount() },
                 isPrivate,
                 onLongClick = if (store != null) ({ deleting = folder }) else null,
             ) {
@@ -440,13 +459,6 @@ private fun BookmarkList(state: BookmarksUiState, store: BookmarkStore?, navigat
             BookmarkEntryRow(entry, state, store, navigation, pulse, viewModel, onRetry = viewModel::retryFailed, onDismiss = viewModel::dismiss)
             if (entry.state is BookmarkItemState.Loaded || entry.state is BookmarkItemState.Missing || entry.state is BookmarkItemState.Failed) {
                 HorizontalDivider()
-            }
-        }
-        if (state.hasMore) {
-            item(key = "more") {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    FilledTonalButton(onClick = viewModel::loadMore) { Text("さらに読み込む") }
-                }
             }
         }
     }
@@ -842,7 +854,12 @@ private fun FollowedBookmarksBody(
                         Column(Modifier.weight(1f)) {
                             ProfileNameText(profile = profile, fallback = summary.pubkey.take(12), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "フォルダ ${summary.folderCount} ・ ${summary.itemCount}件 ・ ${formatTimestamp(summary.updatedAt)}",
+                                listOfNotNull(
+                                    // フォルダを使っていない人には、フォルダの数を出さない。
+                                    summary.folderCount.takeIf { it > 0 }?.let { "フォルダ $it" },
+                                    "${summary.itemCount}件",
+                                    formatTimestamp(summary.updatedAt),
+                                ).joinToString(" ・ "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

@@ -10,13 +10,14 @@ import com.nostr.torinos.bookmark.BookmarkLocation
 import com.nostr.torinos.bookmark.BookmarkRef
 import com.nostr.torinos.bookmark.RelayBookmarkListFetcher
 import com.nostr.torinos.bookmark.UserBookmarkSummary
+import com.nostr.torinos.bookmark.allFetchCount
 import com.nostr.torinos.bookmark.bookmarkChildFolders
 import com.nostr.torinos.bookmark.bookmarkFolderTree
 import com.nostr.torinos.bookmark.bookmarkRefsAt
 import com.nostr.torinos.bookmark.followedBookmarkSummaries
 import com.nostr.torinos.bookmark.publicBookmarkLists
 import com.nostr.torinos.bookmark.retainRemovedBookmarks
-import com.nostr.torinos.bookmark.sortAllByCreatedAt
+import com.nostr.torinos.bookmark.visibleAllRefs
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.ProfileFetchPolicy
@@ -58,8 +59,12 @@ internal data class BookmarksUiState(
     val engagements: Map<String, SearchEngagement> = emptyMap(),
     /** 引っ張って更新している間だけ true（開いたときの読み込みでは回さない）。 */
     val isRefreshing: Boolean = false,
+    /** 「すべて」の件数。 */
+    val allCount: Int = 0,
 ) {
-    val allCount: Int get() = lists?.let { bookmarkRefsAt(it, BookmarkLocation.All).size } ?: 0
+    /** 続きがあり、いま出している分の読み込みが終わっている。 */
+    val canLoadMore: Boolean
+        get() = hasMore && entries.none { it.state == null || it.state == BookmarkItemState.Loading }
 }
 
 /**
@@ -86,7 +91,7 @@ internal class BookmarksViewModel(
         config = SearchConfig(engagementLookbackSeconds = 10L * 365L * 24L * 60L * 60L),
         nowEpochSeconds = { Clock.System.now().epochSeconds },
         nextSubscriptionId = { "$ownerId-e${++subscriptionSerial}" },
-        onChanged = ::publish,
+        onChanged = ::schedulePublish,
         sessionId = session?.sessionId,
         ownPubkey = session?.pubkey,
     )
@@ -101,6 +106,12 @@ internal class BookmarksViewModel(
      * 引っ張って更新・別の場所を開く・タブを開き直すで捨てる（そのとき外したものが消える）。
      */
     private var shownRefs: List<BookmarkRef>? = null
+
+    /** リストから組み立てた値。項目が多いと重いので、リストか場所が変わったときだけ作り直す（[rebuild]）。 */
+    private var refs: List<BookmarkRef> = emptyList()
+    private var folders: List<BookmarkFolderNode> = emptyList()
+    private var allCount = 0
+    private var publishJob: Job? = null
     private val enrichedIds = mutableSetOf<String>()
     private var itemStates: Map<String, BookmarkItemState> = emptyMap()
     private var refreshJob: Job? = null
@@ -135,12 +146,7 @@ internal class BookmarksViewModel(
         launch {
             loader.states.collect { states ->
                 itemStates = states
-                states.values.forEach { state ->
-                    val event = (state as? BookmarkItemState.Loaded)?.event ?: return@forEach
-                    if (!enrichedIds.add(event.id)) return@forEach
-                    if (event.kind == 1) enricher.onPostAdded(event) else enricher.referencePubkey(event.pubkey)
-                }
-                publish()
+                schedulePublish()
             }
         }
         val store = session?.bookmarks
@@ -191,6 +197,7 @@ internal class BookmarksViewModel(
     /** 見つからない投稿の「外す」。これはすぐ一覧から消す。 */
     fun dismiss(ref: BookmarkRef) {
         shownRefs = shownRefs?.filterNot { it.key == ref.key }
+        rebuild()
         publish()
     }
 
@@ -206,6 +213,7 @@ internal class BookmarksViewModel(
             _state.value = _state.value.copy(isRefreshing = true)
             // 画面の更新で、外したブックマークを一覧から消す。
             shownRefs = null
+            rebuild()
             publish()
             try {
                 val store = session?.bookmarks
@@ -262,22 +270,23 @@ internal class BookmarksViewModel(
             }
             if (here != location) shownRefs = null
             location = here
-            val wanted = requestedRefs(current)
+            rebuild()
+            val wanted = requestedRefs()
             if (wanted.isNotEmpty()) launch { wanted.chunked(LOAD_CHUNK).forEach { loader.load(it) } }
         }
         publish()
     }
 
-    /** 取りに行く項目。「すべて」は投稿の時刻で並べるので、上限まで全部取る。 */
-    private fun requestedRefs(current: List<BookmarkList>): List<BookmarkRef> {
-        val refs = refsHere(current)
-        return if (location == BookmarkLocation.All) refs.take(ALL_LIMIT) else refs.take(visibleCounts[location] ?: PAGE_SIZE)
-    }
+    private val visibleCount: Int get() = visibleCounts[location] ?: PAGE_SIZE
+
+    /** 取りに行く項目。「すべて」は投稿の時刻で並べるので、表示より多く [ALL_BLOCK] 件単位で取る。 */
+    private fun requestedRefs(): List<BookmarkRef> =
+        refs.take(if (location == BookmarkLocation.All) allFetchCount(visibleCount, ALL_BLOCK) else visibleCount)
 
     private fun traceProgress(shown: List<BookmarkRef>) {
         if (!loggedLists && lists != null) {
             loggedLists = true
-            bookmarkTraceLog { "tab.lists.ready $who ms=${openWatch.ms} lists=${lists?.size} items=${lists?.let { bookmarkRefsAt(it, BookmarkLocation.All).size }}" }
+            bookmarkTraceLog { "tab.lists.ready $who ms=${openWatch.ms} lists=${lists?.size} items=$allCount" }
         }
         if (shown.isEmpty()) return
         val states = shown.map { itemStates[it.key] }
@@ -295,28 +304,50 @@ internal class BookmarksViewModel(
         }
     }
 
-    /** いまの場所の並び。外したものも前の位置に残す。 */
-    private fun refsHere(current: List<BookmarkList>): List<BookmarkRef> =
-        retainRemovedBookmarks(shownRefs, bookmarkRefsAt(current, location))
+    /** リスト・場所・[shownRefs] が変わったときに、並びとフォルダと件数を作り直す。外したものも前の位置に残す。 */
+    private fun rebuild() {
+        val current = lists ?: return
+        refs = retainRemovedBookmarks(shownRefs, bookmarkRefsAt(current, location))
+        shownRefs = refs
+        // ほかの人のブックマークでは、投稿・記事の無いフォルダ（人のリストなど）を出さない。
+        folders = bookmarkChildFolders(current, location, includeEmpty = isOwn)
+        allCount = bookmarkRefsAt(current, BookmarkLocation.All).size
+    }
+
+    /** 投稿・プロフィール・リアクションは続けて届くので、まとめて反映する。 */
+    private fun schedulePublish() {
+        if (publishJob?.isActive == true) return
+        publishJob = launch {
+            kotlinx.coroutines.delay(PUBLISH_DELAY_MS)
+            publish()
+        }
+    }
+
+    /** 表示する投稿だけ、プロフィールと返信・リアクション数を取る。 */
+    private fun enrichShown(shown: List<BookmarkRef>) {
+        shown.forEach { ref ->
+            val event = (itemStates[ref.key] as? BookmarkItemState.Loaded)?.event ?: return@forEach
+            if (!enrichedIds.add(event.id)) return@forEach
+            if (event.kind == 1) enricher.onPostAdded(event) else enricher.referencePubkey(event.pubkey)
+        }
+    }
 
     private fun publish() {
-        val current = lists
-        val refs = current?.let(::refsHere).orEmpty()
-        if (current != null) shownRefs = refs
         val shown = if (location == BookmarkLocation.All) {
-            sortAllByCreatedAt(refs.take(ALL_LIMIT)) { (itemStates[it.key] as? BookmarkItemState.Loaded)?.event?.createdAt }
+            visibleAllRefs(refs, visibleCount, ALL_BLOCK) { (itemStates[it.key] as? BookmarkItemState.Loaded)?.event?.createdAt }
         } else {
-            refs.take(visibleCounts[location] ?: PAGE_SIZE)
+            refs.take(visibleCount)
         }
+        enrichShown(shown)
         traceProgress(shown)
         _state.value = _state.value.copy(
             location = location,
-            lists = current,
+            lists = lists,
             listsIncomplete = listsIncomplete,
-            // ほかの人のブックマークでは、投稿・記事の無いフォルダ（人のリストなど）を出さない。
-            folders = current?.let { bookmarkChildFolders(it, location, includeEmpty = isOwn) }.orEmpty(),
+            folders = folders,
+            allCount = allCount,
             entries = shown.map { BookmarkEntry(it, itemStates[it.key]) },
-            hasMore = location != BookmarkLocation.All && refs.size > shown.size,
+            hasMore = refs.size > shown.size,
             profiles = enricher.currentProfiles,
             engagements = enricher.engagementSnapshot(),
         )
@@ -330,7 +361,12 @@ internal class BookmarksViewModel(
     companion object {
         const val PAGE_SIZE = 30
         const val LOAD_CHUNK = 100
-        const val ALL_LIMIT = 500
+
+        /** 「すべて」で、投稿の時刻順に並べるためにまとめて取る件数。 */
+        const val ALL_BLOCK = 500
+
+        /** 続けて届く投稿・プロフィール・リアクションを、まとめて画面に反映する間隔。 */
+        const val PUBLISH_DELAY_MS = 100L
 
         /** ほかの人のリストを、続けて届く分をまとめて反映する間隔。 */
         const val LIST_APPLY_DELAY_MS = 150L
