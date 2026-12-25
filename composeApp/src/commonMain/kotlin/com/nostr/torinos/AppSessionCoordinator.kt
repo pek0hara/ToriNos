@@ -121,7 +121,6 @@ import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.network.resolveReplyTarget
 import com.nostr.torinos.ui.article.ArticleDetailScreen
 import com.nostr.torinos.ui.article.ArticleEditorScreen
-import com.nostr.torinos.ui.article.ArticleAuthorFilter
 import com.nostr.torinos.ui.article.ArticleHubScreen
 import com.nostr.torinos.ui.article.UserArticleListScreen
 import com.nostr.torinos.ui.channel.ChannelListScreen
@@ -389,8 +388,9 @@ internal fun AppSessionCoordinator(
         var pendingGroupLink by remember { mutableStateOf<String?>(null) }
         val footerConfig by DisplayPreferencesStore.footerConfig.collectAsState()
         val showFooterBar by DisplayPreferencesStore.showFooterBar.collectAsState()
-        // 記事タブの絞り込み。リレー切り替えでは維持し、アカウント切り替えとアプリ再起動で既定値へ戻る。
-        var articleAuthorFilter by remember { mutableStateOf(ArticleAuthorFilter.Following) }
+        // 記事タブの著者の絞り込みは最後に開いたものを端末に保存し、再起動やアカウント切り替えでも保つ。
+        val articleAuthorFilter by DisplayPreferencesStore.articleAuthorFilter.collectAsState()
+        // タグの絞り込みはリレー切り替えでは維持し、アカウント切り替えとアプリ再起動で外す。
         var articleTopic by remember { mutableStateOf<String?>(null) }
         // 記事へのコメントは投稿後にスレッドへ遷移せず、記事詳細のコメント一覧を取り直す。
         var articleCommentParentId by remember { mutableStateOf<String?>(null) }
@@ -1851,7 +1851,7 @@ internal fun AppSessionCoordinator(
                                                 nav.navigate(UserArticlesRoute(pubkey))
                                             },
                                             authorFilter = articleAuthorFilter,
-                                            onAuthorFilterChange = { articleAuthorFilter = it },
+                                            onAuthorFilterChange = DisplayPreferencesStore::setArticleAuthorFilter,
                                             topic = articleTopic,
                                             onTopicChange = { articleTopic = it },
                                             isActive = isActive,

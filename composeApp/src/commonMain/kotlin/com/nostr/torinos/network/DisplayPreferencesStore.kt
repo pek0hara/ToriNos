@@ -3,6 +3,7 @@ package com.nostr.torinos.network
 import com.nostr.torinos.FooterConfig
 import com.nostr.torinos.FooterItem
 import com.nostr.torinos.model.TimelineReplyKind
+import com.nostr.torinos.ui.article.ArticleAuthorFilter
 import com.nostr.torinos.ui.theme.AppFontScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ object DisplayPreferencesStore {
     private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
     private const val BookmarkFoldersCollapsedKey = "display_pref_bookmark_folders_collapsed_v1"
     private const val FeedRelayRedundancyKey = "display_pref_feed_relay_redundancy_v1"
+    private const val ArticleAuthorFilterKey = "display_pref_article_author_filter_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
     private const val defaultUseFooterComposer = false
@@ -86,6 +88,10 @@ object DisplayPreferencesStore {
         _loaded.first { it }
     }
 
+    /** 記事タブで最後に開いていた「すべて／フォロー／自分」。次の起動でもこれを開く。 */
+    private val _articleAuthorFilter = MutableStateFlow(ArticleAuthorFilter.Following)
+    internal val articleAuthorFilter: StateFlow<ArticleAuthorFilter> = _articleAuthorFilter.asStateFlow()
+
     private val _lastOpenedTab = MutableStateFlow<FooterItem?>(null)
     internal val lastOpenedTab: StateFlow<FooterItem?> = _lastOpenedTab.asStateFlow()
 
@@ -113,6 +119,9 @@ object DisplayPreferencesStore {
             _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
             _bookmarkFoldersCollapsed.value = LocalSettingsStorage.getString(BookmarkFoldersCollapsedKey)?.toBooleanStrictOrNull() ?: false
             _feedRelayRedundancy.value = FeedRelayRedundancy.fromStorage(LocalSettingsStorage.getString(FeedRelayRedundancyKey))
+            LocalSettingsStorage.getString(ArticleAuthorFilterKey)
+                ?.let { stored -> ArticleAuthorFilter.entries.firstOrNull { it.name == stored } }
+                ?.let { _articleAuthorFilter.value = it }
             _footerConfigLoaded.value = true
             _loaded.value = true
         }
@@ -148,6 +157,13 @@ object DisplayPreferencesStore {
         _lastOpenedTab.value = value
         // 保存は並行して走るので、渡された値ではなくその時点の最新を書く（順序が入れ替わっても古い値で上書きしない）。
         scope.launch { _lastOpenedTab.value?.let { LocalSettingsStorage.putString(LastOpenedTabKey, it.storageId) } }
+    }
+
+    internal fun setArticleAuthorFilter(value: ArticleAuthorFilter) {
+        if (_articleAuthorFilter.value == value) return
+        _articleAuthorFilter.value = value
+        // 保存は並行して走るので、その時点の最新を書く（順序が入れ替わっても古い値で上書きしない）。
+        scope.launch { LocalSettingsStorage.putString(ArticleAuthorFilterKey, _articleAuthorFilter.value.name) }
     }
 
     internal fun setFeedRelayRedundancy(value: FeedRelayRedundancy) {
