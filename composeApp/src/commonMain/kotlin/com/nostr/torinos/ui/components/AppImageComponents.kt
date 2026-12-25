@@ -33,5 +33,8 @@ internal fun ComponentRegistry.Builder.addAppImageComponents(): ComponentRegistr
     addPlatformImageDecoders()
 }
 
-/** その版の標準のデコーダーでしか読めない形式のためのデコーダー。iOS は AVIF・HEIC を ImageIO で読む。 */
+/**
+ * その版の標準のデコーダーでは読めない形式のためのデコーダー。iOS は AVIF・HEIC を ImageIO で読む。
+ * GIF・アニメーション WebP を動かすデコーダーもここで足す（Android は coil-gif、iOS・Web は Skia の Codec）。
+ */
 internal expect fun ComponentRegistry.Builder.addPlatformImageDecoders()

@@ -58,6 +58,7 @@ import kotlin.math.max
 
 internal actual fun ComponentRegistry.Builder.addPlatformImageDecoders() {
     add(ImageIoDecoder.Factory())
+    addAnimatedSkiaDecoder()
 }
 
 /**

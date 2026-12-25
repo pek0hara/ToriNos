@@ -55,6 +55,8 @@ fun buildNetworkImageRequest(
             scale(contentScale.toCoilScale())
         }
         if (!animate) {
+            // アニメーション用のデコーダーを使わせず、先頭のコマだけを読ませる。Transformation はキャッシュキーを分けるため残す。
+            extras[AnimateImagesKey] = false
             transformations(FirstFrameTransformation)
         }
     }

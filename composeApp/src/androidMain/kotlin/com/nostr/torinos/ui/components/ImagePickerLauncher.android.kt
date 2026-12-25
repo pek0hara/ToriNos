@@ -116,6 +116,12 @@ private fun loadImageBytesForUpload(
 ): Pair<ByteArray?, String?> = runCatching {
     val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
 
+    // 動く GIF・WebP は JPEG にすると先頭のコマだけになるので、元のままアップロードする。
+    if (mimeType == "image/gif" || mimeType == "image/webp") {
+        val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null to null
+        animatedImageMimeType(raw)?.let { return raw to it }
+    }
+
     val bounds = BitmapFactory.Options().apply {
         inJustDecodeBounds = true
     }

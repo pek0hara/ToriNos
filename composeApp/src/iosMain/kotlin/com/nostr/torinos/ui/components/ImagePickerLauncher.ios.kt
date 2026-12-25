@@ -22,9 +22,11 @@ import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
 import platform.Foundation.NSItemProvider
 import platform.Foundation.NSURL
+import platform.Foundation.create
 import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceCreateWithURL
+import platform.ImageIO.CGImageSourceGetType
 import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
 import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
 import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
@@ -87,8 +89,8 @@ actual fun rememberClipboardImageReader(
     val currentOnResult = rememberUpdatedState(onResult)
     return remember {
         {
-            val image = UIPasteboard.generalPasteboard.image
-            currentOnResult.value(image?.let(::createOptimizedImageData))
+            val pasteboard = UIPasteboard.generalPasteboard
+            currentOnResult.value(pasteboardAnimatedImageData(pasteboard) ?: pasteboard.image?.let(::createOptimizedImageData))
             restartKeyboardInput()
         }
     }
@@ -180,6 +182,20 @@ private fun createOptimizedImageData(url: NSURL): PickedImageData? {
     } ?: return null
 
     return try {
+        // 動く GIF・WebP は JPEG にすると先頭のコマだけになるので、元のままアップロードする。プレビューは先頭のコマ。
+        val raw = if (bridgedString(CGImageSourceGetType(source)) in AnimatedImageTypeIdentifiers) {
+            NSData.create(contentsOfURL = url)?.toByteArray()
+        } else {
+            null
+        }
+        val animatedMimeType = raw?.let(::animatedImageMimeType)
+        if (raw != null && animatedMimeType != null) {
+            return PickedImageData(
+                uploadBytes = raw,
+                previewBytes = source.jpegThumbnailBytes(maxDimension = PREVIEW_DIMENSION, quality = PREVIEW_JPEG_QUALITY) ?: raw,
+                mimeType = animatedMimeType,
+            )
+        }
         val uploadBytes = source.jpegThumbnailBytes(
             maxDimension = MAX_UPLOAD_DIMENSION,
             quality = UPLOAD_JPEG_QUALITY,
@@ -197,6 +213,35 @@ private fun createOptimizedImageData(url: NSURL): PickedImageData? {
         CFRelease(source)
     }
 }
+
+/**
+ * クリップボードの動く GIF。`UIPasteboard.image` で取ると先頭のコマだけの UIImage になるので、GIF のデータを先に見る。
+ */
+@OptIn(ExperimentalForeignApi::class)
+private fun pasteboardAnimatedImageData(pasteboard: UIPasteboard): PickedImageData? {
+    val data = AnimatedImageTypeIdentifiers.firstNotNullOfOrNull { pasteboard.dataForPasteboardType(it) } ?: return null
+    val raw = data.toByteArray()
+    val mimeType = animatedImageMimeType(raw) ?: return null
+    val dataRef = CFBridgingRetain(data)?.reinterpret<__CFData>()
+    val source = dataRef?.let {
+        try {
+            CGImageSourceCreateWithData(it, null)
+        } finally {
+            CFRelease(it)
+        }
+    }
+    val previewBytes = source?.let {
+        try {
+            it.jpegThumbnailBytes(maxDimension = PREVIEW_DIMENSION, quality = PREVIEW_JPEG_QUALITY)
+        } finally {
+            CFRelease(it)
+        }
+    }
+    return PickedImageData(uploadBytes = raw, previewBytes = previewBytes ?: raw, mimeType = mimeType)
+}
+
+/** 動く画像になりうる型（GIF・WebP の UTI）。クリップボードの型と、ImageIO が判定した種類に使う。 */
+private val AnimatedImageTypeIdentifiers = listOf("com.compuserve.gif", "org.webmproject.webp")
 
 @OptIn(ExperimentalForeignApi::class)
 private fun createOptimizedImageData(image: UIImage): PickedImageData? {

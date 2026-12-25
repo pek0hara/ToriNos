@@ -9,7 +9,7 @@ import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
 
 // Web版の画像選択はブラウザのファイル選択を使う。プロフィール画像・バナー・記事の画像は選んだ画像をそのまま返し、
-// 投稿・チャンネルの画像添付はネイティブと同じ大きさ・画質の JPEG に縮小してプレビューも作る。
+// 投稿・チャンネルの画像添付はネイティブと同じ大きさ・画質の JPEG に縮小してプレビューも作る。動く GIF・WebP は元のまま上げる。
 // クリップボード画像は未対応のまま。
 
 @Composable
@@ -40,12 +40,15 @@ actual fun rememberOptimizedImagePickerLauncher(
                 uploadQuality = UPLOAD_JPEG_QUALITY,
                 previewDimension = PREVIEW_DIMENSION,
                 previewQuality = PREVIEW_JPEG_QUALITY,
-                onPicked = { upload, preview ->
+                onPicked = { upload, preview, original ->
+                    // 動く GIF・WebP は JPEG にすると先頭のコマだけになるので、元のままアップロードする。プレビューは先頭のコマ。
+                    val originalBytes = original.toByteArray()
+                    val animatedMimeType = animatedImageMimeType(originalBytes)
                     currentOnResult(
                         PickedImageData(
-                            uploadBytes = upload.toByteArray(),
+                            uploadBytes = if (animatedMimeType != null) originalBytes else upload.toByteArray(),
                             previewBytes = preview.toByteArray(),
-                            mimeType = "image/jpeg",
+                            mimeType = animatedMimeType ?: "image/jpeg",
                         ),
                     )
                 },
@@ -97,7 +100,7 @@ private fun openOptimizedImageFilePicker(
     uploadQuality: Double,
     previewDimension: Int,
     previewQuality: Double,
-    onPicked: (Uint8Array, Uint8Array) -> Unit,
+    onPicked: (Uint8Array, Uint8Array, Uint8Array) -> Unit,
     onCancel: () -> Unit,
 ): Unit = js(
     """{
@@ -139,8 +142,12 @@ private fun openOptimizedImageFilePicker(
             .then(() => Promise.all([
                 encodeJpeg(image, maxUploadDimension, uploadQuality),
                 encodeJpeg(image, previewDimension, previewQuality),
+                // 動く GIF・WebP かは Kotlin 側で見るので、その形式のときだけ元のバイト列も渡す。
+                (file.type === 'image/gif' || file.type === 'image/webp')
+                    ? file.arrayBuffer().then((buffer) => new Uint8Array(buffer))
+                    : new Uint8Array(0),
             ]))
-            .then(([upload, preview]) => onPicked(upload, preview), () => onCancel())
+            .then(([upload, preview, original]) => onPicked(upload, preview, original), () => onCancel())
             .finally(() => URL.revokeObjectURL(url));
     });
     input.addEventListener('cancel', () => { if (settle()) onCancel(); });

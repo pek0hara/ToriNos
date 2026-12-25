@@ -79,10 +79,16 @@ kotlin {
                 implementation(libs.credentials.play.services.auth)
                 implementation(project.dependencies.platform(libs.firebase.bom))
                 implementation(libs.firebase.messaging)
+                implementation(libs.coil.gif)
             }
+        }
+        // iOS と Web で共通の、Skia で描く版のコード（GIF を動かすデコーダーなど）。
+        val skiaMain by creating {
+            dependsOn(commonMain)
         }
         val iosMain by creating {
             dependsOn(mobileMain)
+            dependsOn(skiaMain)
             dependencies {
                 implementation(libs.ktor.client.darwin)
                 implementation(libs.secp256k1.kmp)
@@ -93,6 +99,7 @@ kotlin {
         iosArm64Main.dependsOn(iosMain)
         iosSimulatorArm64Main.dependsOn(iosMain)
         val wasmJsMain by getting {
+            dependsOn(skiaMain)
             dependencies {
                 implementation(libs.ktor.client.js)
                 // kotlinx-datetime の JS 実装は名前付きタイムゾーンの DB を同梱しない。
