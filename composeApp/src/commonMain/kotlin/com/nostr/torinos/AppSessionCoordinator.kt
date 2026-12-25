@@ -591,7 +591,7 @@ internal fun AppSessionCoordinator(
             when (item) {
                 FooterItem.Feed -> selectFooterRoute("feed")
                 FooterItem.Journal -> if (ownPubkey != null) selectFooterRoute("journal")
-                FooterItem.Settings -> Unit
+                FooterItem.Settings, FooterItem.Profile -> Unit
                 else -> selectServiceTab(checkNotNull(item.serviceTab))
             }
         }
@@ -1418,6 +1418,7 @@ internal fun AppSessionCoordinator(
                         FooterItem.Feed -> currentRoute == "feed"
                         FooterItem.Journal -> currentRoute == "journal"
                         FooterItem.Settings -> isSettingsRoute
+                        FooterItem.Profile -> currentRoute == "myprofile"
                         else -> isServiceRoute && activeServiceTab == item.serviceTab
                     },
                     onClick = when (item) {
@@ -1446,6 +1447,9 @@ internal fun AppSessionCoordinator(
                         FooterItem.Settings -> {
                             { openSettings() }
                         }
+                        FooterItem.Profile -> {
+                            { requestOwnProfile() }
+                        }
                         else -> {
                             { selectServiceTab(checkNotNull(item.serviceTab)) }
                         }
@@ -1454,12 +1458,14 @@ internal fun AppSessionCoordinator(
             }
             // 設定でメニューへ移した項目は、右端の「メニュー」にまとめる。メニューが空ならメニュー自体を出さない。
             val footerDestinations = footerConfig.barItems.map(::footerDestination)
-            // 設定はタブを切り替えないので、メニューでは区切り線の下に分ける。
-            val footerMenuEntries = footerConfig.menuItems.filter { it != FooterItem.Settings }.map(::footerDestination)
-            val footerMenuTrailingEntries = footerConfig.menuItems.filter { it == FooterItem.Settings }.map(::footerDestination)
+            // 設定とプロフィールはタブを切り替えないので、メニューでは区切り線の下に分ける。
+            val footerMenuEntries = footerConfig.menuItems.filter { it.isTab }.map(::footerDestination)
+            val footerMenuTrailingEntries = footerConfig.menuItems.filterNot { it.isTab }.map(::footerDestination)
             // 広い画面のレールは下端に設定を固定で置くので、フッターの設定に従う並びからは除く。
             val railDestinations = footerConfig.barItems.filter { it != FooterItem.Settings }.map(::footerDestination)
             val railMenuEntries = footerMenuEntries
+            val railMenuTrailingEntries =
+                footerConfig.menuItems.filter { !it.isTab && it != FooterItem.Settings }.map(::footerDestination)
             // フッターを隠しているときのヘッダーの≡。フッターとメニューの項目をまとめて並べ、非表示の項目は出さない。
             val headerTabMenu = if (isFooterBarHidden) {
                 footerConfig.headerMenu().takeUnless { it.isEmpty }?.let { menu ->
@@ -1497,7 +1503,10 @@ internal fun AppSessionCoordinator(
                                             onClick = destination.onClick,
                                         )
                                     }
-                                    if (railMenuEntries.isNotEmpty()) FooterMenuButton(railMenuEntries) { selected, _, onClick ->
+                                    if (railMenuEntries.isNotEmpty() || railMenuTrailingEntries.isNotEmpty()) FooterMenuButton(
+                                        railMenuEntries,
+                                        trailingEntries = railMenuTrailingEntries,
+                                    ) { selected, _, onClick ->
                                         NavigationRailItem(
                                             icon = {
                                                 Icon(

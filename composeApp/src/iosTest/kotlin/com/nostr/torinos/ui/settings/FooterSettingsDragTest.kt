@@ -5,9 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
@@ -37,7 +39,7 @@ class FooterSettingsDragTest {
             up()
         }
         waitForIdle()
-        assertEquals(listOf(FooterItem.Feed, FooterItem.Chat, FooterItem.Journal), config.barItems)
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Channels, FooterItem.Journal), config.barItems)
     }
 
     @Test
@@ -57,7 +59,7 @@ class FooterSettingsDragTest {
             up()
         }
         waitForIdle()
-        assertEquals(listOf(FooterItem.Feed, FooterItem.Chat), config.barItems)
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Channels), config.barItems)
         assertEquals(FooterItem.Journal, config.menuItems.first())
     }
 
@@ -72,13 +74,76 @@ class FooterSettingsDragTest {
             }
         }
         val rowPx = with(density) { EditorRowHeight.toPx() }
-        onNodeWithTag(footerHandleTag(FooterItem.Chat)).performTouchInput {
+        onNodeWithTag(footerHandleTag(FooterItem.Channels)).performTouchInput {
             down(center)
             repeat(40) { moveBy(Offset(0f, -rowPx * 4 / 40)) }
             up()
         }
         waitForIdle()
-        assertEquals(listOf(FooterItem.Chat, FooterItem.Feed, FooterItem.Journal), config.barItems)
+        assertEquals(listOf(FooterItem.Channels, FooterItem.Feed, FooterItem.Journal), config.barItems)
+    }
+
+    @Test
+    fun dragFromTheItemIconStartsRightAway() = runComposeUiTest {
+        var config by mutableStateOf(FooterConfig.Default)
+        setContent {
+            LazyColumn {
+                item {
+                    FooterSettingsSection(config, { config = it }, showFooterBar = true, onShowFooterBarChange = {})
+                }
+            }
+        }
+        val rowPx = with(density) { EditorRowHeight.toPx() }
+        // 取っ手の右のアイコンの上からでも、長押しせずにつかめる。
+        onNodeWithTag(footerHandleTag(FooterItem.Journal)).performTouchInput {
+            down(Offset(width + with(density) { 20.dp.toPx() }, centerY))
+            repeat(20) { moveBy(Offset(0f, rowPx / 20)) }
+            up()
+        }
+        waitForIdle()
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Channels, FooterItem.Journal), config.barItems)
+    }
+
+    @Test
+    fun longPressOnTheNameThenDragMoves() = runComposeUiTest {
+        var config by mutableStateOf(FooterConfig.Default)
+        setContent {
+            LazyColumn {
+                item {
+                    FooterSettingsSection(config, { config = it }, showFooterBar = true, onShowFooterBarChange = {})
+                }
+            }
+        }
+        val rowPx = with(density) { EditorRowHeight.toPx() }
+        onNodeWithText("ジャーナル").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 100)
+            repeat(20) { moveBy(Offset(0f, rowPx / 20)) }
+            up()
+        }
+        waitForIdle()
+        assertEquals(listOf(FooterItem.Feed, FooterItem.Channels, FooterItem.Journal), config.barItems)
+    }
+
+    @Test
+    fun swipeOnTheNameWithoutLongPressDoesNotMove() = runComposeUiTest {
+        var config by mutableStateOf(FooterConfig.Default)
+        setContent {
+            LazyColumn {
+                item {
+                    FooterSettingsSection(config, { config = it }, showFooterBar = true, onShowFooterBarChange = {})
+                }
+            }
+        }
+        val rowPx = with(density) { EditorRowHeight.toPx() }
+        // 名前の上をすぐ動かすのはページのスクロール。並びは変えない。
+        onNodeWithText("ジャーナル").performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, rowPx / 20)) }
+            up()
+        }
+        waitForIdle()
+        assertEquals(FooterConfig.Default, config)
     }
 
     @Test

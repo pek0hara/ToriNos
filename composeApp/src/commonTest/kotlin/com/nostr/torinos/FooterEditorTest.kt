@@ -7,6 +7,7 @@ import com.nostr.torinos.FooterItem.Chat
 import com.nostr.torinos.FooterItem.Emojis
 import com.nostr.torinos.FooterItem.Feed
 import com.nostr.torinos.FooterItem.Journal
+import com.nostr.torinos.FooterItem.Profile
 import com.nostr.torinos.FooterItem.Settings
 import com.nostr.torinos.FooterItem.Status
 import kotlin.test.Test
@@ -23,33 +24,33 @@ class FooterEditorTest {
     @Test
     fun stepSwapsWithTheNeighborInTheSameZone() {
         val down = default.stepped(Journal, 1, showFooterBar = true)
-        assertEquals(listOf(Feed, Chat, Journal), down.barItems)
+        assertEquals(listOf(Feed, Channels, Journal), down.barItems)
         assertEquals(default, down.stepped(Journal, -1, showFooterBar = true))
 
         val menu = default.stepped(Articles, -1, showFooterBar = true)
-        assertEquals(listOf(Articles, Channels, Emojis, Status, Bookmarks, Settings), menu.menuItems)
+        assertEquals(listOf(Articles, Chat, Emojis, Status, Bookmarks, Settings, Profile), menu.menuItems)
     }
 
     @Test
     fun stepPastTheEndOfTheBarEntersTheTopOfTheMenu() {
-        val config = default.stepped(Chat, 1, showFooterBar = true)
+        val config = default.stepped(Channels, 1, showFooterBar = true)
         assertEquals(listOf(Feed, Journal), config.barItems)
-        assertEquals(listOf(Chat, Channels, Articles, Emojis, Status, Bookmarks, Settings), config.menuItems)
+        assertEquals(listOf(Channels, Chat, Articles, Emojis, Status, Bookmarks, Settings, Profile), config.menuItems)
 
-        assertEquals(default, config.stepped(Chat, -1, showFooterBar = true))
+        assertEquals(default, config.stepped(Channels, -1, showFooterBar = true))
     }
 
     @Test
     fun stepPastTheTopOfTheMenuEntersTheEndOfTheBar() {
-        val config = default.stepped(Channels, -1, showFooterBar = true)
-        assertEquals(listOf(Feed, Journal, Chat, Channels), config.barItems)
-        assertEquals(listOf(Articles, Emojis, Status, Bookmarks, Settings), config.menuItems)
+        val config = default.stepped(Chat, -1, showFooterBar = true)
+        assertEquals(listOf(Feed, Journal, Channels, Chat), config.barItems)
+        assertEquals(listOf(Articles, Emojis, Status, Bookmarks, Settings, Profile), config.menuItems)
     }
 
     @Test
     fun stepPastTheEndOfTheMenuHidesAndBackRestoresBeforeSettings() {
         val hidden = default.stepped(Bookmarks, 1, showFooterBar = true)
-        assertEquals(listOf(Channels, Articles, Emojis, Status, Settings), hidden.menuItems)
+        assertEquals(listOf(Chat, Articles, Emojis, Status, Settings, Profile), hidden.menuItems)
         assertEquals(listOf(Bookmarks), hidden.hiddenItems)
 
         assertEquals(default, hidden.stepped(Bookmarks, -1, showFooterBar = true))
@@ -67,19 +68,19 @@ class FooterEditorTest {
     fun feedNeverLeavesTheBar() {
         assertEquals(default, default.stepped(Feed, -1, showFooterBar = true))
         val last = default.stepped(Feed, 1, showFooterBar = true).stepped(Feed, 1, showFooterBar = true)
-        assertEquals(listOf(Journal, Chat, Feed), last.barItems)
+        assertEquals(listOf(Journal, Channels, Feed), last.barItems)
         assertEquals(last, last.stepped(Feed, 1, showFooterBar = true))
     }
 
     @Test
     fun settingsInTheMenuJumpsToTheBarOrToHidden() {
         val up = default.stepped(Settings, -1, showFooterBar = true)
-        assertEquals(listOf(Feed, Journal, Chat, Settings), up.barItems)
-        assertEquals(listOf(Channels, Articles, Emojis, Status, Bookmarks), up.menuItems)
+        assertEquals(listOf(Feed, Journal, Channels, Settings), up.barItems)
+        assertEquals(listOf(Chat, Articles, Emojis, Status, Bookmarks, Profile), up.menuItems)
 
         val down = default.stepped(Settings, 1, showFooterBar = true)
         assertEquals(listOf(Settings), down.hiddenItems)
-        assertEquals(listOf(Channels, Articles, Emojis, Status, Bookmarks), down.menuItems)
+        assertEquals(listOf(Chat, Articles, Emojis, Status, Bookmarks, Profile), down.menuItems)
     }
 
     @Test
@@ -99,9 +100,9 @@ class FooterEditorTest {
 
     @Test
     fun withoutTheBarStepInsideTheVisibleItemsIsMoveVisible() {
-        assertEquals(default.moveVisible(Chat, 1), default.stepped(Chat, 1, showFooterBar = false))
+        assertEquals(default.moveVisible(Channels, 1), default.stepped(Channels, 1, showFooterBar = false))
         assertEquals(default.moveVisible(Journal, -1), default.stepped(Journal, -1, showFooterBar = false))
-        assertEquals(default.barItems.size, default.stepped(Chat, 1, showFooterBar = false).barItems.size)
+        assertEquals(default.barItems.size, default.stepped(Channels, 1, showFooterBar = false).barItems.size)
     }
 
     @Test
@@ -111,7 +112,7 @@ class FooterEditorTest {
 
         val back = hidden.stepped(Bookmarks, -1, showFooterBar = false)
         assertEquals(FooterPlacement.Menu, back.placementOf(Bookmarks))
-        assertEquals(Bookmarks, back.menuItems.dropLast(1).last())
+        assertEquals(Bookmarks, back.menuItems.dropLast(2).last())
     }
 
     @Test
@@ -125,12 +126,12 @@ class FooterEditorTest {
     @Test
     fun toggleHiddenHidesAndRestoresToTheMenu() {
         val hidden = default.toggleHidden(Journal)
-        assertEquals(listOf(Feed, Chat), hidden.barItems)
+        assertEquals(listOf(Feed, Channels), hidden.barItems)
         assertEquals(listOf(Journal), hidden.hiddenItems)
 
         val back = hidden.toggleHidden(Journal)
         assertEquals(FooterPlacement.Menu, back.placementOf(Journal))
-        assertEquals(listOf(Journal, Settings), back.menuItems.takeLast(2))
+        assertEquals(listOf(Journal, Settings, Profile), back.menuItems.takeLast(3))
     }
 
     @Test
@@ -148,13 +149,14 @@ class FooterEditorTest {
                 FooterEditorRow.Header(FooterPlacement.Bar),
                 FooterEditorRow.Item(Feed, FooterPlacement.Bar),
                 FooterEditorRow.Item(Journal, FooterPlacement.Bar),
-                FooterEditorRow.Item(Chat, FooterPlacement.Bar),
+                FooterEditorRow.Item(Channels, FooterPlacement.Bar),
                 FooterEditorRow.Header(FooterPlacement.Menu),
-                FooterEditorRow.Item(Channels, FooterPlacement.Menu),
+                FooterEditorRow.Item(Chat, FooterPlacement.Menu),
                 FooterEditorRow.Item(Articles, FooterPlacement.Menu),
                 FooterEditorRow.Item(Emojis, FooterPlacement.Menu),
                 FooterEditorRow.Item(Bookmarks, FooterPlacement.Menu),
                 FooterEditorRow.Item(Settings, FooterPlacement.Menu),
+                FooterEditorRow.Item(Profile, FooterPlacement.Menu),
                 FooterEditorRow.Header(FooterPlacement.Hidden),
                 FooterEditorRow.Item(Status, FooterPlacement.Hidden),
             ),
@@ -168,16 +170,69 @@ class FooterEditorTest {
         assertEquals(FooterEditorRow.Header(FooterPlacement.Menu), rows.first())
         assertEquals(
             default.visibleItems.map { FooterEditorRow.Item(it, FooterPlacement.Menu) },
-            rows.drop(1).dropLast(1),
+            rows.drop(1).dropLast(2),
         )
-        assertEquals(FooterEditorRow.Header(FooterPlacement.Hidden), rows.last())
+        assertEquals(FooterEditorRow.Header(FooterPlacement.Hidden), rows[rows.size - 2])
+        assertEquals(FooterEditorRow.Empty(FooterPlacement.Hidden), rows.last())
+    }
+
+    @Test
+    fun emptyZoneGetsAPlaceholderRow() {
+        // 非表示が空でも、行き先が見えるように案内の行を出す。中身があれば出さない。
+        val rows = default.editorRows(showFooterBar = true)
+        assertEquals(
+            listOf(FooterEditorRow.Header(FooterPlacement.Hidden), FooterEditorRow.Empty(FooterPlacement.Hidden)),
+            rows.takeLast(2),
+        )
+        val withHidden = default.setPlacement(Status, FooterPlacement.Hidden).editorRows(showFooterBar = true)
+        assertEquals(false, withHidden.any { it is FooterEditorRow.Empty })
+    }
+
+    @Test
+    fun placeholderDoesNotChangeTheStepDistance() {
+        // メニューの最後から非表示へ入ると、設定とプロフィールを飛び越すので3行。入った後は空の案内の行が消えるので数えない。
+        val before = default.editorRows(showFooterBar = true)
+        val after = default.stepped(Bookmarks, 1, showFooterBar = true).editorRows(showFooterBar = true)
+        assertEquals(FooterPlacement.Hidden, default.stepped(Bookmarks, 1, showFooterBar = true).placementOf(Bookmarks))
+        assertEquals(3, after.indexOfItem(Bookmarks) - before.indexOfItem(Bookmarks))
+    }
+
+    @Test
+    fun rowShiftsListOnlyRowsThatMoved() {
+        // 入れ替わった行は、前の位置から新しい位置へ滑らせる。差は「前 - 後」の行数。
+        val before = default.editorRows(showFooterBar = true)
+        val after = default.stepped(Journal, 1, showFooterBar = true).editorRows(showFooterBar = true)
+        assertEquals(mapOf(Journal.storageId to -1, Channels.storageId to 1), rowShifts(before, after))
+    }
+
+    @Test
+    fun rowShiftsIncludeHeadersCrossed() {
+        val before = default.editorRows(showFooterBar = true)
+        val after = default.stepped(Channels, 1, showFooterBar = true).editorRows(showFooterBar = true)
+        assertEquals(
+            mapOf(Channels.storageId to -1, FooterEditorRow.Header(FooterPlacement.Menu).key to 1),
+            rowShifts(before, after),
+        )
+    }
+
+    @Test
+    fun groupsSpanTheRowsUnderEachHeader() {
+        val rows = default.editorRows(showFooterBar = true)
+        assertEquals(
+            listOf(
+                EditorGroup(FooterPlacement.Bar, first = 1, last = 3),
+                EditorGroup(FooterPlacement.Menu, first = 5, last = 11),
+                EditorGroup(FooterPlacement.Hidden, first = 13, last = 13),
+            ),
+            editorGroups(rows),
+        )
     }
 
     @Test
     fun eachStepMovesTheRowByItsDistanceInTheEditor() {
         // ドラッグの残りの量を、行の位置の変化から出す。見出しをまたいでも1行分。
         val before = default.editorRows(showFooterBar = true)
-        val after = default.stepped(Chat, 1, showFooterBar = true).editorRows(showFooterBar = true)
-        assertEquals(1, after.indexOfItem(Chat) - before.indexOfItem(Chat))
+        val after = default.stepped(Channels, 1, showFooterBar = true).editorRows(showFooterBar = true)
+        assertEquals(1, after.indexOfItem(Channels) - before.indexOfItem(Channels))
     }
 }
