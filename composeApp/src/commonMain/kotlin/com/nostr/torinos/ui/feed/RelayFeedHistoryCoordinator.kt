@@ -194,10 +194,9 @@ internal class RelayFeedHistoryCoordinator(
         settleJob = null
         foregroundLoading = false
         loadMoreDeferred = false
-        collectors.values.forEach { it.cancel() }
-        collectors.clear()
-        relays.values.forEach { relay ->
-            relay.openJob?.cancel()
+        val states = relays.values.toList()
+        stopOpeningAndCollectors(states)
+        states.forEach { relay ->
             if (relay.session != null || relay.opening || relay.retryJob != null) relay.needsResume = true
             relay.resumeWithBackoff = relay.retryJob != null
             relay.retryJob?.cancel()
@@ -208,9 +207,23 @@ internal class RelayFeedHistoryCoordinator(
             relay.page = null
             relay.lagging = false
             relay.graceJob?.cancel()
-            relay.requestToken++
         }
         publishState()
+    }
+
+    /**
+     * 開きかけの取得と、受け取り中の取得を止める。
+     *
+     * 画面のスコープ（Main.immediate）では、取得を止めるとその場で後片付けが走る。同じリレーの取得は1つずつなので
+     * （[RelayFetchArbiter]）、閉じた取得が順番を空けると、待っていた別レーンの取得がその場で開き、[collectors] に足す。
+     * そこで、先に要求の番号を進めて開きかけの取得を止め（開いてしまっても自分で閉じる）、表は写してから空にして止める。
+     */
+    private fun stopOpeningAndCollectors(states: List<RelayState>) {
+        states.forEach { it.requestToken++ }
+        states.forEach { it.openJob?.cancel() }
+        val stopping = collectors.values.toList()
+        collectors.clear()
+        stopping.forEach { it.cancel() }
     }
 
     fun resume() {
@@ -254,10 +267,9 @@ internal class RelayFeedHistoryCoordinator(
         active = false
         settleJob?.cancel()
         settleJob = null
-        collectors.values.forEach { it.cancel() }
-        collectors.clear()
-        relays.values.forEach { relay ->
-            relay.openJob?.cancel()
+        val states = relays.values.toList()
+        stopOpeningAndCollectors(states)
+        states.forEach { relay ->
             relay.retryJob?.cancel()
             relay.graceJob?.cancel()
             relay.session?.let { session -> scope.launch { session.close() } }
