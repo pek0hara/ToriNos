@@ -7,6 +7,7 @@ import com.nostr.torinos.network.RelayTarget
 import com.nostr.torinos.network.SubscriptionSession
 import com.nostr.torinos.network.SubscriptionSignal
 import com.nostr.torinos.network.SubscriptionSpec
+import com.nostr.torinos.network.outbox.RoutedFilters
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -33,6 +34,47 @@ class JournalEventSourceTest {
     private val request = JournalFetchPlanner.forRange(
         listOf(sep1, sep2), JournalCoverage(), setOf(Post), setOf(OWNER), null, clock,
     ).single()
+
+    @Test
+    fun allRelayRequestIsRoutedPerMember() = runTest {
+        val opened = mutableListOf<SubscriptionSpec>()
+        val routedTo = mutableListOf<List<NostrFilter>>()
+        val source = NostrJournalEventSource(
+            openSession = { spec ->
+                opened += spec
+                FakeSession(SubscriptionSignal.FetchCompleted(mapOf(FAST to RelayOutcome.Eose), timedOut = false))
+            },
+            route = { filters ->
+                routedTo += filters
+                RoutedFilters(filters, RelayTarget.Explicit(setOf(FAST)), mapOf(FAST to filters))
+            },
+        )
+
+        source.fetch(request)
+
+        // メンバーごとに書き込み先へ振り分ける（docs/relay-selection-outbox-design.md 5.1）。
+        assertEquals(listOf(request.filters), routedTo)
+        assertEquals(RelayTarget.Explicit(setOf(FAST)), opened.single().target)
+        assertEquals(setOf(FAST), opened.single().relayFilters.keys)
+        assertEquals(request.filters, opened.single().filters)
+    }
+
+    @Test
+    fun aRequestForChosenRelaysIsNotRouted() = runTest {
+        val opened = mutableListOf<SubscriptionSpec>()
+        val source = NostrJournalEventSource(
+            openSession = { spec ->
+                opened += spec
+                FakeSession(SubscriptionSignal.FetchCompleted(mapOf(SLOW to RelayOutcome.Eose), timedOut = false))
+            },
+            route = { error("プロフィールのリレーや取り直しは振り分けない") },
+        )
+
+        source.fetch(request.copy(target = RelayTarget.Explicit(setOf(SLOW))))
+
+        assertEquals(RelayTarget.Explicit(setOf(SLOW)), opened.single().target)
+        assertTrue(opened.single().relayFilters.isEmpty())
+    }
 
     @Test
     fun aRelayThatReachedItsLimitCutsTheResultAtItsOldestEvent() = runTest {

@@ -71,11 +71,31 @@ internal fun autoProfileRelay(
     /** リスト外のリレー。投稿があると分かったときだけ選ぶ（設計書 6.3）。 */
     outside: List<String> = emptyList(),
 ): String? {
-    val found = probe.values.filterIsInstance<JournalRelayProbeResult.HasPosts>()
+    val evidence = ProfileRelayEvidence(probe, failed)
+    val eligibleOutside = evidence.eligibleOutside(urls, outside)
+    if (current != null && (current in urls || current in eligibleOutside) && !evidence.avoided(current)) return current
+    val candidates = urls.filterNot(evidence::avoided)
+    val withPosts = evidence.byNewestPost(candidates + eligibleOutside)
+    fun List<String>.connectedFirst() = firstOrNull { it in connected } ?: firstOrNull()
+    return withPosts.firstOrNull()
+        ?: candidates.filter { it !in readOnly }.connectedFirst()
+        ?: candidates.connectedFirst()
+        ?: current?.takeIf { it in urls }
+        ?: urls.firstOrNull { it !in readOnly }
+        ?: urls.firstOrNull()
+}
+
+/** 問い合わせの結果とつながらないリレーから、避けるリレーと投稿の新しさを決める。 */
+private class ProfileRelayEvidence(
+    private val probe: Map<String, JournalRelayProbeResult>,
+    private val failed: Set<String>,
+) {
+    private val found = probe.values.filterIsInstance<JournalRelayProbeResult.HasPosts>()
     // どこかに投稿があれば投稿の新しさで比べ、リアクションだけのリレーは避ける（設計書 6.2）。
-    val comparesPosts = found.any { it.newestPostAt != null }
-    fun JournalRelayProbeResult.HasPosts.key(): Long? = if (comparesPosts) newestPostAt else newestAt
-    val newestAt = found.mapNotNull { it.key() }.maxOrNull()
+    private val comparesPosts = found.any { it.newestPostAt != null }
+    private fun JournalRelayProbeResult.HasPosts.key(): Long? = if (comparesPosts) newestPostAt else newestAt
+    private val newestAt = found.mapNotNull { it.key() }.maxOrNull()
+
     fun avoided(url: String): Boolean = url in failed || when (val result = probe[url]) {
         JournalRelayProbeResult.Empty, JournalRelayProbeResult.Refused -> true
         is JournalRelayProbeResult.HasPosts -> {
@@ -84,23 +104,46 @@ internal fun autoProfileRelay(
         }
         null -> false
     }
-    val outsideOnly = outside.filterNot { it in urls }
-    fun hasKnownPosts(url: String) = (probe[url] as? JournalRelayProbeResult.HasPosts)?.key() != null
-    val eligibleOutside = outsideOnly.filter { !avoided(it) && hasKnownPosts(it) }
-    if (current != null && (current in urls || current in eligibleOutside) && !avoided(current)) return current
-    val candidates = urls.filterNot(::avoided)
-    // 同じ新しさならリストが先（sortedByDescending は安定）。
-    val withPosts = (candidates + eligibleOutside)
-        .mapNotNull { url -> (probe[url] as? JournalRelayProbeResult.HasPosts)?.key()?.let { url to it } }
-        .sortedByDescending { it.second }
-        .map { it.first }
-    fun List<String>.connectedFirst() = firstOrNull { it in connected } ?: firstOrNull()
-    return withPosts.firstOrNull()
-        ?: candidates.filter { it !in readOnly }.connectedFirst()
-        ?: candidates.connectedFirst()
-        ?: current?.takeIf { it in urls }
-        ?: urls.firstOrNull { it !in readOnly }
-        ?: urls.firstOrNull()
+
+    private fun postKey(url: String): Long? = (probe[url] as? JournalRelayProbeResult.HasPosts)?.key()
+
+    /** リスト外のリレーは、投稿があると分かったときだけ候補にする（設計書 6.3）。 */
+    fun eligibleOutside(urls: List<String>, outside: List<String>): List<String> =
+        outside.filterNot { it in urls }.filter { !avoided(it) && postKey(it) != null }
+
+    /** 投稿があると分かったもの（新しい順）。同じ新しさなら[urls]の順（sortedByDescending は安定）。 */
+    fun byNewestPost(urls: List<String>): List<String> =
+        urls.mapNotNull { url -> postKey(url)?.let { url to it } }.sortedByDescending { it.second }.map { it.first }
+}
+
+/**
+ * プロフィールのジャーナルで読むリレー（docs/relay-selection-outbox-design.md 5.2）。並びは読む優先順。
+ *
+ * - 1本目は [autoProfileRelay] と同じ（今読んでいるものが避けるものでなければ移らない）。
+ * - 今読んでいるもの（[current]）で避けるものでないものは残す。読んでいる途中で入れ替えない。
+ * - 残りは、投稿があると分かったもの（新しい順）、受信用でないもの、受信用の順。それぞれ、つながっているものを先に。
+ * - [count] 本まで。null（本数の設定が「すべて」）なら避けるもの以外をすべて。
+ */
+internal fun profileJournalReadRelays(
+    urls: List<String>,
+    current: List<String>,
+    connected: Set<String>,
+    failed: Set<String>,
+    readOnly: Set<String> = emptySet(),
+    probe: Map<String, JournalRelayProbeResult> = emptyMap(),
+    outside: List<String> = emptyList(),
+    count: Int?,
+): List<String> {
+    val primary = autoProfileRelay(urls, current.firstOrNull(), connected, failed, readOnly, probe, outside)
+        ?: return emptyList()
+    val evidence = ProfileRelayEvidence(probe, failed)
+    val eligibleOutside = evidence.eligibleOutside(urls, outside)
+    val candidates = urls.filterNot(evidence::avoided)
+    val kept = current.filter { (it in candidates || it in eligibleOutside) }
+    val rest = candidates.filter { it !in readOnly }.sortedBy { it !in connected } +
+        candidates.filter { it in readOnly }.sortedBy { it !in connected }
+    val ordered = (listOf(primary) + kept + evidence.byNewestPost(candidates + eligibleOutside) + rest).distinct()
+    return if (count == null) ordered else ordered.take(count)
 }
 
 /** 自動で最初の1個を選んでよいか。投稿のあるリレーが見つかった、全部答えた、または待ちきった（[waitedOut]）。 */

@@ -180,7 +180,7 @@ internal fun ProfileJournal(
         showMemberControls = false,
         showRelaySelector = true,
         listAtTop = listAtTop,
-        emptyHint = "選択中のリレーにない投稿は出ません。一覧の上のリレーのボタンで切り替えられます。",
+        emptyHint = "この人のリレーリストから選んだリレーを読んでいます。一覧の上のリレーのボタンで、読んでいるリレーを確かめられます。",
         expandCalendarWhenEmpty = false,
         collapseCalendarRequest = headerCollapsed,
         expandOnScroll = false,

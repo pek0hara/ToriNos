@@ -15,12 +15,21 @@ import com.nostr.torinos.network.SubscriptionBehavior
 import com.nostr.torinos.network.SubscriptionSession
 import com.nostr.torinos.network.SubscriptionSignal
 import com.nostr.torinos.network.SubscriptionSpec
+import com.nostr.torinos.network.outbox.RoutedFilters
+import com.nostr.torinos.network.outbox.route
+import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.util.journalTraceLog
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+
+/** メンバーを書き込み先（もらったものは受け取り用）のリレーへ振り分ける。ゲストは振り分けない。 */
+internal fun journalAuthorRoute(session: AccountSession?): (suspend (List<NostrFilter>) -> RoutedFilters)? =
+    session?.authorRelays?.let { directory ->
+        { filters -> directory.route(filters, RelayStore.enabledRelayUrlsSnapshot()) }
+    }
 
 /** [JournalFetchRequest]を1回の有限購読で実行する。 */
 internal fun interface JournalEventSource {
@@ -35,14 +44,20 @@ internal fun interface JournalEngagementSource {
 /**
  * リレーごと・フィルターごとの件数から、件数の上限で打ち切られたかを判定する。
  * 件数を数えるため、他のリレーで受信済みのイベントを省く重複排除とキャッシュの再生を切る。結果はIDで重複を除く。
+ *
+ * 有効な全リレーへの取得（[RelayTarget.AllEnabled]）は、[route] があればメンバーごとに振り分ける
+ * （docs/relay-selection-outbox-design.md 5.1）。リレーを決めた取得（プロフィール、取り直し）はそのまま送る。
+ * 振り分けてもフィルターの順と種類はリレーごとに変わらないので、件数の数え方はそのまま使える。
  */
 internal class NostrJournalEventSource(
     private val openSession: suspend (SubscriptionSpec) -> SubscriptionSession = NostrRepository::openSubscription,
     private val timeoutMillis: Long = JOURNAL_FETCH_TIMEOUT_MS,
     private val maxLimit: (relayUrl: String) -> Int? = RelayLimits::maxLimit,
     private val settleMillis: Long = JOURNAL_SETTLE_MS,
+    private val route: (suspend (List<NostrFilter>) -> RoutedFilters)? = null,
 ) : JournalEventSource {
     override suspend fun fetch(request: JournalFetchRequest): JournalFetchResult {
+        val routed = route?.takeIf { request.target == RelayTarget.AllEnabled }?.invoke(request.filters)
         val received = mutableListOf<Pair<String, NostrEvent>>()
         val startedAt = kotlin.time.TimeSource.Monotonic.markNow()
         val completed = collectFetch(
@@ -50,10 +65,11 @@ internal class NostrJournalEventSource(
             spec = SubscriptionSpec(
                 id = journalSubscriptionId("journal"),
                 filters = request.filters,
-                target = request.target,
+                target = routed?.target ?: request.target,
                 behavior = SubscriptionBehavior.Fetch(timeoutMillis),
                 deduplicateEvents = false,
                 replayCachedEvents = false,
+                relayFilters = routed?.relayFilters.orEmpty(),
             ),
             onRelayEvent = { relayUrl, event -> received += relayUrl to event },
             settleMillis = settleMillis,

@@ -52,13 +52,12 @@ internal fun DraftListSheet(
 ) {
     val state by viewModel.state.collectAsState()
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
     val drafts = state.drafts
 
-    // 取得先のリレーが変わったときだけ読み直す。
-    val targetRelayUrl = selectedRelayUrl?.takeIf { it in relays } ?: relays.firstOrNull()
-    LaunchedEffect(targetRelayUrl) {
-        targetRelayUrl?.let(viewModel::load)
+    // 自分の下書きは有効な全リレーから読む（docs/relay-selection-outbox-design.md 5.1）。
+    val hasRelays = relays.isNotEmpty()
+    LaunchedEffect(hasRelays) {
+        if (hasRelays) viewModel.load(null)
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {

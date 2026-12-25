@@ -31,6 +31,8 @@ import com.nostr.torinos.journal.JournalRelayRetries
 import com.nostr.torinos.journal.JournalTimeline
 import com.nostr.torinos.journal.NostrJournalEngagementSource
 import com.nostr.torinos.journal.NostrJournalEventSource
+import com.nostr.torinos.journal.journalAuthorRoute
+import com.nostr.torinos.network.RelayTarget
 import com.nostr.torinos.journal.NostrJournalReferenceSource
 import com.nostr.torinos.journal.daysOfMonthUntil
 import com.nostr.torinos.journal.effectiveJournalKinds
@@ -107,7 +109,7 @@ internal class JournalController(
     accountSession: AccountSession? = null,
     scope: CoroutineScope,
     private val clock: JournalClock = JournalClock(),
-    private val eventSource: JournalEventSource = NostrJournalEventSource(),
+    private val eventSource: JournalEventSource = NostrJournalEventSource(route = journalAuthorRoute(accountSession)),
     private val engagementSource: JournalEngagementSource = NostrJournalEngagementSource(),
     private val referenceSource: JournalReferenceSource = NostrJournalReferenceSource(),
     private val profileSource: JournalProfileSource = JournalProfileSource.Repository,
@@ -144,6 +146,12 @@ internal class JournalController(
     )
     private var profileObserverJob: Job? = null
     private var relayUrl: String? = null
+    /**
+     * プロフィールのジャーナルで一緒に読むリレー（docs/relay-selection-outbox-design.md 5.2）。
+     * null なら [relayUrl] のとおり（null なら有効な全リレーからメンバーごとに振り分ける）。
+     * 件数・参照先は有効な全リレーから取る（[relayUrl] が null のときと同じ）。
+     */
+    private var readRelays: Set<String>? = null
     private var hasConfiguredRelayUrl = false
     /** 保存したメンバーを読み終えたか。読み終えるまでは、後で取り直さないよう取得を始めない。 */
     private var hasLoadedMembers = !isSelf || ownPubkey == null
@@ -221,7 +229,7 @@ internal class JournalController(
             until = clock.startOfDay(thisMonth) - 1,
         ) ?: return
         val generation = monthGeneration
-        val result = eventSource.fetch(request)
+        val result = eventSource.fetch(request.forReadRelays())
         val classifyMembers = JournalMembers(members)
         val latest = result.events
             .filter { event ->
@@ -422,6 +430,7 @@ internal class JournalController(
         if (!hasConfiguredRelayUrl) return
         val relay = relayUrl
         if (relay != null && relay !in published.relays) return
+        if (readRelays?.none { it in published.relays } == true) return
         val members = currentMembers() ?: return
         val state = store.value
         val event = published.event
@@ -443,8 +452,23 @@ internal class JournalController(
         }
     }
 
+    /** [urls] を一緒に読む。空なら有効な全リレー（振り分け）。同じ組なら読み直さない。 */
+    fun setReadRelays(urls: Set<String>) {
+        val next = urls.takeIf { it.isNotEmpty() }
+        if (hasConfiguredRelayUrl && relayUrl == null && readRelays == next) {
+            log { "setReadRelays unchanged urls=$next isLoading=${store.value.isLoading}" }
+            if (store.value.isLoading) loadMonth(store.value.selectedMonth)
+            return
+        }
+        log { "setReadRelays urls=$next (previous=$readRelays) -> reset" }
+        hasConfiguredRelayUrl = true
+        relayUrl = null
+        readRelays = next
+        loadMonth(store.value.selectedMonth, reset = true)
+    }
+
     fun setRelayUrl(url: String?) {
-        if (hasConfiguredRelayUrl && relayUrl == url) {
+        if (hasConfiguredRelayUrl && relayUrl == url && readRelays == null) {
             log { "setRelayUrl unchanged url=$url isLoading=${store.value.isLoading}" }
             if (store.value.isLoading) loadMonth(store.value.selectedMonth)
             return
@@ -452,6 +476,7 @@ internal class JournalController(
         log { "setRelayUrl url=$url (previous=$relayUrl) -> reset" }
         hasConfiguredRelayUrl = true
         relayUrl = url
+        readRelays = null
         loadMonth(store.value.selectedMonth, reset = true)
     }
 
@@ -902,6 +927,12 @@ internal class JournalController(
         }
     }
 
+    /** 一緒に読むリレーがあれば、全リレーへの要求をそのリレーへ向ける。取り直し（1本を決めた要求）はそのまま。 */
+    private fun JournalFetchRequest.forReadRelays(): JournalFetchRequest {
+        val relays = readRelays ?: return this
+        return if (target == RelayTarget.AllEnabled) copy(target = RelayTarget.Explicit(relays)) else this
+    }
+
     private fun isCurrent(token: LoadToken): Boolean =
         monthGeneration == token.generation && store.value.selectedMonth == token.month
 
@@ -909,7 +940,7 @@ internal class JournalController(
         coroutineScope {
             requests.map { request ->
                 async {
-                    eventSource.fetch(request).also { result ->
+                    eventSource.fetch(request.forReadRelays()).also { result ->
                         loadStats.record(result)
                         log {
                             val dates = request.dates.let {

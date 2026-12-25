@@ -43,6 +43,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -97,13 +98,13 @@ import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.OutboxRelayObservations
 import com.nostr.torinos.network.RelayConnectionState
 import com.nostr.torinos.network.RelayStore
+import com.nostr.torinos.network.DisplayPreferencesStore
 import com.nostr.torinos.network.recommendedRelayUrls
 import com.nostr.torinos.ui.article.LocalMatometrSelectionEnabled
 import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.DeleteNoteDialog
 import com.nostr.torinos.ui.components.NoteSkeletonList
 import com.nostr.torinos.ui.components.QuotedEvent
-import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.ui.profile.AvatarCircle
 import com.nostr.torinos.util.journalTraceLog
 import kotlinx.coroutines.CancellationException
@@ -142,8 +143,6 @@ fun JournalScreen(
     },
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelayUrl by RelayStore.selectedMemoRelayUrl.collectAsState()
     val chrome = rememberJournalChromeState(accountKey, targetPubkey)
     val isUserJournal = targetPubkey != null
     val headerContentColor = MaterialTheme.colorScheme.onBackground
@@ -155,12 +154,7 @@ fun JournalScreen(
             Column {
             AppTopBar(
                 title = {
-                    RelaySelector(
-                        relays = relays,
-                        selectedRelayUrl = selectedRelayUrl,
-                        onRelaySelected = RelayStore::setSelectedMemoRelayUrl,
-                        onOpenRelaySettings = onOpenRelaySettings,
-                    )
+                    Text("ジャーナル", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = {
                     if (isUserJournal) {
@@ -439,8 +433,6 @@ internal fun JournalBody(
         viewModel.applyCalendarToggleRequest(toggleCalendarRequest)
     }
 
-    // プロフィールでその人のリストから選んだリレー。この画面だけの選択で、全体のリレーの選択は変えない。
-    var chosenProfileRelay by rememberSaveable(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
     // 自分で選んでいないときに読むリレー。つながらないと分かったら、リストの次へ移る。
     // 接続できなかったリレーは取得が終わると接続プールから外れて見えなくなるため、ここで覚えておく。
     val profileRelayUrls = profileRelays?.urls.orEmpty()
@@ -510,16 +502,45 @@ internal fun JournalBody(
     }
     val relayChoice = journalRelayChoice(
         profileRelays,
-        chosenProfileRelay ?: nextAutoRelay,
+        nextAutoRelay,
         relays,
         selectedRelayUrl,
         awaitingAutoRelay = nextAutoRelay == null,
         outsideRelays = outsideRelayUrls,
     )
-    LaunchedEffect(relayChoice?.active) {
-        val active = relayChoice?.active ?: return@LaunchedEffect
+    // プロフィールでは、その人のリストから本数の設定どおりに選んだリレーを一緒に読む（docs/relay-selection-outbox-design.md 5.2）。
+    val redundancy by DisplayPreferencesStore.feedRelayRedundancy.collectAsState()
+    var readRelays by remember(accountKey, targetPubkey) { mutableStateOf(emptyList<String>()) }
+    val nextReadRelays = if (relayChoice?.isProfileList == true) {
+        profileJournalReadRelays(
+            urls = profileRelayUrls,
+            current = readRelays,
+            connected = connectionStates.filterValues { it == RelayConnectionState.Connected }.keys,
+            failed = failedProfileRelays,
+            readOnly = profileRelays?.readOnly.orEmpty(),
+            probe = relayProbe?.results.orEmpty(),
+            outside = outsideRelayUrls,
+            count = redundancy.relays,
+        )
+    } else {
+        emptyList()
+    }
+    if (nextReadRelays != readRelays) SideEffect { readRelays = nextReadRelays }
+    // 自分のジャーナルと、リレーリストが無い人は、有効な全リレーからメンバーごとに振り分けて読む（5.1）。
+    val hasRelays = relays.isNotEmpty()
+    val readsProfileList = relayChoice?.isProfileList
+    LaunchedEffect(isUserJournal, readsProfileList, readRelays, hasRelays) {
+        when {
+            !isUserJournal -> if (!hasRelays) return@LaunchedEffect
+            readsProfileList == null -> return@LaunchedEffect
+            readsProfileList && readRelays.isEmpty() -> return@LaunchedEffect
+        }
         delay(JournalInitialLoadDelayMs)
-        viewModel.setRelayUrl(active)
+        if (isUserJournal && readsProfileList == true) {
+            viewModel.setReadRelays(readRelays.toSet())
+        } else {
+            viewModel.setReadRelays(emptySet())
+        }
     }
 
     LaunchedEffect(explicitlySelectedKinds) {
@@ -629,14 +650,16 @@ internal fun JournalBody(
             trailing = if (showRelaySelector) {
                 {
                     val isProfileList = relayChoice?.isProfileList == true
-                    RelayMenuButton(
-                        relays = relayChoice?.menuRelays ?: relays,
-                        selectedRelayUrl = relayChoice?.active ?: selectedRelayUrl,
-                        onRelaySelected = { url ->
-                            if (isProfileList) chosenProfileRelay = url else RelayStore.setSelectedMemoRelayUrl(url)
-                        },
+                    // 読んでいるリレーを確かめるだけ。切り替えはしない（5.2）。
+                    RelayStatusMenuButton(
+                        relays = if (isProfileList) relayChoice?.menuRelays.orEmpty() else relays,
+                        readingRelays = if (isProfileList) readRelays.toSet() else relays.toSet(),
                         onOpenRelaySettings = onOpenRelaySettings,
-                        menuDescription = if (isProfileList) "この人のリレーリスト" else "ジャーナルを取るリレー",
+                        menuDescription = if (isProfileList) {
+                            "この人のリレーリストから${readRelays.size}本を読んでいます"
+                        } else {
+                            "リレーリストが無いため、有効な全リレーから読んでいます"
+                        },
                         relayNotes = if (isProfileList) {
                             journalRelayNotes(
                                 urls = relayChoice?.menuRelays.orEmpty(),

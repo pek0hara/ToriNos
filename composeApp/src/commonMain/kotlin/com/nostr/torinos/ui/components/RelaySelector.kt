@@ -111,7 +111,7 @@ fun RelaySelector(
             expanded = expanded,
             onDismiss = { expanded = false },
             relays = relays,
-            selectedRelayUrl = selectedRelayUrl,
+            selectedRelayUrls = setOfNotNull(selectedRelayUrl),
             onRelaySelected = onRelaySelected,
             onOpenRelaySettings = onOpenRelaySettings,
             menuDescription = menuDescription,
@@ -150,7 +150,7 @@ fun RelayMenuButton(
             expanded = expanded,
             onDismiss = { expanded = false },
             relays = relays,
-            selectedRelayUrl = selectedRelayUrl,
+            selectedRelayUrls = setOfNotNull(selectedRelayUrl),
             onRelaySelected = onRelaySelected,
             onOpenRelaySettings = onOpenRelaySettings,
             menuDescription = menuDescription,
@@ -159,14 +159,53 @@ fun RelayMenuButton(
     }
 }
 
-/** リレーの一覧（選んでいるものに印）と「リレー設定」のプルダウン。 */
+/**
+ * 読んでいるリレーを確かめるボタン（docs/relay-selection-outbox-design.md 5.2）。切り替えはしない。
+ * 一覧の各リレーに接続状態と説明を出し、[readingRelays] には「読んでいる」と印を付ける。
+ */
+@Composable
+fun RelayStatusMenuButton(
+    relays: List<String>,
+    readingRelays: Set<String>,
+    onOpenRelaySettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    menuDescription: String? = null,
+    relayNotes: Map<String, String> = emptyMap(),
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                Icons.Outlined.Dns,
+                contentDescription = "読んでいるリレー（${readingRelays.size}本）",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        RelaySelectorMenu(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            // 読んでいるものを先に並べる。
+            relays = relays.sortedBy { it !in readingRelays },
+            selectedRelayUrls = readingRelays,
+            onRelaySelected = null,
+            onOpenRelaySettings = onOpenRelaySettings,
+            menuDescription = menuDescription,
+            relayNotes = relayNotes.toMutableMap().apply {
+                readingRelays.forEach { url -> this[url] = listOfNotNull("読んでいる", this[url]).joinToString("・") }
+            },
+        )
+    }
+}
+
+/** リレーの一覧（選んでいるものに印）と「リレー設定」のプルダウン。[onRelaySelected] が null なら見るだけ。 */
 @Composable
 private fun RelaySelectorMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     relays: List<String>,
-    selectedRelayUrl: String?,
-    onRelaySelected: (String) -> Unit,
+    selectedRelayUrls: Set<String>,
+    onRelaySelected: ((String) -> Unit)?,
     onOpenRelaySettings: () -> Unit,
     menuDescription: String?,
     relayNotes: Map<String, String>,
@@ -211,11 +250,13 @@ private fun RelaySelectorMenu(
                 supportingText = listOfNotNull(host.takeIf { it != name }, relayNotes[url])
                     .joinToString(" · ")
                     .ifEmpty { null },
-                selected = url == selectedRelayUrl,
+                selected = url in selectedRelayUrls,
                 leadingIcon = { RelayMenuIcon(name, relayIconUrl(url, information?.icon), state) },
                 onClick = {
-                    onDismiss()
-                    onRelaySelected(url)
+                    if (onRelaySelected != null) {
+                        onDismiss()
+                        onRelaySelected(url)
+                    }
                 },
             )
         }

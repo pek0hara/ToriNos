@@ -991,6 +991,41 @@ class JournalControllerTest {
     }
 
     @Test
+    fun profileJournalReadsTheChosenRelaysTogether() = runTest {
+        val relay = FakeRelay(post("theirs", pubkey = OTHER))
+        val controller = JournalController(
+            targetPubkey = OTHER,
+            accountSession = session(),
+            scope = backgroundScope,
+            clock = utcClock(),
+            eventSource = relay,
+            engagementSource = FakeEngagement(emptyList()),
+            referenceSource = NoReferences,
+            profileSource = NoProfiles,
+            initialDateSelected = true,
+        )
+
+        // その人のリストから選んだ2本を一緒に読む（docs/relay-selection-outbox-design.md 5.2）。
+        controller.setReadRelays(setOf("wss://a", "wss://b"))
+        settle()
+        assertTrue(relay.requests.isNotEmpty())
+        assertTrue(relay.requests.all { it.target == RelayTarget.Explicit(setOf("wss://a", "wss://b")) })
+        assertEquals(listOf("theirs"), controller.state.value.visibleEntries.map { it.event.id })
+
+        // 同じ組なら読み直さない。
+        val before = relay.requests.size
+        controller.setReadRelays(setOf("wss://b", "wss://a"))
+        settle()
+        assertEquals(before, relay.requests.size)
+
+        // 組が変われば読み直す。
+        controller.setReadRelays(setOf("wss://a"))
+        settle()
+        assertTrue(relay.requests.drop(before).isNotEmpty())
+        assertTrue(relay.requests.drop(before).all { it.target == RelayTarget.Explicit(setOf("wss://a")) })
+    }
+
+    @Test
     fun othersJournalStartsWithThatUserAndAddsMembersWithoutSaving() = runTest {
         val friend = hexId(2)
         val storage = FakeMemberStorage(hexId(1))
