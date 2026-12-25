@@ -1,6 +1,7 @@
 package com.nostr.torinos.ui.feed
 
 import com.nostr.torinos.model.NostrEvent
+import com.nostr.torinos.network.outbox.assignAuthorsToRelays
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

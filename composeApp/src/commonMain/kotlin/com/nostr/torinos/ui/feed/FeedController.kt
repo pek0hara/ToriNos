@@ -46,6 +46,8 @@ import com.nostr.torinos.model.quotedEventIds
 import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.model.reportNoteTags
 import com.nostr.torinos.network.NostrRepository
+import com.nostr.torinos.network.outbox.assignAuthorsToRelays
+import com.nostr.torinos.network.outbox.relayFiltersFor
 import com.nostr.torinos.network.RelayConnectionState
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
@@ -1423,9 +1425,7 @@ internal class FeedController(
         liveSince = since
         val filters = feedFilters(since = (since - LIVE_OVERLAP_SECONDS).coerceAtLeast(0L), includeNotes = true)
         // 割り当てがあれば、リレーごとに担当の投稿者だけを送る。
-        val relayFilters = outboxPlan?.authorsByRelay()?.mapValues { (_, authors) ->
-            filters.map { filter -> if (filter.authors != null) filter.copy(authors = authors) else filter }
-        }
+        val relayFilters = outboxPlan?.authorsByRelay()?.let { relayFiltersFor(filters, it) }
         val target = relayFilters?.let { RelayTarget.Explicit(it.keys) } ?: relayTarget
         val existing = liveSession
         if (existing != null) {

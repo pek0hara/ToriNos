@@ -186,6 +186,12 @@ class AccountSession internal constructor(
     /** フォロータブが受け取った返信を、反応タブへ回す（docs/reaction-feed-design.md 第3版 G10）。 */
     val followedReplies = com.nostr.torinos.ui.feed.FollowedReplyShare()
     val relayListSynchronizer = RelayListSynchronizer(this, followRepository, relayStore, resources.scope)
+    /** 投稿者ごとに取得先のリレーを振り分ける窓口（docs/relay-selection-outbox-design.md 4.2）。 */
+    internal val authorRelays = com.nostr.torinos.network.outbox.AuthorRelayDirectory.forAccount(
+        ownPubkey = pubkey,
+        followed = { followRepository.followedPubkeys.value },
+        scope = resources.scope,
+    )
     internal val emojiAdoption = com.nostr.torinos.emoji.EmojiAdoptionRepository(pubkey, sessionId, resources.scope)
     val customEmojis = CustomEmojiRepository(pubkey, resources.scope)
     internal val emojiPreferenceSync = EmojiPreferenceSync(
