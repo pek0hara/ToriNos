@@ -788,7 +788,6 @@ internal fun FeedTimelinePane(
                 }
                 .distinctUntilChanged()
                 .collect { s ->
-                    com.nostr.torinos.util.appLog("[TLAT] autoload $s requested=$requested target=$loadOlderThan") // TEMP-VERIFY
                     if (s.initialLoad || s.loadingMore) return@collect
                     if (
                         !s.canLoadMore || s.oldestAt == null ||

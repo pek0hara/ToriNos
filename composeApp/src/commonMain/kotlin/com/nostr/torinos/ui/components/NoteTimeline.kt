@@ -245,18 +245,6 @@ fun NoteTimeline(
         initialPostIndex < 0 &&
         !initialPostSearchDone &&
         !isInitialPostHoldExpired
-    // TEMP-VERIFY
-    if (initialPostId != null) {
-        LaunchedEffect(state.events.size, state.events.indexOfFirst { it.id == initialPostId }, holdsRevealForInitialPost, initialReveal.isContentVisible, initialEventRevealRequest) {
-            com.nostr.torinos.util.appLog(
-                "[TLAT] t=${com.nostr.torinos.util.StartupTrace.elapsedMillis()} events=${state.events.size} " +
-                    "oldest=${state.events.lastOrNull()?.createdAt} idx=${state.events.indexOfFirst { it.id == initialPostId }} first=${timelineListState.firstVisibleItemIndex} hold=$holdsRevealForInitialPost " +
-                    "searchDone=$initialPostSearchDone expired=$isInitialPostHoldExpired handled=$isInitialPostHandled " +
-                    "visible=${initialReveal.isContentVisible} revealReq=$initialEventRevealRequest staged=$stageInitialEvents " +
-                    "initialLoad=${state.isInitialLoad} loadingMore=${state.isLoadingMore} canMore=${state.canLoadMore}",
-            )
-        }
-    }
     val currentEventsForScroll = rememberUpdatedState(state)
     // 対象へ飛んだあと、しばらく対象を先頭に保つ。
     var followsInitialPost by remember(initialPostId) { mutableStateOf(false) }
