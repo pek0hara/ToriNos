@@ -3,6 +3,7 @@ package com.nostr.torinos.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MediaMetadataTest {
@@ -57,19 +58,22 @@ class MediaMetadataTest {
         val imgur = MediaMetadata(url = "https://i.imgur.com/AbC123.png")
         val blossom = MediaMetadata(url = "https://alice.blossom.band/hash.jpg")
 
-        assertEquals("https://i.imgur.com/AbC123m.png", imgur.timelinePreviewUrl())
+        assertEquals("https://i.imgur.com/AbC123h.png", imgur.timelinePreviewUrl())
         assertEquals("https://alice.blossom.band/hash.jpg?w=360", blossom.timelinePreviewUrl(360))
         assertEquals("https://i.imgur.com/AbC123.png", imgur.url)
         assertFalse(MediaMetadata(url = "https://example.com/file.bin").isImage)
     }
 
     @Test
-    fun explicitThumbnailTakesPriorityOverProviderRule() {
+    fun explicitThumbnailIsOnlyAPlaceholder() {
         val media = MediaMetadata(
             url = "https://i.imgur.com/AbC123.png",
             thumbnailUrl = "https://cdn.example/thumb.webp",
         )
 
-        assertEquals("https://cdn.example/thumb.webp", media.timelinePreviewUrl())
+        assertEquals("https://i.imgur.com/AbC123h.png", media.timelinePreviewUrl())
+        assertEquals("https://cdn.example/thumb.webp", media.timelinePlaceholderUrl())
+        assertNull(media.copy(thumbnailUrl = media.url).timelinePlaceholderUrl())
+        assertNull(media.copy(thumbnailUrl = "not a url").timelinePlaceholderUrl())
     }
 }

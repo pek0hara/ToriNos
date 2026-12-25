@@ -97,13 +97,19 @@ fun parseNip94Entries(entries: List<String>): MediaMetadata? {
     )
 }
 
-/** Small image URL for a timeline; the original URL remains the open/download target. */
+/**
+ * タイムラインに出す画像の URL。拡大・保存には元の [MediaMetadata.url] を使う。
+ * 投稿の `thumb` は幅200px ほどのこともあり、引き伸ばすと粗いので使わない（[timelinePlaceholderUrl] で仮に出す）。
+ */
 fun MediaMetadata.timelinePreviewUrl(widthPx: Int = 720): String {
-    thumbnailUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { return it }
     imgurThumbnailUrl(url)?.let { return it }
     blossomThumbnailUrl(url, widthPx)?.let { return it }
     return url
 }
+
+/** [timelinePreviewUrl] が届くまで仮に出す、軽いサムネイルの URL。なければ null。 */
+fun MediaMetadata.timelinePlaceholderUrl(): String? =
+    thumbnailUrl?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it != url }
 
 private fun List<Pair<String, String>>.firstValue(key: String): String? =
     firstOrNull { it.first == key }?.second
@@ -139,7 +145,8 @@ private fun mediaKindFromUrl(url: String): MediaKind? {
 
 private fun imgurThumbnailUrl(url: String): String? {
     val match = IMGUR_IMAGE_REGEX.matchEntire(url) ?: return null
-    return "${match.groupValues[1]}${match.groupValues[2]}m.${match.groupValues[3]}${match.groupValues[4]}"
+    // h は長辺1024px まで。m（320px）では画面の幅に足りず粗くなる。
+    return "${match.groupValues[1]}${match.groupValues[2]}h.${match.groupValues[3]}${match.groupValues[4]}"
 }
 
 private fun blossomThumbnailUrl(url: String, widthPx: Int): String? {

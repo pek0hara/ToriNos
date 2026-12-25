@@ -73,6 +73,8 @@ fun NetworkImage(
     filterQuality: FilterQuality = FilterQuality.Medium,
     animate: Boolean = true,
     blurHash: String? = null,
+    /** [url] が届くまで仮に出す軽い画像。[url] を読めなかったときは、そのまま残す。 */
+    placeholderUrl: String? = null,
     onSuccessSize: ((androidx.compose.ui.geometry.Size) -> Unit)? = null,
     onError: ((AsyncImagePainter.State.Error) -> Unit)? = null,
     /** 認証が要る画像（Buzz のメディアなど）のヘッダー。 */
@@ -85,7 +87,7 @@ fun NetworkImage(
     val onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = onSuccessSize?.let { report ->
         { state -> report(state.painter.intrinsicSize) }
     }
-    if (blurHash == null) {
+    if (blurHash == null && placeholderUrl == null) {
         AsyncImage(
             model = model,
             contentDescription = contentDescription,
@@ -97,19 +99,34 @@ fun NetworkImage(
             modifier = modifier,
         )
     } else {
-        var showBlurHash by remember(url, blurHash) { mutableStateOf(true) }
+        var showPlaceholder by remember(url, blurHash, placeholderUrl) { mutableStateOf(true) }
         Box(modifier = modifier) {
-            if (showBlurHash) {
-                BlurHashPlaceholder(
-                    blurHash = blurHash,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            if (showPlaceholder) {
+                if (blurHash != null) {
+                    BlurHashPlaceholder(
+                        blurHash = blurHash,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (placeholderUrl != null) {
+                    val placeholderModel = remember(context, placeholderUrl, contentScale, maxDecodeSizePx, animate, headers) {
+                        buildNetworkImageRequest(context, placeholderUrl, contentScale, maxDecodeSizePx, animate, headers)
+                    }
+                    AsyncImage(
+                        model = placeholderModel,
+                        contentDescription = null,
+                        contentScale = contentScale,
+                        alignment = alignment,
+                        filterQuality = filterQuality,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             AsyncImage(
                 model = model,
                 contentDescription = contentDescription,
                 onSuccess = { state ->
-                    showBlurHash = false
+                    showPlaceholder = false
                     onSuccess?.invoke(state)
                 },
                 onError = onError,

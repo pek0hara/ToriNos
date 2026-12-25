@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nostr.torinos.model.MediaMetadata
+import com.nostr.torinos.model.timelinePlaceholderUrl
 import com.nostr.torinos.model.timelinePreviewUrl
 import kotlin.math.max
 
@@ -63,7 +64,8 @@ internal data class ExpandedImageState(
     val initialIndex: Int,
 )
 
-internal const val TimelineImageMaxDecodeSizePx = 720
+// 縦長の画像は高さ400dp（3倍の画面で1200px）まで広がる。720 では文字がぼやける。
+internal const val TimelineImageMaxDecodeSizePx = 1080
 internal const val TimelineGridImageMaxDecodeSizePx = 360
 internal val TimelineImageGridSpacing = 4.dp
 internal val TimelineImageGridShape = RoundedCornerShape(6.dp)
@@ -71,10 +73,11 @@ internal val TimelineImageGridShape = RoundedCornerShape(6.dp)
 /**
  * [ImagePreviewGrid] が実際に発行するリクエストと同じ URL・decode サイズ・scale になるよう、
  * プリフェッチ側もこの関数を通す（値がずれると別キャッシュエントリになり先読みが無駄になる）。
+ * サムネイルがあるときは軽いサムネイルだけを先読みし、元の画像は表示するときに取る。
  */
 internal fun firstImagePreviewRequest(context: PlatformContext, images: List<MediaMetadata>): ImageRequest? {
     val first = images.firstOrNull() ?: return null
-    val previewUrl = first.timelinePreviewUrl(TimelineImageMaxDecodeSizePx)
+    val previewUrl = first.timelinePlaceholderUrl() ?: first.timelinePreviewUrl(TimelineImageMaxDecodeSizePx)
     return if (images.size == 1) {
         buildNetworkImageRequest(
             context = context,
@@ -107,6 +110,7 @@ internal fun ImagePreviewGrid(
 ) {
     val imageUrls = images.map { it.url }
     val previewUrls = images.map { it.timelinePreviewUrl(TimelineImageMaxDecodeSizePx) }
+    val placeholderUrls = images.map { it.timelinePlaceholderUrl() }
     if (imageUrls.size == 1) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val media = images.first()
@@ -127,6 +131,7 @@ internal fun ImagePreviewGrid(
                 url = previewUrls.first(),
                 contentDescription = images.first().alt,
                 blurHash = images.first().blurhash,
+                placeholderUrl = placeholderUrls.first(),
                 contentScale = if (cropToWidth) ContentScale.Crop else ContentScale.Fit,
                 alignment = if (cropToWidth) Alignment.Center else Alignment.CenterStart,
                 maxDecodeSizePx = TimelineImageMaxDecodeSizePx,
@@ -156,9 +161,9 @@ internal fun ImagePreviewGrid(
             .clip(TimelineImageGridShape),
     ) {
         when (imageUrls.size) {
-            2 -> TwoImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, onImageClick)
-            3 -> ThreeImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, onImageClick)
-            else -> FourImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, onImageClick)
+            2 -> TwoImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, placeholderUrls, onImageClick)
+            3 -> ThreeImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, placeholderUrls, onImageClick)
+            else -> FourImageGrid(imageUrls, previewUrls, images.map { it.blurhash }, placeholderUrls, onImageClick)
         }
     }
 }
@@ -168,6 +173,7 @@ internal fun TwoImageGrid(
     imageUrls: List<String>,
     previewUrls: List<String>,
     blurHashes: List<String?>,
+    placeholderUrls: List<String?>,
     onImageClick: (List<String>, Int) -> Unit,
 ) {
     Row(
@@ -178,6 +184,7 @@ internal fun TwoImageGrid(
             GridImage(
                 url = url,
                 blurHash = blurHashes.getOrNull(index),
+                placeholderUrl = placeholderUrls.getOrNull(index),
                 modifier = Modifier.weight(1f),
                 onClick = { onImageClick(imageUrls, index) },
             )
@@ -190,6 +197,7 @@ internal fun ThreeImageGrid(
     imageUrls: List<String>,
     previewUrls: List<String>,
     blurHashes: List<String?>,
+    placeholderUrls: List<String?>,
     onImageClick: (List<String>, Int) -> Unit,
 ) {
     Row(
@@ -199,6 +207,7 @@ internal fun ThreeImageGrid(
         GridImage(
             url = previewUrls[0],
             blurHash = blurHashes.getOrNull(0),
+            placeholderUrl = placeholderUrls.getOrNull(0),
             modifier = Modifier.weight(1f),
             onClick = { onImageClick(imageUrls, 0) },
         )
@@ -209,12 +218,14 @@ internal fun ThreeImageGrid(
             GridImage(
                 url = previewUrls[1],
                 blurHash = blurHashes.getOrNull(1),
+                placeholderUrl = placeholderUrls.getOrNull(1),
                 modifier = Modifier.weight(1f),
                 onClick = { onImageClick(imageUrls, 1) },
             )
             GridImage(
                 url = previewUrls[2],
                 blurHash = blurHashes.getOrNull(2),
+                placeholderUrl = placeholderUrls.getOrNull(2),
                 modifier = Modifier.weight(1f),
                 onClick = { onImageClick(imageUrls, 2) },
             )
@@ -227,6 +238,7 @@ internal fun FourImageGrid(
     imageUrls: List<String>,
     previewUrls: List<String>,
     blurHashes: List<String?>,
+    placeholderUrls: List<String?>,
     onImageClick: (List<String>, Int) -> Unit,
 ) {
     Column(
@@ -244,6 +256,7 @@ internal fun FourImageGrid(
                         GridImage(
                             url = url,
                             blurHash = blurHashes.getOrNull(imageIndex),
+                            placeholderUrl = placeholderUrls.getOrNull(imageIndex),
                             onClick = { onImageClick(imageUrls, imageIndex) },
                         )
                         if (imageIndex == 3 && imageUrls.size > 4) {
@@ -263,6 +276,7 @@ internal fun FourImageGrid(
 internal fun GridImage(
     url: String,
     blurHash: String?,
+    placeholderUrl: String?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -270,6 +284,7 @@ internal fun GridImage(
         url = url,
         contentDescription = null,
         blurHash = blurHash,
+        placeholderUrl = placeholderUrl,
         contentScale = ContentScale.Crop,
         alignment = Alignment.Center,
         maxDecodeSizePx = TimelineGridImageMaxDecodeSizePx,
