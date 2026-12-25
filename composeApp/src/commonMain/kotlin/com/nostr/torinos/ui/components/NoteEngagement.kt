@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -351,6 +353,8 @@ internal fun ReactionSummaryRow(
     val openCustomEmoji = LocalCustomEmojiNavigator.current
     /** 長押しでリアクションした人を出しているチップ（[ReactionOption.key] か [LikeReactionGroupKey]）。 */
     var reactorsOpenFor by remember { mutableStateOf<String?>(null) }
+    // チップのタップは付ける／外すの切り替え（docs/haptic-feedback-design.md）。
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val reactorsByKey = remember(reactors?.events) {
         reactors?.events.orEmpty().groupBy { reactionGroupKey(it) }
             .mapValues { (_, events) -> events.map { it.pubkey }.distinct() }
@@ -387,7 +391,12 @@ internal fun ReactionSummaryRow(
                 selected = isLiked,
                 enabled = !hasOwnReaction || isLiked,
                 contentDescription = "いいね、${likeCount}件",
-                onClick = if (!hasOwnReaction || isLiked) onLike else null,
+                onClick = if (onLike != null && (!hasOwnReaction || isLiked)) {
+                    {
+                        haptic.perform(toggleCue(turningOn = !isLiked))
+                        onLike()
+                    }
+                } else null,
                 onLongClick = if (reactors != null) {
                     { openReactors(LikeReactionGroupKey) }
                 } else null,
@@ -417,6 +426,7 @@ internal fun ReactionSummaryRow(
                 contentDescription = ":${reaction.shortcode}:、${reaction.count}件",
                 onClick = if (onEmojiReact != null && (!hasOwnReaction || selected)) {
                     {
+                        haptic.perform(toggleCue(turningOn = !selected))
                         if (selected) {
                             onEmojiUnreact?.invoke(option)
                         } else {
@@ -460,6 +470,7 @@ internal fun ReactionSummaryRow(
                 contentDescription = "${reaction.content}、${reaction.count}件",
                 onClick = if (onEmojiReact != null && (!hasOwnReaction || selected)) {
                     {
+                        haptic.perform(toggleCue(turningOn = !selected))
                         if (selected) {
                             onEmojiUnreact?.invoke(option)
                         } else {
@@ -745,7 +756,18 @@ fun EngagementCount(
     onLongClick: (() -> Unit)? = null,
     onCountClick: (() -> Unit)? = null,
     reaction: ReactionOption? = null,
+    burst: Int = 0,
+    burstStyle: EngagementBurstStyle = EngagementBurstStyle.Pop,
 ) {
+    // burst が増えたときだけ動かす。画面に戻ってきたときに前回の分を再生しないよう、見た値を覚えておく。
+    val burstScale = remember { androidx.compose.animation.core.Animatable(1f) }
+    val burstRotation = remember { androidx.compose.animation.core.Animatable(0f) }
+    var seenBurst by remember { androidx.compose.runtime.mutableIntStateOf(burst) }
+    androidx.compose.runtime.LaunchedEffect(burst) {
+        if (burst == seenBurst) return@LaunchedEffect
+        seenBurst = burst
+        playEngagementBurst(burstStyle, burstScale, burstRotation)
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -763,6 +785,14 @@ fun EngagementCount(
             },
             contentAlignment = Alignment.Center,
         ) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = burstScale.value
+                    scaleY = burstScale.value
+                    rotationZ = burstRotation.value
+                },
+                contentAlignment = Alignment.Center,
+            ) {
             when (reaction) {
                 is ReactionOption.Custom -> {
                     var imageFailed by remember(reaction.imageUrl) { mutableStateOf(false) }
@@ -798,6 +828,7 @@ fun EngagementCount(
                     tint = tint,
                 )
             }
+            }
         }
         Box(
             modifier = if (onCountClick != null) {
@@ -823,3 +854,40 @@ fun EngagementCount(
     }
 }
 
+
+/** リアクションやリポストを押して付けたときの、アイコンの動き方。 */
+enum class EngagementBurstStyle {
+    /** 縮んでから弾んで戻る（リアクション）。 */
+    Pop,
+
+    /** 一回転しながら少し膨らむ（リポスト）。 */
+    Spin,
+}
+
+private suspend fun playEngagementBurst(
+    style: EngagementBurstStyle,
+    scale: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    rotation: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+) = kotlinx.coroutines.coroutineScope {
+    val bouncy = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.35f, stiffness = 500f)
+    when (style) {
+        EngagementBurstStyle.Pop -> {
+            rotation.snapTo(0f)
+            scale.snapTo(0.6f)
+            scale.animateTo(1f, bouncy)
+        }
+        EngagementBurstStyle.Spin -> {
+            launch {
+                rotation.snapTo(0f)
+                rotation.animateTo(
+                    360f,
+                    androidx.compose.animation.core.tween(durationMillis = 450, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                )
+                rotation.snapTo(0f)
+            }
+            scale.snapTo(1f)
+            scale.animateTo(1.25f, androidx.compose.animation.core.tween(durationMillis = 150))
+            scale.animateTo(1f, bouncy)
+        }
+    }
+}

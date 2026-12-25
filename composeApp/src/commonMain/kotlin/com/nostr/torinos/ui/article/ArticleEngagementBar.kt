@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.article
 
+import com.nostr.torinos.ui.components.HapticCue
 import com.nostr.torinos.ui.components.recordReactionUse
 import com.nostr.torinos.account.LocalAccountSession
 import androidx.compose.foundation.background
@@ -54,6 +55,8 @@ import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.ui.components.StandardEmojiPickerSheet
 import com.nostr.torinos.ui.components.DefaultReactionPickerMode
 import com.nostr.torinos.ui.components.HeartTapAction
+import com.nostr.torinos.ui.components.hapticCue
+import com.nostr.torinos.ui.components.perform
 import com.nostr.torinos.ui.components.heartTapAction
 import com.nostr.torinos.ui.components.rememberDefaultReaction
 
@@ -112,12 +115,14 @@ internal fun ArticleEngagementBar(
 
     if (showStandardEmojiPicker && actions != null && reactions?.hasOwnReaction == false) {
         val accountSession = LocalAccountSession.current
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         StandardEmojiPickerSheet(
             onDismiss = { showStandardEmojiPicker = false },
             defaultReactionMode = DefaultReactionPickerMode.Offer,
             onSelect = { option ->
                 showStandardEmojiPicker = false
                 accountSession.recordReactionUse(option)
+                haptic.perform(HapticCue.Confirm) // docs/haptic-feedback-design.md
                 actions.onReact(option)
             },
         )
@@ -142,6 +147,7 @@ private fun ArticleLikeButton(
     val isPending = reactions?.isReactionPending == true
     val canOperate = actions != null && reactions != null && !isPending
     val defaultReactionState = rememberDefaultReaction()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val onClick: (() -> Unit)? = when {
         !canOperate -> null
         reactions.hasOwnReaction && ownEmoji == null && !isLiked -> null
@@ -153,6 +159,7 @@ private fun ArticleLikeButton(
                 } else {
                     heartTapAction(isLiked, reactions.hasOwnReaction, null, defaultReactionState.value)
                 }
+                haptic.perform(action.hapticCue()) // docs/haptic-feedback-design.md
                 when (action) {
                     HeartTapAction.Like -> actions.onLike()
                     HeartTapAction.Unlike -> actions.onUnlike()

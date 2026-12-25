@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.post
 
+import com.nostr.torinos.ui.components.perform
+import com.nostr.torinos.ui.components.HapticCue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -489,8 +491,9 @@ private fun PostSheetContent(
                 Spacer(modifier = Modifier.size(4.dp))
                 Text("下書き", maxLines = 1)
             }
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             Button(
-                onClick = onPost,
+                onClick = { haptic.perform(HapticCue.Confirm); onPost() }, // docs/haptic-feedback-design.md
                 enabled = state.canPost,
             ) {
                 if (state.isPosting) {

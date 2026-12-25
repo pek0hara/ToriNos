@@ -155,6 +155,7 @@ fun AppMessageComposer(
     /** 本文の見た目だけを変える（メンションに色を付けるなど）。文字は変えない。 */
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     DismissKeyboardOnLeave()
     var value by remember { mutableStateOf(TextFieldValue(text)) }
     var showEmojiPicker by remember { mutableStateOf(false) }
@@ -325,7 +326,7 @@ fun AppMessageComposer(
                     )
                     // 送れるときだけ色の付いた丸ボタンにする。
                     IconButton(
-                        onClick = onSend,
+                        onClick = { haptic.perform(HapticCue.Confirm); onSend() }, // docs/haptic-feedback-design.md
                         enabled = enabled && !isSending && sendEnabled,
                         modifier = Modifier.size(40.dp),
                         shape = CircleShape,

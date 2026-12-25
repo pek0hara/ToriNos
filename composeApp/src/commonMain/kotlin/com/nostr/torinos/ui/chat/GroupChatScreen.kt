@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.chat
 
+import com.nostr.torinos.ui.components.perform
+import com.nostr.torinos.ui.components.hapticCue
 import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.keyboardAvoidingPadding
 import com.nostr.torinos.ui.components.ActionDropdownMenu
@@ -309,9 +311,12 @@ private fun GroupRoomScreen(ref: GroupRef, mode: GroupRoomMode, navigation: Grou
     val palette = state.communityEmojis.palette?.byShortcode.orEmpty()
     var pickerTarget by remember { mutableStateOf<GroupMessage?>(null) }
     var reactionMenuOpen by remember { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val react: (GroupMessage, ReactionOption) -> Unit = { message, option ->
+        val result = viewModel.react(message, option)
+        haptic.perform(result.hapticCue()) // docs/haptic-feedback-design.md
         // フィードと同じく、選んだときに「最近使った」に記録する。コミュニティの絵文字はアカウント全体には入れない。
-        if (viewModel.react(message, option) == GroupReactionResult.Added &&
+        if (result == GroupReactionResult.Added &&
             com.nostr.torinos.chat.recordsInAccountRecent(option, emojiPreferences.available)
         ) {
             session.recordReactionUse(option)

@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.article
 
+import com.nostr.torinos.ui.components.perform
+import com.nostr.torinos.ui.components.HapticCue
 import com.nostr.torinos.model.*
 
 import com.nostr.torinos.ui.components.recordReactionUse
@@ -204,12 +206,14 @@ private fun ArticleReactions(
     }
     if (showStandardEmojiPicker && actions != null && !reactions.hasOwnReaction) {
         val accountSession = LocalAccountSession.current
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
         StandardEmojiPickerSheet(
             onDismiss = { showStandardEmojiPicker = false },
             defaultReactionMode = DefaultReactionPickerMode.Offer,
             onSelect = { option ->
                 showStandardEmojiPicker = false
                 accountSession.recordReactionUse(option)
+                haptic.perform(HapticCue.Confirm) // docs/haptic-feedback-design.md
                 actions.onReact(option)
             },
         )

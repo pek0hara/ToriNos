@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.profile
 
+import com.nostr.torinos.ui.components.perform
+import com.nostr.torinos.ui.components.toggleCue
 import androidx.compose.material.icons.filled.WavingHand
 import com.nostr.torinos.yo.YoSendState
 import com.nostr.torinos.ui.components.CenteredInitial
@@ -837,11 +839,12 @@ private fun FollowButton(
     onUnfollow: () -> Unit,
 ) {
     val padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     when (isFollowing) {
-        true -> OutlinedButton(onClick = onUnfollow, enabled = !isFollowLoading, contentPadding = padding) {
+        true -> OutlinedButton(onClick = { haptic.perform(toggleCue(turningOn = false)); onUnfollow() }, enabled = !isFollowLoading, contentPadding = padding) {
             Text("フォロー中", maxLines = 1, softWrap = false)
         }
-        false -> Button(onClick = onFollow, enabled = !isFollowLoading, contentPadding = padding) {
+        false -> Button(onClick = { haptic.perform(toggleCue(turningOn = true)); onFollow() }, enabled = !isFollowLoading, contentPadding = padding) {
             Text("フォロー", maxLines = 1, softWrap = false)
         }
         null -> Unit
@@ -889,7 +892,8 @@ private fun FollowActionRow(
                 }
             }
         }
-        IconButton(onClick = onMuteToggle) {
+        val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+        IconButton(onClick = { haptic.perform(toggleCue(turningOn = !isMuted)); onMuteToggle() }) {
             Icon(
                 imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                 contentDescription = if (isMuted) "ミュートを解除" else "ミュート",

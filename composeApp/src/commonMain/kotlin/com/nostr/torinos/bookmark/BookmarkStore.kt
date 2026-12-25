@@ -211,13 +211,14 @@ class BookmarkStore internal constructor(
     /**
      * ボタンのタップ（B5、2026-12-03 改訂：リアクションに合わせる）。
      * ブックマークしていなければトップへ入れ、入っていれば（フォルダも含めて）全部から外す。
-     * 押した時点で表示を切り替え、送信中にもう一度押しても無視する。成功しても知らせは出さず、
-     * 失敗したら表示を戻して「ブックマークの保存（解除）に失敗しました」を出す。署名器の失敗はその理由を出す。
+     * 押した時点で表示を切り替え、送信中にもう一度押しても無視する（`null` を返す。触覚も鳴らさない）。
+     * 成功しても知らせは出さず、失敗したら表示を戻して「ブックマークの保存（解除）に失敗しました」を出す。
+     * 署名器の失敗はその理由を出す。
      */
-    fun tap(ref: BookmarkRef): BookmarkTapAction {
+    fun tap(ref: BookmarkRef): BookmarkTapAction? {
         val action = bookmarkTapAction(_membership.value[ref.key].orEmpty())
         // 送信中の操作があれば受け付けない（リアクションの begin と同じ）。
-        if (ref.key in _pendingItemKeys.value) return action
+        if (ref.key in _pendingItemKeys.value) return null
         when (action) {
             BookmarkTapAction.Add -> setMembership(ref, BookmarkListKey.Default, member = true)
             BookmarkTapAction.Remove -> removeEverywhere(ref)

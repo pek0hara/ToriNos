@@ -145,6 +145,9 @@ internal fun NoteCardContent(
     var showDetails by remember(event.id) { mutableStateOf(false) }
     var showReportDialog by remember(event.id) { mutableStateOf(false) }
     var showRepostMenu by remember(event.id) { mutableStateOf(false) }
+    // 押して付けたときだけアイコンを動かす。リレーから自分の反応が届いて変わったときは動かさない。
+    var reactionBurst by remember(event.id) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var repostBurst by remember(event.id) { androidx.compose.runtime.mutableIntStateOf(0) }
     var showStandardEmojiPicker by remember(event.id) { mutableStateOf(false) }
     var expandedImageState by remember(event.id) { mutableStateOf<ExpandedImageState?>(null) }
     var expandedEngagement by remember(event.id) { mutableStateOf<ExpandedEngagement?>(null) }
@@ -175,6 +178,7 @@ internal fun NoteCardContent(
             .firstOrNull { ownEmojiReactionEventIds.containsKey(it.key) }
     }
     val defaultReactionState = rememberDefaultReaction()
+    val haptic = LocalHapticFeedback.current
     val heartEnabled = when {
         isLiked -> onLike != null
         ownEmojiReaction != null -> onEmojiUnreact != null
@@ -190,6 +194,8 @@ internal fun NoteCardContent(
                 ownEmojiReaction = ownEmojiReaction,
                 defaultReaction = defaultReactionState.value.takeIf { onEmojiReact != null },
             )
+            haptic.perform(action.hapticCue()) // docs/haptic-feedback-design.md
+            if (action == HeartTapAction.Like || action is HeartTapAction.React) reactionBurst++
             when (action) {
                 HeartTapAction.Like, HeartTapAction.Unlike -> onLike?.invoke()
                 is HeartTapAction.React -> onEmojiReact?.invoke(action.option)
@@ -278,11 +284,13 @@ internal fun NoteCardContent(
             if (isMuted) {
                 ActionDropdownMenuItem("ミュートを解除", Icons.AutoMirrored.Outlined.VolumeUp, compact = true, onClick = {
                     closeMenu()
+                    haptic.perform(toggleCue(turningOn = false))
                     onUnmute?.invoke()
                 })
             } else {
                 ActionDropdownMenuItem("ユーザーをミュート", Icons.AutoMirrored.Outlined.VolumeOff, compact = true, onClick = {
                     closeMenu()
+                    haptic.perform(toggleCue(turningOn = true))
                     onMute?.invoke()
                 })
             }
@@ -303,7 +311,6 @@ internal fun NoteCardContent(
         }
     }
     var showLongPressMenu by remember(event.id) { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
 
     // 長押しのメニューはカードを基準に出す。Row の中に置くと、開いている間だけ間隔（spacedBy）がずれるので外に置く。
     Box {
@@ -313,7 +320,9 @@ internal fun NoteCardContent(
             canReact = onEmojiReact != null && !hasOwnReaction,
             selectedReactionKeys = ownEmojiReactionEventIds.keys,
             onSelectReaction = { option ->
-                if (ownEmojiReactionEventIds.containsKey(option.key)) onEmojiUnreact?.invoke(option) else onEmojiReact?.invoke(option)
+                val selected = ownEmojiReactionEventIds.containsKey(option.key)
+                haptic.perform(pickedReactionCue(selected))
+                if (selected) onEmojiUnreact?.invoke(option) else onEmojiReact?.invoke(option)
             },
             onOpenStandardEmojiPicker = { showStandardEmojiPicker = true },
             actionItems = { closeMenu -> noteActionMenuItems(closeMenu, true) },
@@ -653,8 +662,14 @@ internal fun NoteCardContent(
                                 // 押したらリポストと引用リポストを選ぶメニューを出す。引用できない画面ではそのままリポストする。
                                 onClick = if (onRepost != null && onQuote != null) {
                                     { showRepostMenu = true }
+                                } else if (onRepost != null) {
+                                    {
+                                        haptic.perform(toggleCue(turningOn = !isReposted))
+                                        if (!isReposted) repostBurst++
+                                        onRepost()
+                                    }
                                 } else {
-                                    onRepost
+                                    null
                                 },
                                 onCountClick = if (repostCount > 0) {
                                     {
@@ -663,6 +678,8 @@ internal fun NoteCardContent(
                                 } else {
                                     onOpenReposts
                                 },
+                                burst = repostBurst,
+                                burstStyle = EngagementBurstStyle.Spin,
                             )
                             ActionDropdownMenu(
                                 expanded = showRepostMenu,
@@ -674,6 +691,8 @@ internal fun NoteCardContent(
                                         Icons.Default.Repeat,
                                         onClick = {
                                             showRepostMenu = false
+                                            haptic.perform(toggleCue(turningOn = !isReposted))
+                                            if (!isReposted) repostBurst++
                                             onRepost()
                                         },
                                     )
@@ -724,6 +743,8 @@ internal fun NoteCardContent(
                                 } else {
                                     onOpenLikes
                                 },
+                                burst = reactionBurst,
+                                burstStyle = EngagementBurstStyle.Pop,
                             )
                         }
                         // リポストのカードでも、event は元の投稿なので元の作者へ送る。
@@ -776,6 +797,8 @@ internal fun NoteCardContent(
             onSelect = { option ->
                 showStandardEmojiPicker = false
                 accountSession.recordReactionUse(option)
+                haptic.perform(HapticCue.Confirm)
+                reactionBurst++
                 onEmojiReact?.invoke(option)
             },
         )

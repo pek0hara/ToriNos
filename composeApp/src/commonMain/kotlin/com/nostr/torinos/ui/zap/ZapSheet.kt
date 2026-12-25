@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.zap
 
+import com.nostr.torinos.ui.components.perform
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -89,7 +90,9 @@ internal fun ZapSheet(
         else -> minOf(280, endpoint.commentAllowed)
     }
 
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     fun send(sats: Long) {
+        haptic.perform(com.nostr.torinos.ui.components.HapticCue.Confirm) // docs/haptic-feedback-design.md
         ZapSettingsStore.setLastAmount(sats)
         session.zaps.send(target, sats, comment.take(commentLimit), allowPlainPayment = true)
         onDismiss()

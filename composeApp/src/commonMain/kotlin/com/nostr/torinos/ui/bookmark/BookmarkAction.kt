@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.bookmark
 
+import com.nostr.torinos.ui.components.hapticCue
+import com.nostr.torinos.ui.components.perform
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,13 +79,15 @@ internal fun BookmarkAction(ref: BookmarkRef?, hidden: Boolean = false, modifier
         store.membership.map { ref.key in it }.distinctUntilChanged()
     }.collectAsState(ref.key in store.membership.value)
     var showSheet by remember(ref.key) { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     // 送信中も薄くせず、押しても無視する（リアクションのボタンと同じ。判定はストア側）。
     Box(
         modifier = modifier
             .size(32.dp)
             .combinedClickable(
-                onClick = { store.tap(ref) },
+                // 送信中で無視されたタップ（null）では鳴らさない（docs/haptic-feedback-design.md H4）。
+                onClick = { haptic.perform(store.tap(ref).hapticCue()) },
                 onLongClick = { showSheet = true },
             ),
         contentAlignment = Alignment.Center,

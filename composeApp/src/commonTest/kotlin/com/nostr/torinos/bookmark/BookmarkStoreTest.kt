@@ -132,9 +132,10 @@ class BookmarkStoreTest {
         val gate = CompletableDeferred<Unit>()
         env.transport.fetchGate = gate
 
-        env.store.tap(BookmarkRef.note(a))
+        assertEquals(BookmarkTapAction.Add, env.store.tap(BookmarkRef.note(a)))
         testScheduler.runCurrent()
-        env.store.tap(BookmarkRef.note(a)) // 送信中のもう一度は無視
+        // 送信中のもう一度は無視し、触覚も鳴らさないよう null を返す（docs/haptic-feedback-design.md H4）
+        assertNull(env.store.tap(BookmarkRef.note(a)))
         testScheduler.runCurrent()
         assertEquals(setOf(default), env.store.membership.value[a])
 
