@@ -10,6 +10,7 @@ import com.nostr.torinos.model.UnicodeReaction
 import com.nostr.torinos.model.incrementedWith
 import com.nostr.torinos.model.incrementedWithUnicodeReaction
 import com.nostr.torinos.model.isSupportedTimelineComment
+import com.nostr.torinos.model.quoteTagTargets
 import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.model.toCustomReaction
 import com.nostr.torinos.model.toReactionOption
@@ -56,10 +57,7 @@ internal class JournalEngagementAggregator(
             changed += targetId
         }
         if (event.kind == 1) {
-            event.tags
-                .filter { it.firstOrNull() == "q" }
-                .mapNotNull { it.getOrNull(1) }
-                .distinct()
+            event.quoteTagTargets()
                 .filter { it in noteIds }
                 .forEach { quotedId ->
                     update(quotedId) { it.withRepostBy(event.pubkey) }

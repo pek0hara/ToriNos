@@ -4,6 +4,8 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.extractMentionedPubkeys
 import com.nostr.torinos.model.extractNostrAddressReferences
 import com.nostr.torinos.model.extractNostrEventReferences
+import com.nostr.torinos.model.isQuoteTag
+import com.nostr.torinos.model.quoteTagAuthorHint
 import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.network.TargetLoadState
 import com.nostr.torinos.network.isFullEventId
@@ -46,7 +48,7 @@ fun notificationRelevance(
             val tag = event.tags.firstOrNull { it.firstOrNull() == "e" && it.getOrNull(1) == replyId }
             add(replyId to tag?.getOrNull(4))
         }
-        event.tags.filter { it.firstOrNull() == "q" }.forEach { add(it.getOrNull(1) to it.getOrNull(3)) }
+        event.tags.filter { it.isQuoteTag() }.forEach { add(it.getOrNull(1) to it.quoteTagAuthorHint()) }
         extractNostrEventReferences(event.content).forEach { add(it.eventId to it.authorPubkey) }
     }
     val unknown = linkedSetOf<String>()

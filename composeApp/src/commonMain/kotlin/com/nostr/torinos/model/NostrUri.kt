@@ -141,6 +141,23 @@ fun NostrEvent.channelRootId(): String? {
         ?: eTags.firstOrNull()?.getOrNull(1)
 }
 
+/**
+ * タグで引用先として指しているもの。`q` タグと、`mention` の印の `e` タグ（NIP-18 の `q` より前の書き方）。
+ * `q` の値は記事などのアドレスのこともある。
+ */
+fun NostrEvent.quoteTagTargets(): List<String> = tags
+    .filter { it.isQuoteTag() }
+    .mapNotNull { it.getOrNull(1) }
+    .distinct()
+
+/** `q` タグか `mention` の印の `e` タグ。 */
+fun List<String>.isQuoteTag(): Boolean =
+    firstOrNull() == "q" || (firstOrNull() == "e" && getOrNull(3) == "mention")
+
+/** 引用タグの作者ヒント。`q` は添字3、`e` は添字3が印なので添字4（NIP-10）。 */
+fun List<String>.quoteTagAuthorHint(): String? =
+    if (firstOrNull() == "q") getOrNull(3) else getOrNull(4)
+
 fun quotedEventIds(event: NostrEvent): List<String> {
     val qTagIds = event.tags
         .filter { it.firstOrNull() == "q" }

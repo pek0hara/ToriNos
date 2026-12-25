@@ -56,6 +56,23 @@ class EngagementStoreTest {
     }
 
     @Test
+    fun mentionMarkedETagIsCountedAsQuote() {
+        // NIP-18 の q タグより前の書き方。俳句bot などがこの形で引用する。
+        val store = EngagementStore()
+        store.retain(owner, setOf(TARGET, OTHER))
+
+        store.observe(event("oldQuote", 1, listOf(listOf("e", TARGET, "", "mention"))), null)
+        // 返信しながら別の投稿を引用したものは、返信先と引用先の両方で数える。
+        store.observe(event("replyQuote", 1, listOf(listOf("e", OTHER, "", "reply"), listOf("e", TARGET, "", "mention"))), null)
+        // q と mention の両方で同じ投稿を指していても1件。
+        store.observe(event("both", 1, listOf(listOf("q", TARGET), listOf("e", TARGET, "", "mention"))), null)
+
+        assertEquals(setOf("oldQuote", "replyQuote", "both"), store.snapshot(TARGET)!!.quotes.keys)
+        assertEquals(emptySet(), store.snapshot(TARGET)!!.replies.keys)
+        assertEquals(setOf("replyQuote"), store.snapshot(OTHER)!!.replies.keys)
+    }
+
+    @Test
     fun deletionByTheAuthorRemovesTheEventAndKeepsItOut() {
         val store = EngagementStore()
         store.retain(owner, setOf(TARGET))

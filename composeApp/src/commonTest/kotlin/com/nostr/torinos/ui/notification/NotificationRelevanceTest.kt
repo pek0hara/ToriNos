@@ -74,6 +74,13 @@ class NotificationRelevanceTest {
         ))
     }
 
+    @Test fun mentionMarkedETagQuoteIsCheckedLikeQTag() {
+        assertEquals(NotificationRelevance.Relevant,
+            notificationRelevance(note(listOf(listOf("e", quoted, "", "mention"))), own, ownEventIds = setOf(quoted)))
+        assertEquals(NotificationRelevance.NeedsTargetAuthor(setOf(quoted)),
+            notificationRelevance(note(listOf(listOf("e", quoted, "", "mention"))), own))
+    }
+
     @Test fun quoteOfOwnArticleIsRelevant() {
         val address = "30023:$own:article"
         assertEquals(NotificationRelevance.Relevant,

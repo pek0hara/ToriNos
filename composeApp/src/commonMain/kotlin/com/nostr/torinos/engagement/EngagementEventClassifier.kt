@@ -21,8 +21,7 @@ internal fun classifyEngagementEvent(event: NostrEvent): List<EngagementReferenc
                 else -> NoteContext.Timeline
             }
             listOfNotNull(context.replyTargetId(event)?.let { EngagementReference(it, EngagementBucket.Replies) }) +
-                (if (event.kind == COMMENT_EVENT_KIND) emptyList() else event.tags
-                    .filter { it.firstOrNull() == "q" }.mapNotNull { it.getOrNull(1) }.distinct()
+                (if (event.kind == COMMENT_EVENT_KIND) emptyList() else event.quoteTagTargets()
                     .map { EngagementReference(it, EngagementBucket.Quotes) })
         }
         else -> emptyList()

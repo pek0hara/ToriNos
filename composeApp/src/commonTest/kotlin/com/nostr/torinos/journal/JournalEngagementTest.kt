@@ -42,6 +42,17 @@ class JournalEngagementTest {
     }
 
     @Test
+    fun mentionMarkedETagIsCountedAsQuote() {
+        val aggregator = JournalEngagementAggregator(setOf(note), ownPubkey = null)
+        aggregator.add(event("oldQuote", kind = 1, pubkey = OTHER, tags = listOf(listOf("e", note, "", "mention"))))
+
+        val engagement = aggregator.snapshot().getValue(note)
+        assertEquals(1, engagement.summary.repostCount)
+        assertEquals(listOf(OTHER), engagement.repostPubkeys)
+        assertEquals(0, engagement.replyCount)
+    }
+
+    @Test
     fun genericRepostAndEmptyLikeAreCounted() {
         val aggregator = JournalEngagementAggregator(setOf(note), ownPubkey = OWNER)
         aggregator.add(reaction("empty", targetId = note, pubkey = OWNER, content = ""))
