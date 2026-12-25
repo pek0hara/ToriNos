@@ -20,12 +20,22 @@ import kotlinx.coroutines.withContext
 
 internal data class EmojiDiscoveryFetch(val events: List<NostrEvent>, val complete: Boolean)
 
-/** 実リレーからの検証済み応答だけを返す。キャッシュ再生は今回の取得人数に含めない。 */
+/**
+ * 実リレーからの検証済み応答だけを返す。キャッシュ再生は今回の取得人数に含めない。
+ *
+ * [EmojiDiscoveryFetch.complete] は、1本以上が最後まで答え、時間切れのリレーが無いこと。
+ * つながらない・断られたリレーは待っても答えないので数えない（docs/relay-selection-outbox-design.md 5.5）。
+ */
 internal class EmojiDiscoveryTransport(
     private val open: suspend (SubscriptionSpec) -> SubscriptionSession = NostrRepository::openSubscription,
     private val validate: (NostrEvent) -> Boolean = ::isValidEvent,
 ) {
-    suspend fun fetch(id: String, relay: String, filters: List<NostrFilter>): EmojiDiscoveryFetch {
+    suspend fun fetch(
+        id: String,
+        target: RelayTarget,
+        filters: List<NostrFilter>,
+        relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
+    ): EmojiDiscoveryFetch {
         var session: SubscriptionSession? = null
         val events = linkedMapOf<String, NostrEvent>()
         var complete = false
@@ -33,20 +43,25 @@ internal class EmojiDiscoveryTransport(
             session = open(SubscriptionSpec(
                 id = id,
                 filters = filters,
-                target = RelayTarget.Single(relay),
+                target = target,
                 behavior = SubscriptionBehavior.Fetch(10_000),
                 deduplicateEvents = false,
+                // キャッシュの再生は数えない。リレーからの応答だけを受け取る。
+                replayCachedEvents = false,
+                relayFilters = relayFilters,
             ))
             session.collectRecovering { signal ->
                 when (signal) {
                     is SubscriptionSignal.Event -> {
                         val event = signal.event
-                        if (signal.relayUrl == relay && event.id !in events &&
+                        if (event.id !in events &&
                             filters.any { it.acceptsEmojiDiscoveryEvent(event) } && withContext(Dispatchers.Default) { validate(event) }
                         ) events[event.id] = event
                     }
                     is SubscriptionSignal.FetchCompleted -> {
-                        complete = !signal.timedOut && signal.outcomes[relay] == RelayOutcome.Eose
+                        val outcomes = signal.outcomes.values
+                        complete = !signal.timedOut && outcomes.any { it == RelayOutcome.Eose } &&
+                            outcomes.none { it == RelayOutcome.TimedOut }
                     }
                     else -> Unit
                 }

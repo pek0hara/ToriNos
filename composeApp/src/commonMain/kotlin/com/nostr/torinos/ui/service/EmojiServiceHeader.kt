@@ -3,17 +3,15 @@ package com.nostr.torinos.ui.service
 import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.IconButton
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import com.nostr.torinos.network.RelayStore
-import com.nostr.torinos.ui.components.RelaySelector
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.GuestAccountButton
 import com.nostr.torinos.ui.profile.AvatarCircle
 
-/** 他サービスと同じ構成で、絵文字の単一閲覧リレーを選択する。 */
+/** 他サービスと同じ構成のヘッダー。公開セットは有効な全リレーから取るので、リレーは選ばない。 */
 @Composable
 fun EmojiServiceHeader(
     ownPubkey: String?,
@@ -23,8 +21,6 @@ fun EmojiServiceHeader(
     onLogin: () -> Unit,
     onOpenRelaySettings: () -> Unit,
 ) {
-    val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelay by RelayStore.selectedEmojiRelayUrl.collectAsState()
     Column {
         AppTopBar(
             navigationIcon = {
@@ -41,15 +37,7 @@ fun EmojiServiceHeader(
                     GuestAccountButton(onLogin = onLogin, onOpenSettings = onOpenSettings)
                 }
             },
-            title = {
-                RelaySelector(
-                    relays = relays,
-                    selectedRelayUrl = selectedRelay,
-                    onRelaySelected = RelayStore::setSelectedEmojiRelayUrl,
-                    onOpenRelaySettings = onOpenRelaySettings,
-                    menuDescription = "セットと公開登録情報の取得元",
-                )
-            },
+            title = { Text("絵文字", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         )
         ServiceHeaderDivider()
     }

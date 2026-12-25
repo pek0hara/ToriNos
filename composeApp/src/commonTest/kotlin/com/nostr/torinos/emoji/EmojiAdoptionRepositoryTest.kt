@@ -7,6 +7,7 @@ import com.nostr.torinos.network.RelayTarget
 import com.nostr.torinos.network.SubscriptionSession
 import com.nostr.torinos.network.SubscriptionSignal
 import com.nostr.torinos.network.SubscriptionSpec
+import com.nostr.torinos.network.outbox.RoutedFilters
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
@@ -26,45 +27,39 @@ class EmojiAdoptionRepositoryTest {
     private val event = NostrEvent("id", user, 1, 10030, listOf(listOf("a", address.value)), "", "sig")
 
     @Test
-    fun excludesSelfAndLimitsRequestsToSelectedRelayWithValidSubscriptionId() = runTest {
+    fun excludesSelfAndRoutesEachBatchWithValidSubscriptionId() = runTest {
         val requests = mutableListOf<SubscriptionSpec>()
         val transport = EmojiDiscoveryTransport(open = { spec ->
             requests += spec
             response(spec, event)
         }, validate = { true })
-        val repo = EmojiAdoptionRepository(own, "$own-123", this, transport, StandardTestDispatcher(testScheduler))
-        repo.start("wss://one.example", setOf(own, user))
+        val routedTo = mutableListOf<List<NostrFilter>>()
+        val repo = EmojiAdoptionRepository(own, "$own-123", this, transport, StandardTestDispatcher(testScheduler),
+            route = { filters ->
+                routedTo += filters
+                RoutedFilters(filters, RelayTarget.Explicit(setOf("wss://one.example")), mapOf("wss://one.example" to filters))
+            })
+        repo.start(setOf(own, user))
         val state = repo.state.first { !it.isLoading }
         assertEquals(setOf(user), state.follows)
         assertEquals(mapOf(address to 1), state.counts)
         assertEquals(1, requests.size)
         assertEquals(listOf(user), requests.single().filters.single().authors)
         assertTrue(requests.single().id.length <= 64)
-        assertEquals(RelayTarget.Single("wss://one.example"), requests.single().target)
+        // フォロータブと同じく、投稿者ごとに振り分けたリレーへ送る。
+        assertEquals(listOf(listOf(user)), routedTo.map { filters -> filters.single().authors })
+        assertEquals(RelayTarget.Explicit(setOf("wss://one.example")), requests.single().target)
+        assertEquals(setOf("wss://one.example"), requests.single().relayFilters.keys)
         repo.close()
     }
 
     @Test
-    fun relayChangeClosesOldFetchAndDoesNotCarryOverOldCounts() = runTest {
-        val started = CompletableDeferred<Unit>()
-        val closed = CompletableDeferred<Unit>()
-        val transport = EmojiDiscoveryTransport(open = { spec ->
-            if (spec.target == RelayTarget.Single("wss://old.example")) object : SubscriptionSession {
-                override val id = spec.id
-                override val signals = flow<SubscriptionSignal> { started.complete(Unit); awaitCancellation() }
-                override suspend fun update(filters: List<NostrFilter>, target: RelayTarget) = Unit
-                override suspend fun close() { closed.complete(Unit) }
-            } else response(spec, null)
-        }, validate = { true })
-        val repo = EmojiAdoptionRepository(own, "$own-1", this, transport, StandardTestDispatcher(testScheduler))
-        repo.start("wss://old.example", setOf(user))
-        started.await()
-        repo.start("wss://new.example", setOf(user))
-        val state = repo.state.first { !it.isLoading }
-        closed.await()
-        assertEquals("wss://new.example", state.relayUrl)
-        assertTrue(state.counts.isEmpty())
-        assertFalse(state.isPartial)
+    fun withoutRoutingEveryEnabledRelayIsAsked() = runTest {
+        val requests = mutableListOf<SubscriptionSpec>()
+        val repo = repository(requests, "$own-0")
+        repo.start(setOf(user))
+        repo.state.first { !it.isLoading }
+        assertEquals(RelayTarget.AllEnabled, requests.single().target)
         repo.close()
     }
 
@@ -82,7 +77,7 @@ class EmojiAdoptionRepositoryTest {
         val repo = EmojiAdoptionRepository(own, "$own-2", this, transport, StandardTestDispatcher(testScheduler))
         val releaseCenter = repo.acquire()
         val releasePanel = repo.acquire()
-        repo.start("wss://one.example", setOf(user))
+        repo.start(setOf(user))
         started.await()
 
         releasePanel()
@@ -109,13 +104,13 @@ class EmojiAdoptionRepositoryTest {
             } else response(spec, null)
         }, validate = { true })
         val repo = EmojiAdoptionRepository(own, "$own-3", this, transport, StandardTestDispatcher(testScheduler))
-        repo.start("wss://one.example", users.toSet())
+        repo.start(users.toSet())
         secondStarted.await()
         testScheduler.runCurrent()
         repo.stop()
 
         hangSecondBatch = false
-        repo.start("wss://one.example", users.toSet())
+        repo.start(users.toSet())
         repo.state.first { !it.isLoading }
 
         assertEquals(3, requests.size)
@@ -127,11 +122,11 @@ class EmojiAdoptionRepositoryTest {
     fun addedFollowsAreFetchedWithoutRefetchingKnownOnes() = runTest {
         val requests = mutableListOf<SubscriptionSpec>()
         val repo = repository(requests, "$own-4")
-        repo.start("wss://one.example", setOf(user))
+        repo.start(setOf(user))
         repo.state.first { !it.isLoading }
 
         val added = "b".repeat(64)
-        repo.start("wss://one.example", setOf(user, added))
+        repo.start(setOf(user, added))
         val state = repo.state.first { !it.isLoading }
 
         assertEquals(listOf(listOf(user), listOf(added)), requests.map { it.filters.single().authors })
@@ -145,10 +140,10 @@ class EmojiAdoptionRepositoryTest {
         val requests = mutableListOf<SubscriptionSpec>()
         val other = "b".repeat(64)
         val repo = repository(requests, "$own-5")
-        repo.start("wss://one.example", setOf(user, other))
+        repo.start(setOf(user, other))
         repo.state.first { !it.isLoading }
 
-        repo.start("wss://one.example", setOf(other))
+        repo.start(setOf(other))
 
         assertEquals(1, requests.size)
         assertFalse(repo.state.value.isLoading)
@@ -162,11 +157,11 @@ class EmojiAdoptionRepositoryTest {
         val requests = mutableListOf<SubscriptionSpec>()
         val other = "b".repeat(64)
         val repo = repository(requests, "$own-7")
-        repo.start("wss://one.example", setOf(user, other))
+        repo.start(setOf(user, other))
         repo.state.first { !it.isLoading }
-        repo.start("wss://one.example", setOf(other))
+        repo.start(setOf(other))
 
-        repo.start("wss://one.example", setOf(user, other))
+        repo.start(setOf(user, other))
         val state = repo.state.first { !it.isLoading }
 
         assertEquals(listOf(user), requests.last().filters.single().authors)
@@ -179,19 +174,19 @@ class EmojiAdoptionRepositoryTest {
         val requests = mutableListOf<SubscriptionSpec>()
         var now = 0L
         val repo = repository(requests, "$own-6") { now }
-        repo.start("wss://one.example", setOf(user))
+        repo.start(setOf(user))
         repo.state.first { !it.isLoading }
 
         now = 299_000
-        repo.start("wss://one.example", setOf(user))
+        repo.start(setOf(user))
         assertEquals(1, requests.size, "5分以内は取り直さない")
 
-        repo.start("wss://one.example", setOf(user), force = true)
+        repo.start(setOf(user), force = true)
         repo.state.first { !it.isLoading }
         assertEquals(2, requests.size)
 
         now += 300_000
-        repo.start("wss://one.example", setOf(user))
+        repo.start(setOf(user))
         val state = repo.state.first { !it.isLoading }
         assertEquals(3, requests.size)
         assertEquals(mapOf(address to 1), state.counts)
@@ -220,7 +215,7 @@ class EmojiAdoptionRepositoryTest {
     private fun response(spec: SubscriptionSpec, event: NostrEvent?) = object : SubscriptionSession {
         override val id = spec.id
         override val signals = flow {
-            val relay = (spec.target as RelayTarget.Single).url
+            val relay = "wss://one.example"
             if (event != null) emit(SubscriptionSignal.Event(relay, event, false))
             emit(SubscriptionSignal.FetchCompleted(mapOf(relay to RelayOutcome.Eose), false))
         }

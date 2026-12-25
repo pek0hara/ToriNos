@@ -23,11 +23,11 @@ class EmojiDiscoveryTransportTest {
     private val filter = NostrFilter(kinds = listOf(10030), authors = listOf(author), limit = 1)
 
     @Test
-    fun cacheAndOtherRelayDoNotCountOrSuppressTheRealRelayResponse() = runTest {
+    fun acceptsValidEventsFromEveryRelayWithoutCacheReplay() = runTest {
         var captured: SubscriptionSpec? = null
+        val other = event.copy(id = "other-relay")
         val session = fakeSession(listOf(
-            SubscriptionSignal.Event("cache", event, false),
-            SubscriptionSignal.Event("wss://other.example", event, false),
+            SubscriptionSignal.Event("wss://other.example", other, false),
             SubscriptionSignal.Event(relay, event, false),
             SubscriptionSignal.Event(relay, event, false),
             SubscriptionSignal.Event(relay, event.copy(id = "bad-author", pubkey = "b".repeat(64)), false),
@@ -36,10 +36,11 @@ class EmojiDiscoveryTransportTest {
             SubscriptionSignal.FetchCompleted(mapOf(relay to RelayOutcome.Eose), false),
         ))
         val transport = EmojiDiscoveryTransport(open = { captured = it; session }, validate = { it.id != "bad-signature" })
-        val result = transport.fetch("request", relay, listOf(filter))
-        assertEquals(RelayTarget.Single(relay), captured?.target)
+        val result = transport.fetch("request", RelayTarget.AllEnabled, listOf(filter))
+        assertEquals(RelayTarget.AllEnabled, captured?.target)
         assertEquals(false, captured?.deduplicateEvents)
-        assertEquals(listOf(event), result.events)
+        assertEquals(false, captured?.replayCachedEvents)
+        assertEquals(listOf(other, event), result.events)
         assertTrue(result.complete)
         assertTrue(session.closed)
     }
@@ -51,10 +52,38 @@ class EmojiDiscoveryTransportTest {
             SubscriptionSignal.FetchCompleted(mapOf(relay to RelayOutcome.TimedOut), true),
         ))
         val result = EmojiDiscoveryTransport(open = { session }, validate = { true })
-            .fetch("request", relay, listOf(filter))
+            .fetch("request", RelayTarget.AllEnabled, listOf(filter))
         assertEquals(listOf(event), result.events)
         assertFalse(result.complete)
         assertTrue(session.closed)
+    }
+
+    @Test
+    fun downRelaysDoNotBlockCompletionButATimeoutDoes() = runTest {
+        fun outcomeOf(vararg outcomes: Pair<String, RelayOutcome>) = fakeSession(listOf(
+            SubscriptionSignal.FetchCompleted(mapOf(*outcomes), false),
+        ))
+        suspend fun completeWith(vararg outcomes: Pair<String, RelayOutcome>) =
+            EmojiDiscoveryTransport(open = { outcomeOf(*outcomes) }, validate = { true })
+                .fetch("request", RelayTarget.AllEnabled, listOf(filter)).complete
+
+        // つながらない・断られたリレーは待っても答えないので数えない。
+        assertTrue(completeWith(relay to RelayOutcome.Eose, "wss://down" to RelayOutcome.Unavailable("dns")))
+        assertTrue(completeWith(relay to RelayOutcome.Eose, "wss://auth" to RelayOutcome.Closed("auth-required")))
+        // 時間切れがあれば「無い」と言い切れない。
+        assertFalse(completeWith(relay to RelayOutcome.Eose, "wss://slow" to RelayOutcome.TimedOut))
+        // どこも答えなければそろっていない。
+        assertFalse(completeWith("wss://down" to RelayOutcome.Unavailable("dns")))
+    }
+
+    @Test
+    fun relayFiltersArePassedThrough() = runTest {
+        var captured: SubscriptionSpec? = null
+        val session = fakeSession(listOf(SubscriptionSignal.FetchCompleted(mapOf(relay to RelayOutcome.Eose), false)))
+        val perRelay = mapOf(relay to listOf(filter))
+        EmojiDiscoveryTransport(open = { captured = it; session }, validate = { true })
+            .fetch("request", RelayTarget.Explicit(setOf(relay)), listOf(filter), perRelay)
+        assertEquals(perRelay, captured?.relayFilters)
     }
 
     @Test
@@ -62,7 +91,7 @@ class EmojiDiscoveryTransportTest {
         val session = fakeSession(emptyList(), cancel = true)
         var cancelled = false
         try {
-            EmojiDiscoveryTransport(open = { session }, validate = { true }).fetch("request", relay, listOf(filter))
+            EmojiDiscoveryTransport(open = { session }, validate = { true }).fetch("request", RelayTarget.AllEnabled, listOf(filter))
         } catch (_: CancellationException) { cancelled = true }
         assertTrue(cancelled)
         assertTrue(session.closed)

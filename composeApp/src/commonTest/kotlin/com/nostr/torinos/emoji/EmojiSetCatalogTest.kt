@@ -80,14 +80,14 @@ class EmojiSetCatalogTest {
     fun listLoadedIsSetOnlyAfterTheListFetchEnds() = runTest {
         val catalog = catalog { spec -> response(spec, emptyList(), delayMillis = 100) }
         assertFalse(catalog.state.value.listLoaded)
-        catalog.acquire(relay)
+        catalog.acquire()
         testScheduler.runCurrent()
         assertFalse(catalog.state.value.listLoaded)
         advanceUntilIdle()
         assertTrue(catalog.state.value.listLoaded)
 
         val failing = catalog { spec -> response(spec, emptyList(), timedOut = true) }
-        failing.acquire(relay)
+        failing.acquire()
         advanceUntilIdle()
         assertTrue(failing.state.value.listLoaded)
     }
@@ -106,15 +106,35 @@ class EmojiSetCatalogTest {
         assertEquals(references.toSet(), catalog.state.value.failedReferences)
     }
 
+    @Test
+    fun aDownRelayDoesNotStopTheListOrHideMissingReferences() = runTest {
+        val catalog = catalog { spec ->
+            object : SubscriptionSession {
+                override val id = spec.id
+                override val signals = flow {
+                    emit(SubscriptionSignal.FetchCompleted(
+                        mapOf(relay to RelayOutcome.Eose, "wss://down.example" to RelayOutcome.Unavailable("dns")), false))
+                }
+                override suspend fun update(filters: List<NostrFilter>, target: RelayTarget) = Unit
+                override suspend fun close() = Unit
+            }
+        }
+        loadList(catalog)
+        assertTrue(catalog.state.value.listLoaded)
+        assertFalse(catalog.state.value.failed)
+
+        catalog.fetchReferences(listOf(missing))
+        assertEquals(setOf(missing), catalog.state.value.failedReferences)
+    }
+
     private fun TestScope.catalog(open: (SubscriptionSpec) -> SubscriptionSession) = EmojiSetCatalog(
         transport = EmojiDiscoveryTransport(open = { open(it) }, validate = { true }),
         scope = this,
-        selectedRelay = { relay },
         now = { 0L },
     )
 
     private fun TestScope.loadList(catalog: EmojiSetCatalog) {
-        catalog.acquire(relay)
+        catalog.acquire()
         advanceUntilIdle()
     }
 
@@ -128,7 +148,8 @@ class EmojiSetCatalogTest {
             override val id = spec.id
             override val signals = flow {
                 delay(delayMillis)
-                val url = (spec.target as RelayTarget.Single).url
+                assertEquals(RelayTarget.AllEnabled, spec.target)
+                val url = relay
                 events.filter { event -> spec.filters.any { it.acceptsEmojiDiscoveryEvent(event) } }
                     .forEach { emit(SubscriptionSignal.Event(url, it, false)) }
                 emit(SubscriptionSignal.FetchCompleted(

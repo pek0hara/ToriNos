@@ -85,7 +85,6 @@ import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.model.ReactionOption
 import com.nostr.torinos.emoji.CustomEmoji
 import com.nostr.torinos.emoji.EmojiSetDiscovery
-import com.nostr.torinos.emoji.EmojiSetDiscoveryState
 import com.nostr.torinos.emoji.normalizeEmojiSearchQuery
 
 /** リアクション用に開いたピッカーで、デフォルトのリアクションを選べるようにするか。 */
@@ -214,13 +213,10 @@ internal fun StandardEmojiPickerSheet(
     }
     val recentReactions = emojiPreferences.recent
     val favoriteEmojis = emojiPreferences.favorites
-    val discoverySnapshot by EmojiSetDiscovery.state.collectAsState()
-    val selectedRelay by RelayStore.selectedEmojiRelayUrl.collectAsState()
+    val discoveryState by EmojiSetDiscovery.state.collectAsState()
     val relaysLoaded by RelayStore.isLoaded.collectAsState()
-    val discoveryState = discoverySnapshot.takeIf { it.relayUrl == selectedRelay }
-        ?: EmojiSetDiscoveryState(relayUrl = selectedRelay)
-    DisposableEffect(selectedRelay, relaysLoaded) {
-        val release = if (relaysLoaded) selectedRelay?.let(EmojiSetDiscovery::acquire) else null
+    DisposableEffect(relaysLoaded) {
+        val release = if (relaysLoaded) EmojiSetDiscovery.acquire() else null
         onDispose { release?.invoke() }
     }
     val currentDefault = remember(emojiPreferences) { emojiPreferences.defaultReactionOption() }

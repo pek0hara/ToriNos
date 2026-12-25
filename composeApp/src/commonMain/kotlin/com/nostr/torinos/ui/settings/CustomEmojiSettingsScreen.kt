@@ -52,8 +52,6 @@ import com.nostr.torinos.emoji.EmojiSetAddress
 import com.nostr.torinos.ui.profile.FollowedUsersSheet
 import com.nostr.torinos.emoji.PublishedEmojiSet
 import com.nostr.torinos.emoji.EmojiAdoptionState
-import com.nostr.torinos.emoji.EmojiSetDiscoveryState
-import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.network.RelayStore
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,31 +78,28 @@ fun CustomEmojiSettingsScreen(
     val account = LocalAccountSession.current
     val repository = account?.customEmojis
     val preferences = rememberEmojiPreferences()
-    val selectedRelay by RelayStore.selectedEmojiRelayUrl.collectAsState()
     val relaysLoaded by RelayStore.isLoaded.collectAsState()
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val discoverySnapshot by EmojiSetDiscovery.state.collectAsState()
-    val discovery = discoverySnapshot.takeIf { it.relayUrl == selectedRelay }
-        ?: EmojiSetDiscoveryState(relayUrl = selectedRelay)
+    // 公開セットは有効な全リレーから取る（docs/relay-selection-outbox-design.md 5.5）。
+    val discovery by EmojiSetDiscovery.state.collectAsState()
     val emptyAdoption = remember { MutableStateFlow(EmojiAdoptionState()) }
     val adoptionSnapshot by (account?.emojiAdoption?.state ?: emptyAdoption).collectAsState()
     val emptyFollows = remember { MutableStateFlow(emptySet<String>()) }
     val loadedFallback = remember { MutableStateFlow(true) }
     val follows by (account?.followRepository?.followedPubkeys ?: emptyFollows).collectAsState()
     val followsLoaded by (account?.followRepository?.loaded ?: loadedFallback).collectAsState()
-    val adoption = adoptionSnapshot.takeIf { it.relayUrl == selectedRelay && it.follows == follows - setOfNotNull(account?.pubkey) }
+    val adoption = adoptionSnapshot.takeIf { it.follows == follows - setOfNotNull(account?.pubkey) }
         ?: EmojiAdoptionState()
     val counts = remember(adoption.latest) { adoption.counts }
     val adopters = remember(adoption.latest) { adoption.users }
     var adoptersSet by remember { mutableStateOf<PublishedEmojiSet?>(null) }
     var sort by rememberSaveable { mutableStateOf(EmojiSetSort.Adoption) }
     val effectiveSort = displayedEmojiSort(sort, canCountAdoption = account != null)
-    var referenceBudget by remember(selectedRelay, account?.sessionId) { mutableStateOf(1_000) }
+    var referenceBudget by remember(account?.sessionId) { mutableStateOf(1_000) }
     val discoverListState = rememberLazyListState()
-    var orderedKeys by remember(selectedRelay, account?.sessionId) { mutableStateOf(emptyList<String>()) }
+    var orderedKeys by remember(account?.sessionId) { mutableStateOf(emptyList<String>()) }
     var requestedSetFailed by remember { mutableStateOf(false) }
     var directFetchAttempt by remember { mutableStateOf(0) }
-    var previousRelay by remember { mutableStateOf(selectedRelay) }
     var discoverQuery by rememberSaveable { mutableStateOf(initialQuery) }
     var showRegisteredOnly by rememberSaveable { mutableStateOf(false) }
     // 検索欄は普段は畳んでおき、検索語を渡されて開いたときだけ最初から出す。
@@ -116,9 +111,9 @@ fun CustomEmojiSettingsScreen(
         discovery.publishedSets.filterEmojiSets(discoverQuery, showRegisteredOnly, preferences.sets)
     }
 
-    // 公開セット一覧はリレーごとに共有し、フォローの増減では取り直さない。
-    DisposableEffect(selectedRelay, relaysLoaded, isActive) {
-        val release = if (isActive && relaysLoaded) selectedRelay?.let(EmojiSetDiscovery::acquire) else null
+    // 公開セット一覧は画面どうしで共有し、フォローの増減では取り直さない。
+    DisposableEffect(relaysLoaded, isActive) {
+        val release = if (isActive && relaysLoaded) EmojiSetDiscovery.acquire() else null
         onDispose { release?.invoke() }
     }
     // 登録人数の取得はセッションで共有するので、最後の画面が離れたときだけ止める。
@@ -126,20 +121,11 @@ fun CustomEmojiSettingsScreen(
         val release = if (isActive) account?.emojiAdoption?.acquire() else null
         onDispose { release?.invoke() }
     }
-    LaunchedEffect(selectedRelay, relaysLoaded, followsLoaded, follows, isActive) {
-        if (isActive && relaysLoaded && selectedRelay != null && followsLoaded) account?.emojiAdoption?.start(selectedRelay!!, follows)
+    LaunchedEffect(relaysLoaded, followsLoaded, follows, isActive) {
+        if (isActive && relaysLoaded && followsLoaded) account?.emojiAdoption?.start(follows)
     }
-    LaunchedEffect(selectedRelay) {
-        if (previousRelay != selectedRelay) {
-            openedSet = null
-            didOpenRequestedSet = false
-            requestedSetFailed = false
-            previousRelay = selectedRelay
-            discoverListState.scrollToItem(0)
-        }
-    }
-    LaunchedEffect(selectedRelay, adoption.isLoading, adoption.latest, discovery.isLoading, referenceBudget, isActive) {
-        if (isActive && selectedRelay != null && !adoption.isLoading && !discovery.isLoading && counts.isNotEmpty()) {
+    LaunchedEffect(adoption.isLoading, adoption.latest, discovery.isLoading, referenceBudget, isActive) {
+        if (isActive && !adoption.isLoading && !discovery.isLoading && counts.isNotEmpty()) {
             EmojiSetDiscovery.fetchReferences(emojiReferencesToRequest(
                 counts, discovery.publishedSets, discovery.failedReferences, referenceBudget))
         }
@@ -178,10 +164,10 @@ fun CustomEmojiSettingsScreen(
     fun refresh() {
         directFetchAttempt++
         EmojiSetDiscovery.refresh()
-        if (selectedRelay != null && followsLoaded) account?.emojiAdoption?.start(selectedRelay!!, follows, force = true)
+        if (followsLoaded) account?.emojiAdoption?.start(follows, force = true)
     }
 
-    LaunchedEffect(initialQuery, initialImageUrl, initialSetAddress, preferences.sets, discovery, selectedRelay) {
+    LaunchedEffect(initialQuery, initialImageUrl, initialSetAddress, preferences.sets, discovery) {
         if (didOpenRequestedSet) return@LaunchedEffect
         val found = findRequestedEmojiSet(
             shortcode = initialQuery,
@@ -198,10 +184,10 @@ fun CustomEmojiSettingsScreen(
     }
 
     // 公開一覧に無い古いセットは、アドレスを指定して取りに行く。
-    LaunchedEffect(initialSetAddress, selectedRelay, relaysLoaded, directFetchAttempt) {
+    LaunchedEffect(initialSetAddress, relaysLoaded, directFetchAttempt) {
         val address = initialSetAddress ?: return@LaunchedEffect
         if (repository?.preferences?.value?.isRegistered(address) == true) return@LaunchedEffect
-        if (!relaysLoaded || selectedRelay == null) return@LaunchedEffect
+        if (!relaysLoaded) return@LaunchedEffect
         val fetched = EmojiSetDiscovery.fetch(address)
         if (fetched == null) { requestedSetFailed = true; return@LaunchedEffect }
         requestedSetFailed = false
@@ -250,12 +236,7 @@ fun CustomEmojiSettingsScreen(
                 serviceHeader()
             } else {
                 AppTopBar(
-                    title = {
-                        RelaySelector(relays = relays, selectedRelayUrl = selectedRelay,
-                            onRelaySelected = RelayStore::setSelectedEmojiRelayUrl,
-                            onOpenRelaySettings = onOpenRelaySettings,
-                            menuDescription = "セットと公開登録情報の取得元")
-                    },
+                    title = { Text("絵文字", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -265,7 +246,7 @@ fun CustomEmojiSettingsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = ::refresh, enabled = selectedRelay != null && !discovery.isLoading) {
+                        IconButton(onClick = ::refresh, enabled = relays.isNotEmpty() && !discovery.isLoading) {
                             Icon(
                                 Icons.Default.Refresh,
                                 contentDescription = "再読み込み",
@@ -318,7 +299,7 @@ fun CustomEmojiSettingsScreen(
                         onToggleRegisteredOnly = { showRegisteredOnly = !showRegisteredOnly; orderedKeys = emptyList() },
                         notice = when {
                             !relaysLoaded -> "リレー設定を読み込み中…"
-                            selectedRelay == null -> "閲覧リレーを選択してください"
+                            relays.isEmpty() -> "有効なリレーがありません"
                             else -> null
                         },
                         searchOpen = searchOpen,

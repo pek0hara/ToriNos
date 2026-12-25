@@ -36,6 +36,7 @@ import com.nostr.torinos.util.SynchronousLock
 import com.nostr.torinos.util.withLock
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.nostr.torinos.network.outbox.route
 
 sealed interface AccountSessionState {
     data object Loading : AccountSessionState
@@ -192,7 +193,10 @@ class AccountSession internal constructor(
         followed = { followRepository.followedPubkeys.value },
         scope = resources.scope,
     )
-    internal val emojiAdoption = com.nostr.torinos.emoji.EmojiAdoptionRepository(pubkey, sessionId, resources.scope)
+    internal val emojiAdoption = com.nostr.torinos.emoji.EmojiAdoptionRepository(
+        pubkey, sessionId, resources.scope,
+        route = { filters -> authorRelays.route(filters, RelayStore.enabledRelayUrlsSnapshot()) },
+    )
     val customEmojis = CustomEmojiRepository(pubkey, resources.scope)
     internal val emojiPreferenceSync = EmojiPreferenceSync(
         pubkey = pubkey,
