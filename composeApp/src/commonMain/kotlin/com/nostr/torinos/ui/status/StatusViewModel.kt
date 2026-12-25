@@ -52,7 +52,8 @@ data class StatusState(
 internal interface StatusSubscriptionGateway {
     fun events(subscriptionId: String): Flow<NostrEvent>
     fun eose(subscriptionId: String): Flow<Unit>
-    suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>, relayUrl: String)
+    /** 有効な全リレーへ購読する（docs/relay-selection-outbox-design.md 5.4）。 */
+    suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>)
     fun close(subscriptionId: String)
 }
 
@@ -60,8 +61,8 @@ private object NostrStatusSubscriptionGateway : StatusSubscriptionGateway {
     override fun events(subscriptionId: String): Flow<NostrEvent> = NostrRepository.events(subscriptionId)
     override fun eose(subscriptionId: String): Flow<Unit> = NostrRepository.eose(subscriptionId)
 
-    override suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>, relayUrl: String) {
-        NostrRepository.subscribe(subscriptionId, filters, RelayTarget.Single(relayUrl))
+    override suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>) {
+        NostrRepository.subscribe(subscriptionId, filters, RelayTarget.AllEnabled)
     }
 
     override fun close(subscriptionId: String) = NostrRepository.close(subscriptionId)
@@ -70,7 +71,7 @@ private object NostrStatusSubscriptionGateway : StatusSubscriptionGateway {
 internal interface StatusProfileGateway {
     fun observeChanges(): Flow<Set<String>>
     fun getCached(pubkeys: Set<String>): Map<String, NostrProfile>
-    suspend fun awaitProfiles(pubkeys: Set<String>, relayHint: String)
+    suspend fun awaitProfiles(pubkeys: Set<String>)
 }
 
 private object RepositoryStatusProfileGateway : StatusProfileGateway {
@@ -79,12 +80,8 @@ private object RepositoryStatusProfileGateway : StatusProfileGateway {
         ProfileRepository.getCached(pubkeys)
 
     /** 取得の依頼だけでなく、届くか待ちの上限まで待つ（最初の表示で名前をそろえて出すため）。 */
-    override suspend fun awaitProfiles(pubkeys: Set<String>, relayHint: String) {
-        ProfileRepository.awaitProfiles(
-            pubkeys,
-            ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS),
-            relayHint = relayHint,
-        )
+    override suspend fun awaitProfiles(pubkeys: Set<String>) {
+        ProfileRepository.awaitProfiles(pubkeys, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS))
     }
 }
 
@@ -109,26 +106,26 @@ internal class StatusViewModel(
     private var profileBatchJob: Job? = null
     private var revealJob: Job? = null
     private var publishJob: Job? = null
-    private var activeRelayUrl: String? = null
-    private var lastRelayUrl: String? = null
+    private var active = false
+    private var hasSnapshot = false
     private var statusSubId: String? = null
     private var ownStatusSubId: String? = null
     private var generation = 0L
 
-    fun start(relayUrl: String) {
-        if (activeRelayUrl == relayUrl) return
-        val reusingSnapshot = lastRelayUrl == relayUrl
+    /** 有効な全リレーから取る。2回目からは前回の結果を残し、それより新しい分だけを取る。 */
+    fun start() {
+        if (active) return
+        val reusingSnapshot = hasSnapshot
         stop()
-        activeRelayUrl = relayUrl
-        lastRelayUrl = relayUrl
+        active = true
+        hasSnapshot = true
         val currentGeneration = ++generation
-        val relayKey = relayUrl.hashCode().toString()
-        val currentStatusSubId = "status-$relayKey-$instanceKey-$currentGeneration"
-        val currentOwnSubId = "status-own-$relayKey-$instanceKey-$currentGeneration"
+        val currentStatusSubId = "status-$instanceKey-$currentGeneration"
+        val currentOwnSubId = "status-own-$instanceKey-$currentGeneration"
         statusSubId = currentStatusSubId
         ownStatusSubId = currentOwnSubId
 
-        // 同じリレーに戻ったときは前回の結果を残し、それより新しい分だけを取る（同じ秒を含める）。
+        // 戻ったときは前回の結果を残し、それより新しい分だけを取る（同じ秒を含める）。
         val since = if (reusingSnapshot) snapshot.latestByAddress.values.maxOfOrNull { it.event.createdAt } else null
         if (!reusingSnapshot) {
             snapshot = StatusSnapshot()
@@ -144,28 +141,28 @@ internal class StatusViewModel(
 
         sessionJobs += launch {
             subscriptions.events(currentStatusSubId).collect { event ->
-                if (isCurrent(currentGeneration, relayUrl)) rememberStatus(event)
+                if (isCurrent(currentGeneration)) rememberStatus(event)
             }
         }
         sessionJobs += launch {
             subscriptions.events(currentOwnSubId).collect { event ->
-                if (isCurrent(currentGeneration, relayUrl) && event.pubkey == accountSession?.pubkey) {
+                if (isCurrent(currentGeneration) && event.pubkey == accountSession?.pubkey) {
                     rememberStatus(event)
                 }
             }
         }
         sessionJobs += launch {
             subscriptions.eose(currentStatusSubId).collect {
-                if (isCurrent(currentGeneration, relayUrl)) revealAfterProfiles(currentGeneration, relayUrl)
+                if (isCurrent(currentGeneration)) revealAfterProfiles(currentGeneration)
             }
         }
         sessionJobs += launch {
             delay(INITIAL_LOAD_TIMEOUT_MS)
-            if (isCurrent(currentGeneration, relayUrl)) revealAfterProfiles(currentGeneration, relayUrl)
+            if (isCurrent(currentGeneration)) revealAfterProfiles(currentGeneration)
         }
         sessionJobs += launch {
             profileGateway.observeChanges().collect { changedPubkeys ->
-                if (!isCurrent(currentGeneration, relayUrl)) return@collect
+                if (!isCurrent(currentGeneration)) return@collect
                 val currentProfiles = _state.value.profiles
                 val statusPubkeys = snapshot.latestByAddress.keys.mapTo(linkedSetOf()) { it.pubkey }
                 val targets = pendingPubkeys + currentProfiles.keys + statusPubkeys
@@ -179,19 +176,19 @@ internal class StatusViewModel(
         }
         sessionJobs += launch {
             accountSession?.muteStore?.mutedPubkeys?.collect {
-                if (isCurrent(currentGeneration, relayUrl)) rebuildStatuses()
+                if (isCurrent(currentGeneration)) rebuildStatuses()
             }
         }
         sessionJobs += launch {
-            while (isCurrent(currentGeneration, relayUrl)) {
+            while (isCurrent(currentGeneration)) {
                 delay(EXPIRATION_REFRESH_INTERVAL_MS)
-                if (isCurrent(currentGeneration, relayUrl)) rebuildStatuses()
+                if (isCurrent(currentGeneration)) rebuildStatuses()
             }
         }
         sessionJobs += launch {
-            subscriptions.subscribe(currentStatusSubId, statusFilters(since), relayUrl)
+            subscriptions.subscribe(currentStatusSubId, statusFilters(since))
             accountSession?.pubkey?.let { ownPubkey ->
-                if (!isCurrent(currentGeneration, relayUrl)) return@let
+                if (!isCurrent(currentGeneration)) return@let
                 subscriptions.subscribe(
                     currentOwnSubId,
                     listOf(
@@ -202,7 +199,6 @@ internal class StatusViewModel(
                             limit = OWN_STATUS_LIMIT,
                         ),
                     ),
-                    relayUrl,
                 )
             }
         }
@@ -210,7 +206,7 @@ internal class StatusViewModel(
 
     fun stop() {
         generation++
-        activeRelayUrl = null
+        active = false
         sessionJobs.forEach(Job::cancel)
         sessionJobs.clear()
         profileBatchJob?.cancel()
@@ -272,13 +268,6 @@ internal class StatusViewModel(
     }
 
     private fun publishStatusCommand(command: PublishStatusCommand) {
-        val relayUrl = activeRelayUrl
-        if (relayUrl == null) {
-            _state.update {
-                it.copy(publishState = StatusPublishState.Failed("リレーが選択されていません"))
-            }
-            return
-        }
         if (_state.value.publishState is StatusPublishState.Publishing) return
         val expectedGeneration = generation
         publishJob = launch {
@@ -286,26 +275,26 @@ internal class StatusViewModel(
             when (
                 val result = publisher.publish(
                     command,
-                    StatusPublishTarget.SelectedRelay(relayUrl),
+                    StatusPublishTarget.WritableRelays,
                 )
             ) {
                 is StatusPublishResult.Published -> {
-                    if (!isCurrent(expectedGeneration, relayUrl)) return@launch
+                    if (!isCurrent(expectedGeneration)) return@launch
                     rememberStatus(result.event)
                     _state.update {
                         it.copy(publishState = StatusPublishState.Succeeded(result.event.id))
                     }
                 }
                 is StatusPublishResult.Rejected -> {
-                    if (!isCurrent(expectedGeneration, relayUrl)) return@launch
+                    if (!isCurrent(expectedGeneration)) return@launch
                     _state.update { it.copy(publishState = StatusPublishState.Failed(result.message)) }
                 }
             }
         }
     }
 
-    private fun isCurrent(expectedGeneration: Long, relayUrl: String): Boolean =
-        generation == expectedGeneration && activeRelayUrl == relayUrl
+    private fun isCurrent(expectedGeneration: Long): Boolean =
+        generation == expectedGeneration && active
 
     private fun rememberStatus(event: NostrEvent) {
         val status = StatusEventCodec.parse(event) ?: return
@@ -354,7 +343,7 @@ internal class StatusViewModel(
      * 最初の表示。名前が16進のまま出て後から差し替わらないよう、EOSE の後に、受け取った人のプロフィール取得を
      * [REVEAL_PROFILE_WAIT_MS]まで待ってから一覧を出す。取得はそのまま続け、届いた分は後から反映する。
      */
-    private fun revealAfterProfiles(expectedGeneration: Long, relayUrl: String) {
+    private fun revealAfterProfiles(expectedGeneration: Long) {
         if (_state.value.loadState == StatusLoadState.Ready || revealJob?.isActive == true) return
         val requested = pendingPubkeys.toSet()
         pendingPubkeys.removeAll(requested)
@@ -362,19 +351,19 @@ internal class StatusViewModel(
             val fetch = launch {
                 var fetchedAll = false
                 try {
-                    if (requested.isNotEmpty()) profileGateway.awaitProfiles(requested, relayUrl)
+                    if (requested.isNotEmpty()) profileGateway.awaitProfiles(requested)
                     fetchedAll = true
                 } finally {
                     // 途中で止めた（タブを離れた）ときは、次に表示したときに取り直す。
                     if (!fetchedAll) pendingPubkeys.addAll(requested)
                 }
                 val fetched = profileGateway.getCached(requested)
-                if (fetched.isNotEmpty() && isCurrent(expectedGeneration, relayUrl)) {
+                if (fetched.isNotEmpty() && isCurrent(expectedGeneration)) {
                     _state.update { it.copy(profiles = it.profiles + fetched) }
                 }
             }
             withTimeoutOrNull(REVEAL_PROFILE_WAIT_MS) { fetch.join() }
-            if (isCurrent(expectedGeneration, relayUrl)) {
+            if (isCurrent(expectedGeneration)) {
                 _state.update { it.copy(loadState = StatusLoadState.Ready) }
             }
         }
@@ -393,14 +382,14 @@ internal class StatusViewModel(
 
     private fun launchProfileBatch() {
         profileBatchJob?.cancel()
-        val relayUrl = activeRelayUrl ?: return
+        if (!active) return
         val expectedGeneration = generation
         profileBatchJob = launch {
             delay(PROFILE_BATCH_DELAY_MS)
-            if (!isCurrent(expectedGeneration, relayUrl)) return@launch
+            if (!isCurrent(expectedGeneration)) return@launch
             val requested = pendingPubkeys.toSet()
             pendingPubkeys.removeAll(requested)
-            if (requested.isNotEmpty()) profileGateway.awaitProfiles(requested, relayUrl)
+            if (requested.isNotEmpty()) profileGateway.awaitProfiles(requested)
         }
     }
 

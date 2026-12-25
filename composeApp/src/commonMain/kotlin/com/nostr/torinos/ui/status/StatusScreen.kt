@@ -65,7 +65,6 @@ import com.nostr.torinos.status.StatusPublishState
 import com.nostr.torinos.ui.components.LinkedText
 import com.nostr.torinos.ui.components.ProfileNameText
 import com.nostr.torinos.ui.profile.AvatarCircle
-import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.ui.service.ServiceHeaderDivider
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,17 +87,10 @@ fun StatusScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelayUrl by RelayStore.selectedStatusRelayUrl.collectAsState()
     val isRelayStoreLoaded by RelayStore.isLoaded.collectAsState()
 
-    LaunchedEffect(relays, selectedRelayUrl) {
-        if (selectedRelayUrl == null || selectedRelayUrl !in relays) {
-            RelayStore.setSelectedStatusRelayUrl(relays.firstOrNull())
-        }
-    }
-
-    val activeRelayUrl = selectedRelayUrl
-    if (!isRelayStoreLoaded || activeRelayUrl == null) {
+    // 有効な全リレーから取る（docs/relay-selection-outbox-design.md 5.4）。
+    if (!isRelayStoreLoaded || relays.isEmpty()) {
         StatusRelayPendingContent(
             isLoaded = isRelayStoreLoaded,
             hasEnabledRelays = relays.isNotEmpty(),
@@ -117,8 +109,8 @@ fun StatusScreen(
     val headerContentColor = MaterialTheme.colorScheme.onBackground
 
     if (isActive) {
-        LifecycleStartEffect(viewModel, activeRelayUrl) {
-            viewModel.start(activeRelayUrl)
+        LifecycleStartEffect(viewModel) {
+            viewModel.start()
             onStopOrDispose { viewModel.stop() }
         }
     }
@@ -166,12 +158,7 @@ fun StatusScreen(
                         }
                     },
                     title = {
-                        RelaySelector(
-                            relays = relays,
-                            selectedRelayUrl = selectedRelayUrl,
-                            onRelaySelected = RelayStore::setSelectedStatusRelayUrl,
-                            onOpenRelaySettings = onOpenRelaySettings,
-                        )
+                        Text(text = "ステータス", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                 )
                 ServiceHeaderDivider()

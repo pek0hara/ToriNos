@@ -10,6 +10,7 @@ import com.nostr.torinos.status.GENERAL_STATUS_IDENTIFIER
 import com.nostr.torinos.status.MUSIC_STATUS_IDENTIFIER
 import com.nostr.torinos.status.STATUS_EVENT_KIND
 import com.nostr.torinos.status.StatusPublishState
+import com.nostr.torinos.status.StatusPublishTarget
 import com.nostr.torinos.status.StatusPublisher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,22 +32,23 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatusViewModelTest {
     @Test
-    fun startIsIdempotentAndRelaySwitchClosesOldSubscriptions() = runTest {
+    fun startIsIdempotentAndStopClosesSubscriptions() = runTest {
         val gateway = FakeSubscriptionGateway()
         val viewModel = viewModel(gateway)
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
-        val relayAIds = gateway.subscribed.map { it.subscriptionId }.toSet()
-        assertEquals(1, relayAIds.size)
+        val firstIds = gateway.subscribed.map { it.subscriptionId }.toSet()
+        assertEquals(1, firstIds.size)
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         assertEquals(1, gateway.subscribed.size)
 
-        viewModel.start(RELAY_B)
+        viewModel.stop()
+        assertTrue(gateway.closed.containsAll(firstIds))
+        viewModel.start()
         runCurrent()
-        assertTrue(gateway.closed.containsAll(relayAIds))
         assertEquals(2, gateway.subscribed.size)
 
         viewModel.stop()
@@ -58,7 +60,7 @@ class StatusViewModelTest {
         val gateway = FakeSubscriptionGateway()
         val viewModel = viewModel(gateway)
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
 
         val filters = gateway.subscribed.single().filters
@@ -72,10 +74,10 @@ class StatusViewModelTest {
     }
 
     @Test
-    fun returningToTheSameRelayOnlyAsksForNewerStatuses() = runTest {
+    fun returningOnlyAsksForNewerStatuses() = runTest {
         val gateway = FakeSubscriptionGateway()
         val viewModel = viewModel(gateway)
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val first = gateway.subscribed.single().subscriptionId
         gateway.emit(first, event(id = "a", content = "old", createdAt = 300L, pubkey = "4".repeat(64)))
@@ -83,15 +85,10 @@ class StatusViewModelTest {
         runCurrent()
         viewModel.stop()
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         assertEquals(listOf(500L, 500L), gateway.subscribed.last().filters.map { it.since })
         assertEquals(listOf("new", "old"), viewModel.state.value.statuses.map { it.content })
-        viewModel.stop()
-
-        viewModel.start(RELAY_B)
-        runCurrent()
-        assertTrue(gateway.subscribed.last().filters.all { it.since == null })
         viewModel.stop()
     }
 
@@ -105,7 +102,7 @@ class StatusViewModelTest {
             publisher = StatusPublisher(FakeSigner, customEmojis = { emptyList() }) { _, _ -> },
             nowEpochSeconds = { 1000L },
         )
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val id = gateway.subscribed.single().subscriptionId
         val author = "4".repeat(64)
@@ -146,7 +143,7 @@ class StatusViewModelTest {
             publisher = StatusPublisher(FakeSigner, customEmojis = { emptyList() }) { _, _ -> },
             nowEpochSeconds = { 1000L },
         )
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val id = gateway.subscribed.single().subscriptionId
         gateway.emit(id, event(id = "a", content = "hello", pubkey = "4".repeat(64)))
@@ -164,18 +161,19 @@ class StatusViewModelTest {
         val gateway = FakeSubscriptionGateway()
         val viewModel = viewModel(gateway)
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val oldId = gateway.subscribed.single().subscriptionId
-        viewModel.start(RELAY_B)
+        viewModel.stop()
+        viewModel.start()
         runCurrent()
         val currentId = gateway.subscribed.last().subscriptionId
 
-        gateway.emit(oldId, event(id = "a", content = "old relay"))
-        gateway.emit(currentId, event(id = "b", content = "current relay"))
+        gateway.emit(oldId, event(id = "a", content = "stopped"))
+        gateway.emit(currentId, event(id = "b", content = "current"))
         runCurrent()
 
-        assertEquals(listOf("current relay"), viewModel.state.value.statuses.map { it.content })
+        assertEquals(listOf("current"), viewModel.state.value.statuses.map { it.content })
         viewModel.stop()
     }
 
@@ -186,7 +184,7 @@ class StatusViewModelTest {
             error("offline")
         }
         val viewModel = viewModel(gateway, publisher)
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
 
         viewModel.publishStatus(GENERAL_STATUS_IDENTIFIER, "new", null, null)
@@ -202,7 +200,7 @@ class StatusViewModelTest {
         val gateway = FakeSubscriptionGateway()
         val publisher = StatusPublisher(FakeSigner, customEmojis = { emptyList() }) { _, _ -> }
         val viewModel = viewModel(gateway, publisher)
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
 
         viewModel.publishStatus(GENERAL_STATUS_IDENTIFIER, "new", null, null)
@@ -232,7 +230,7 @@ class StatusViewModelTest {
             nowEpochSeconds = { 1000L },
         )
 
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
 
         val ownSubscription = gateway.subscribed.single { sub -> sub.filters.any { it.authors == listOf(FakeSigner.pubkey) } }
@@ -253,11 +251,28 @@ class StatusViewModelTest {
     }
 
     @Test
+    fun statusIsPublishedToEveryWritableRelay() = runTest {
+        val gateway = FakeSubscriptionGateway()
+        val targets = mutableListOf<StatusPublishTarget>()
+        val publisher = StatusPublisher(FakeSigner, customEmojis = { emptyList() }) { _, target -> targets += target }
+        val viewModel = viewModel(gateway, publisher)
+        viewModel.start()
+        runCurrent()
+
+        viewModel.publishStatus(GENERAL_STATUS_IDENTIFIER, "new", null, null)
+        runCurrent()
+
+        assertEquals(listOf<StatusPublishTarget>(StatusPublishTarget.WritableRelays), targets)
+        assertEquals(listOf("new"), viewModel.state.value.statuses.map { it.content })
+        viewModel.stop()
+    }
+
+    @Test
     fun deletingStatusPublishesTombstoneAndRemovesSelectedCategory() = runTest {
         val gateway = FakeSubscriptionGateway()
         val publisher = StatusPublisher(FakeSigner, customEmojis = { emptyList() }) { _, _ -> }
         val viewModel = viewModel(gateway, publisher)
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val subscriptionId = gateway.subscribed.single().subscriptionId
         gateway.emit(subscriptionId, event(id = "f", content = "old"))
@@ -275,7 +290,7 @@ class StatusViewModelTest {
     fun selectedCustomCategoryRemainsAvailableUntilDeselected() = runTest {
         val gateway = FakeSubscriptionGateway()
         val viewModel = viewModel(gateway)
-        viewModel.start(RELAY_A)
+        viewModel.start()
         runCurrent()
         val subscriptionId = gateway.subscribed.single().subscriptionId
 
@@ -324,7 +339,6 @@ class StatusViewModelTest {
     private data class Subscription(
         val subscriptionId: String,
         val filters: List<NostrFilter>,
-        val relayUrl: String,
     )
 
     private class FakeSubscriptionGateway : StatusSubscriptionGateway {
@@ -339,8 +353,8 @@ class StatusViewModelTest {
         override fun eose(subscriptionId: String): Flow<Unit> =
             eoseFlows.getOrPut(subscriptionId) { MutableSharedFlow(extraBufferCapacity = 1) }
 
-        override suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>, relayUrl: String) {
-            subscribed += Subscription(subscriptionId, filters, relayUrl)
+        override suspend fun subscribe(subscriptionId: String, filters: List<NostrFilter>) {
+            subscribed += Subscription(subscriptionId, filters)
         }
 
         override fun close(subscriptionId: String) {
@@ -363,7 +377,7 @@ class StatusViewModelTest {
         private val done = kotlinx.coroutines.CompletableDeferred<Unit>()
         override fun observeChanges(): Flow<Set<String>> = emptyFlow()
         override fun getCached(pubkeys: Set<String>): Map<String, NostrProfile> = cached.filterKeys { it in pubkeys }
-        override suspend fun awaitProfiles(pubkeys: Set<String>, relayHint: String) {
+        override suspend fun awaitProfiles(pubkeys: Set<String>) {
             requested += pubkeys
             done.await()
         }
@@ -377,7 +391,7 @@ class StatusViewModelTest {
     private object FakeProfileGateway : StatusProfileGateway {
         override fun observeChanges(): Flow<Set<String>> = emptyFlow()
         override fun getCached(pubkeys: Set<String>): Map<String, NostrProfile> = emptyMap()
-        override suspend fun awaitProfiles(pubkeys: Set<String>, relayHint: String) = Unit
+        override suspend fun awaitProfiles(pubkeys: Set<String>) = Unit
     }
 
     private object FakeSigner : AccountSigner {
@@ -394,8 +408,6 @@ class StatusViewModelTest {
     }
 
     companion object {
-        private const val RELAY_A = "wss://relay-a.example"
-        private const val RELAY_B = "wss://relay-b.example"
 
         private fun event(
             id: String,
