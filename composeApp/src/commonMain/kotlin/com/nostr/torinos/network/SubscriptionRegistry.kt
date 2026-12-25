@@ -108,6 +108,15 @@ internal data class ActiveSubscriptionRecord(
     /** リレーごとに送るフィルター（[SubscriptionSpec.relayFilters]）。 */
     var relayFilters: Map<String, List<NostrFilter>> = emptyMap(),
 ) {
+    /**
+     * 互換APIで同じ購読を送り直したとき、ID 指定で求め直したイベントは届いたことを忘れ、もう一度届ける。
+     * 呼び出し側が手元から外したものを求め直しているので、重複として捨てると二度と届かない
+     * （フィードの引用先で、引用カードが出なくなった。2026-12-12）。
+     */
+    fun allowRedeliveryOfRequestedIds(filters: List<NostrFilter>) {
+        filters.forEach { filter -> filter.ids?.forEach(seenEventIds::remove) }
+    }
+
     fun shouldCompleteFetchLocked(): Boolean {
         val expected = fetchExpectedRelays ?: return false
         return !fetchCompleted && !fetchCompletionScheduled && expected.all { it in fetchOutcomes }
@@ -125,6 +134,10 @@ internal class BoundedIdSet(
             ids.remove(ids.first())
         }
         return true
+    }
+
+    fun remove(id: String) {
+        ids.remove(id)
     }
 }
 

@@ -933,6 +933,7 @@ object NostrRepository {
                 target = target,
                 behavior = SubscriptionBehavior.Live,
             ).also { activeSubscriptions[subscriptionId] = it }
+            if (existing != null) record.allowRedeliveryOfRequestedIds(filters)
             record.filters = filters
             record.target = target
             val commands = reconcileSubscriptionLocked(subscriptionId, record) + drainFreedSlotsLocked()
