@@ -54,10 +54,9 @@ fun UserArticleListScreen(
     onShareToFeed: ((PostQuote) -> Unit)? = null,
 ) {
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelayUrl by RelayStore.selectedArticleRelayUrl.collectAsState()
     val isRelayStoreLoaded by RelayStore.isLoaded.collectAsState()
-    val activeRelayUrl = selectedRelayUrl
-    if (!isRelayStoreLoaded || activeRelayUrl == null) {
+    // 記事は作者の書き込み先リレーから取る（docs/relay-selection-outbox-design.md 5.3）。
+    if (!isRelayStoreLoaded || relays.isEmpty()) {
         RelaySelectionPendingContent(
             isLoaded = isRelayStoreLoaded,
             hasEnabledRelays = relays.isNotEmpty(),
@@ -69,17 +68,16 @@ fun UserArticleListScreen(
     var topic by rememberSaveable(pubkey) { mutableStateOf<String?>(null) }
     val query = ArticleQuery(authorScope = ArticleAuthorScope.Only(pubkey), topic = topic)
     val viewModel: ArticleListViewModel = accountSessionViewModel(
-        key = "user-articles-$pubkey-$activeRelayUrl",
+        key = "user-articles-$pubkey",
     ) { session ->
         ArticleListViewModel(
             initialQuery = query,
-            relayUrl = activeRelayUrl,
             accountSession = session,
         )
     }
     LaunchedEffect(viewModel, query) { viewModel.setQuery(query) }
     val state by viewModel.state.collectAsState()
-    val listState = rememberSaveable(pubkey, selectedRelayUrl, topic, saver = LazyListState.Saver) { LazyListState() }
+    val listState = rememberSaveable(pubkey, topic, saver = LazyListState.Saver) { LazyListState() }
     val profile = state.profiles[pubkey]
 
     LaunchedEffect(listState, state.canLoadMore, state.isLoadingMore) {
@@ -137,7 +135,8 @@ fun UserArticleListScreen(
                     ),
                     emptyText = if (topic == null) "記事がありません" else "条件に合う記事がありません",
                     onShareToFeed = onShareToFeed?.let { share ->
-                        { article -> share(articleQuote(article.event.pubkey, article.meta.identifier, article.displayTitle, activeRelayUrl)) }
+                        { article -> share(articleQuote(article.event.pubkey, article.meta.identifier, article.displayTitle,
+                            com.nostr.torinos.network.NostrRepository.observedEventRelay(article.event.id))) }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

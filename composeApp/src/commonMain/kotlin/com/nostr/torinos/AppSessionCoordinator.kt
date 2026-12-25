@@ -1987,13 +1987,11 @@ internal fun AppSessionCoordinator(
                     }
                     composable<ArticleEditorRoute> { backStack ->
                         val route = backStack.toRoute<ArticleEditorRoute>()
-                        val selectedArticleRelayUrl by RelayStore.selectedArticleRelayUrl.collectAsState()
                         ArticleEditorScreen(
                             onAddPosts = ::leaveEditorToPickPosts,
                             onNoteClick = { nav.navigate(ThreadRoute(it)) }, onUserClick = ::openProfileDrawer,
                             editPubkey = route.pubkey,
                             editIdentifier = route.identifier,
-                            relayUrl = selectedArticleRelayUrl,
                             onBack = dropUnlessResumed { nav.popBackStack() },
                             onPublished = { pubkey, identifier ->
                                 nav.navigate(ArticleRoute(pubkey, identifier)) {

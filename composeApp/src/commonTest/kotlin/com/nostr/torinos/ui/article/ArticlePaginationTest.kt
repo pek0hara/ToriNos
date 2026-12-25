@@ -20,6 +20,16 @@ class ArticlePaginationTest {
         assertTrue(result.canLoadMore)
         assertFalse(result.incomplete)
     }
+    @Test fun oneSlowRelayAmongManyDoesNotHideTheOthers() {
+        // 振り分けると多くのリレーに聞く。1本の時間切れで一覧全体を「確認できない」にしない。
+        val event = NostrEvent("a", "author", 10, 30023, emptyList(), "", "sig")
+        val page = FiniteFetchResult(setOf("fast", "slow"), mapOf("a" to event), mapOf("a" to setOf("fast")),
+            mapOf(
+                "fast" to RelayPageObservation(RelayOutcome.Eose, setOf("a"), 10, true),
+                "slow" to RelayPageObservation(RelayOutcome.TimedOut, emptySet(), null, true),
+            ), FetchStopReason.DeadlineExpired)
+        assertEquals(ArticlePaginationDecision(true, false), articlePaginationDecision(page, emptySet(), false))
+    }
     @Test fun confirmedEndIsDifferentFromIncompleteResponse() {
         assertEquals(ArticlePaginationDecision(false, false), articlePaginationDecision(page(emptySet(), false), setOf("a"), true))
         assertEquals(ArticlePaginationDecision(false, true), articlePaginationDecision(page(setOf("b"), outcome = RelayOutcome.TimedOut), setOf("a"), true))

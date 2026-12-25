@@ -80,10 +80,9 @@ fun ArticleDetailScreen(
     commentPostedSignal: Int,
 ) {
     val relays by RelayStore.relays.collectAsState(initial = emptyList())
-    val selectedRelayUrl by RelayStore.selectedArticleRelayUrl.collectAsState()
     val isRelayStoreLoaded by RelayStore.isLoaded.collectAsState()
-    val activeRelayUrl = selectedRelayUrl
-    if (!isRelayStoreLoaded || activeRelayUrl == null) {
+    // 記事は作者の書き込み先リレーから取る（docs/relay-selection-outbox-design.md 5.3）。
+    if (!isRelayStoreLoaded || relays.isEmpty()) {
         RelaySelectionPendingContent(
             isLoaded = isRelayStoreLoaded,
             hasEnabledRelays = relays.isNotEmpty(),
@@ -92,12 +91,11 @@ fun ArticleDetailScreen(
     }
 
     val viewModel: ArticleDetailViewModel = accountSessionViewModel(
-        key = "article-$pubkey-$identifier-$activeRelayUrl",
+        key = "article-$pubkey-$identifier",
     ) { accountSession ->
         ArticleDetailViewModel(
             pubkey,
             identifier,
-            relayUrl = activeRelayUrl,
             accountSession = accountSession,
         )
     }

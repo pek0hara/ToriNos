@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.RelayStore
@@ -45,6 +46,12 @@ import com.nostr.torinos.ui.profile.AvatarCircle
 import com.nostr.torinos.ui.service.ServiceHeaderDivider
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,16 +89,36 @@ fun ArticleHubScreen(
         return
     }
 
-    val query = ArticleQuery(
-        authorScope = authorFilter.toAuthorScope(ownPubkey),
-        topic = topic,
-    )
-    val viewModel: ArticleListViewModel = accountSessionViewModel(key = "article-hub-$activeRelayUrl") { session ->
-        ArticleListViewModel(initialQuery = query, relayUrl = activeRelayUrl, accountSession = session, autoStart = false)
+    // 未ログイン時は著者セグメントを出さず「すべて」に固定する。
+    val showAuthorFilter = ownPubkey != null
+    val pageFilters = if (showAuthorFilter) ArticleAuthorFilter.entries else listOf(ArticleAuthorFilter.All)
+    // 著者フィルターごとに一覧を持ち、左右のスワイプで切り替える。戻ったときは前の一覧をそのまま出す。
+    // 選んだリレーから読むのは「すべて」だけ。「フォロー」「自分」は投稿者ごとに振り分ける（docs/relay-selection-outbox-design.md 5.3）。
+    val viewModels = pageFilters.map { filter ->
+        val query = ArticleQuery(authorScope = filter.toAuthorScope(ownPubkey), topic = topic)
+        val pageRelayUrl = activeRelayUrl.takeIf { filter.readsSelectedRelay() }
+        val viewModel: ArticleListViewModel = accountSessionViewModel(key = "article-hub-${pageRelayUrl ?: "routed"}-${filter.name}") { session ->
+            ArticleListViewModel(initialQuery = query, relayUrl = pageRelayUrl, accountSession = session, autoStart = false)
+        }
+        LaunchedEffect(viewModel, query) { viewModel.setQuery(query) }
+        viewModel
     }
-    LaunchedEffect(viewModel, query) { viewModel.setQuery(query) }
-    LaunchedEffect(viewModel, isActive) { if (isActive) viewModel.start() }
-    val state by viewModel.state.collectAsState()
+    val selectedPage = pageFilters.indexOf(authorFilter).coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = selectedPage) { pageFilters.size }
+    val currentOnAuthorFilterChange by rememberUpdatedState(onAuthorFilterChange)
+    LaunchedEffect(pagerState, showAuthorFilter) {
+        // 未ログインの間は選んだフィルターを書き換えない。最初の値は今の選択そのものなので送らない。
+        if (!showAuthorFilter) return@LaunchedEffect
+        snapshotFlow { pagerState.settledPage }
+            .drop(1)
+            .collect { page -> pageFilters.getOrNull(page)?.let { currentOnAuthorFilterChange(it) } }
+    }
+    LaunchedEffect(selectedPage) {
+        if (pagerState.settledPage != selectedPage) pagerState.animateScrollToPage(selectedPage)
+    }
+    val activeViewModel = viewModels[pagerState.settledPage.coerceIn(0, viewModels.lastIndex)]
+    LaunchedEffect(activeViewModel, isActive) { if (isActive) activeViewModel.start() }
+    val activeState by activeViewModel.state.collectAsState()
     // Remember topics the user filtered by, whether chosen from the menu or tapped on a card.
     var recentTags by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(Unit) { recentTags = loadRecentArticleTags() }
@@ -105,26 +132,9 @@ fun ArticleHubScreen(
         recentTags = next
         saveRecentArticleTags(next)
     }
-    val listState = rememberSaveable(activeRelayUrl, query, saver = LazyListState.Saver) { LazyListState() }
-    // 未ログイン時は著者セグメントを出さず「すべて」に固定する。
-    val showAuthorFilter = ownPubkey != null
     val headerBackgroundColor = MaterialTheme.colorScheme.background
     val headerContentColor = MaterialTheme.colorScheme.onBackground
-
-    LaunchedEffect(listState, state.canLoadMore, state.isLoadingMore) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            shouldLoadMoreArticles(
-                lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                totalItemsCount = layoutInfo.totalItemsCount,
-                canLoadMore = state.canLoadMore,
-                isLoadingMore = state.isLoadingMore,
-            )
-        }
-            .distinctUntilChanged()
-            .filter { it }
-            .collect { viewModel.loadMore() }
-    }
+    val pagerScope = rememberCoroutineScope()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -146,12 +156,17 @@ fun ArticleHubScreen(
                         }
                     },
                     title = {
-                        RelaySelector(
-                            relays = relays,
-                            selectedRelayUrl = selectedRelayUrl,
-                            onRelaySelected = RelayStore::setSelectedArticleRelayUrl,
-                            onOpenRelaySettings = onOpenRelaySettings,
-                        )
+                        val settledFilter = pageFilters.getOrNull(pagerState.settledPage) ?: ArticleAuthorFilter.All
+                        if (settledFilter.readsSelectedRelay()) {
+                            RelaySelector(
+                                relays = relays,
+                                selectedRelayUrl = selectedRelayUrl,
+                                onRelaySelected = RelayStore::setSelectedArticleRelayUrl,
+                                onOpenRelaySettings = onOpenRelaySettings,
+                            )
+                        } else {
+                            androidx.compose.material3.Text("記事", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     },
                     actions = {
                         if (ownPubkey != null) {
@@ -174,44 +189,102 @@ fun ArticleHubScreen(
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            ArticleListContent(
-                state = state,
-                listState = listState,
-                onArticleClick = onArticleClick,
-                onAuthorClick = onAuthorClick,
-                onTopicClick = onTopicChange,
-                engagementFor = viewModel::engagementFlow,
-                onVisibleArticlesChanged = if (isActive) viewModel::onVisibleArticlesChanged else null,
-                contentPadding = PaddingValues(
-                    top = articleFloatingFiltersHeight(
-                        hasAuthorFilter = showAuthorFilter,
-                        hasTopic = topic != null,
-                        hasTagSelector = true,
-                    ),
-                ),
-                hiddenTopic = topic,
-                onShareToFeed = onShareToFeed?.let { share ->
-                    { article -> share(articleQuote(article.event.pubkey, article.meta.identifier, article.displayTitle, activeRelayUrl)) }
-                },
-                emptyText = when {
-                    query == ArticleQuery() -> "記事がありません"
-                    query == ArticleQuery(authorScope = ArticleAuthorScope.Following) ->
-                        "フォロー中のユーザーの記事がありません"
-                    else -> "条件に合う記事がありません"
-                },
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier.fillMaxSize(),
-            )
+                key = { pageFilters[it].name },
+            ) { page ->
+                ArticleHubPage(
+                    viewModel = viewModels[page],
+                    // 隣のページはスワイプ中に見えるだけなので、読み込みと件数の取得は落ち着いたページだけにする。
+                    isActive = isActive && page == pagerState.settledPage,
+                    relayUrl = activeRelayUrl.takeIf { pageFilters[page].readsSelectedRelay() },
+                    authorFilter = pageFilters[page],
+                    topic = topic,
+                    showAuthorFilter = showAuthorFilter,
+                    onArticleClick = onArticleClick,
+                    onAuthorClick = onAuthorClick,
+                    onTopicChange = onTopicChange,
+                    onShareToFeed = onShareToFeed,
+                )
+            }
             ArticleFloatingFilters(
-                authorFilter = authorFilter.takeIf { showAuthorFilter },
-                onAuthorFilterChange = onAuthorFilterChange,
+                // スワイプ中も指の位置に合わせて選択を動かす。
+                authorFilter = pageFilters.getOrNull(pagerState.currentPage)?.takeIf { showAuthorFilter },
+                onAuthorFilterChange = { filter ->
+                    val page = pageFilters.indexOf(filter)
+                    if (page >= 0) pagerScope.launch { pagerState.animateScrollToPage(page) }
+                },
                 topic = topic,
                 onClearTopic = { onTopicChange(null) },
-                tagCandidates = remember(state.articles, recentTags) { articleTagCandidates(state.articles, recentTags.orEmpty()) },
+                tagCandidates = remember(activeState.articles, recentTags) { articleTagCandidates(activeState.articles, recentTags.orEmpty()) },
                 onSelectTag = onTopicChange,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
     }
+}
+
+@Composable
+private fun ArticleHubPage(
+    viewModel: ArticleListViewModel,
+    isActive: Boolean,
+    /** 選んだリレーから読んでいるページだけ。共有の naddr のヒントに使う。 */
+    relayUrl: String?,
+    authorFilter: ArticleAuthorFilter,
+    topic: String?,
+    showAuthorFilter: Boolean,
+    onArticleClick: (pubkey: String, identifier: String) -> Unit,
+    onAuthorClick: (pubkey: String) -> Unit,
+    onTopicChange: (String?) -> Unit,
+    onShareToFeed: ((PostQuote) -> Unit)?,
+) {
+    val state by viewModel.state.collectAsState()
+    val listState = rememberSaveable(relayUrl, authorFilter, topic, saver = LazyListState.Saver) { LazyListState() }
+
+    LaunchedEffect(listState, state.canLoadMore, state.isLoadingMore) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            shouldLoadMoreArticles(
+                lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                totalItemsCount = layoutInfo.totalItemsCount,
+                canLoadMore = state.canLoadMore,
+                isLoadingMore = state.isLoadingMore,
+            )
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { viewModel.loadMore() }
+    }
+
+    ArticleListContent(
+        state = state,
+        listState = listState,
+        onArticleClick = onArticleClick,
+        onAuthorClick = onAuthorClick,
+        onTopicClick = onTopicChange,
+        engagementFor = viewModel::engagementFlow,
+        onVisibleArticlesChanged = if (isActive) viewModel::onVisibleArticlesChanged else null,
+        contentPadding = PaddingValues(
+            top = articleFloatingFiltersHeight(
+                hasAuthorFilter = showAuthorFilter,
+                hasTopic = topic != null,
+                hasTagSelector = true,
+            ),
+        ),
+        hiddenTopic = topic,
+        onShareToFeed = onShareToFeed?.let { share ->
+            { article -> share(articleQuote(article.event.pubkey, article.meta.identifier, article.displayTitle,
+                relayUrl ?: com.nostr.torinos.network.NostrRepository.observedEventRelay(article.event.id))) }
+        },
+        emptyText = when {
+            topic != null -> "条件に合う記事がありません"
+            authorFilter == ArticleAuthorFilter.Following && showAuthorFilter -> "フォロー中のユーザーの記事がありません"
+            authorFilter == ArticleAuthorFilter.Own && showAuthorFilter -> "条件に合う記事がありません"
+            else -> "記事がありません"
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 private const val RecentTagLimit = 5

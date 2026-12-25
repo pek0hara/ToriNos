@@ -41,6 +41,8 @@ import com.nostr.torinos.network.fetchFiniteEvents
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.network.RelayStore
+import com.nostr.torinos.network.outbox.RoutedFilters
+import com.nostr.torinos.network.outbox.route
 import com.nostr.torinos.ui.SafeViewModel
 import com.nostr.torinos.util.engagementTraceLog
 import com.nostr.torinos.util.BoundedLruCache
@@ -193,11 +195,16 @@ data class ArticleQuery(
     val topic: String? = null,
 )
 
-class ArticleListViewModel(
+/**
+ * [relayUrl] を渡すとそのリレーだけから取る（「すべて」のリレー選択）。null なら投稿者を振り分ける
+ * （docs/relay-selection-outbox-design.md 5.3）。
+ */
+class ArticleListViewModel internal constructor(
     initialQuery: ArticleQuery,
     private val relayUrl: String? = null,
     private val accountSession: AccountSession? = null,
     autoStart: Boolean = true,
+    private val route: suspend (List<NostrFilter>) -> RoutedFilters = articleAuthorRoute(accountSession),
 ) : SafeViewModel() {
     private var query = initialQuery
     // false の間は取得条件だけを受け取り、[start] まで読み込まない。
@@ -345,30 +352,29 @@ class ArticleListViewModel(
                 is ArticleAuthorScope.Only -> listOf(scope.pubkey)
             }
             // フォローが0人のとき、空のauthorsをリレーへ送らず結果なしとして扱う。
+            val filter = NostrFilter(
+                kinds = listOf(NIP23_ARTICLE_KIND),
+                authors = authors,
+                tTags = query.topic?.let(::listOf),
+                until = until,
+                // untilは包含境界。同秒の既読分を再取得してから、その先へ進む。
+                limit = (ARTICLE_PAGE_SIZE + rawEvents.values.count { it.createdAt == until })
+                    .coerceAtMost(ARTICLE_PAGE_SIZE * 4),
+            )
             val page = if (authors?.isEmpty() == true) {
                 null
             } else {
-                fetchArticleEventPage(
-                    filter = NostrFilter(
-                        kinds = listOf(NIP23_ARTICLE_KIND),
-                        authors = authors,
-                        tTags = query.topic?.let(::listOf),
-                        until = until,
-                        // untilは包含境界。同秒の既読分を再取得してから、その先へ進む。
-                        limit = (ARTICLE_PAGE_SIZE + rawEvents.values.count { it.createdAt == until })
-                            .coerceAtMost(ARTICLE_PAGE_SIZE * 4),
-                    ),
-                    relayUrl = relayUrl,
-                )
+                fetchArticleEventPage(articlePageRoute(filter, relayUrl, route))
             }
             val events = page?.events.orEmpty()
-            val complete = page == null || page.allAnswered
+            val complete = page == null || page.anyAnswered
+            // 複数のリレーから取るので、続きは打ち切られたリレーの境界から取る（どのリレーも取り切ったら終わり）。
+            val nextUntil = page?.let { articleNextUntil(it, requested = filter.limit ?: ARTICLE_PAGE_SIZE) }
             val pagination = articlePaginationDecision(page, rawEvents.keys, append)
+                .let { if (it.canLoadMore && nextUntil == null) it.copy(canLoadMore = false) else it }
             lastPageSize = if (pagination.canLoadMore) ARTICLE_PAGE_SIZE else 0
-            events.forEach { event ->
-                rawEvents[event.id] = event
-                if (complete) oldestCreatedAt = minOf(oldestCreatedAt ?: event.createdAt, event.createdAt)
-            }
+            events.forEach { event -> rawEvents[event.id] = event }
+            if (complete && nextUntil != null) oldestCreatedAt = nextUntil
             trimRawEventWindow()
             updateStateFromEvents()
             if (pagination.incomplete) {
@@ -524,11 +530,13 @@ sealed interface ArticleEngagementState {
     data class Failed(val message: String) : ArticleEngagementState
 }
 
-class ArticleDetailViewModel(
+/** [relayUrl] が null なら、記事は作者の書き込み先リレーから取る（docs/relay-selection-outbox-design.md 5.3）。 */
+class ArticleDetailViewModel internal constructor(
     private val pubkey: String,
     private val identifier: String,
     private val relayUrl: String? = null,
     private val accountSession: AccountSession? = null,
+    private val route: suspend (List<NostrFilter>) -> RoutedFilters = articleAuthorRoute(accountSession),
 ) : SafeViewModel() {
     private val _state = MutableStateFlow(ArticleDetailState())
     val state: StateFlow<ArticleDetailState> = _state.asStateFlow()
@@ -553,7 +561,7 @@ class ArticleDetailViewModel(
         loadJob = launch {
             try {
                 val latest = ArticleMemoryCache.article(relayUrl, pubkey, identifier)
-                    ?: fetchLatestArticleByAddress(pubkey, identifier, relayUrl)
+                    ?: fetchArticleFromAuthor(pubkey, identifier, relayUrl, route)
                 val quoteIds = latest?.event?.let(::quotedEventIds).orEmpty()
                 val cachedQuotedEvents = ArticleMemoryCache.events(relayUrl, quoteIds)
                 val profilePubkeys = (listOf(pubkey) + cachedQuotedEvents.values.map { it.pubkey }).distinct()
@@ -859,6 +867,28 @@ class ArticleDetailViewModel(
             _state.value = _state.value.copy(loadingQuoteIds = emptySet())
         }
     }
+}
+
+/** 投稿者を振り分ける既定の取得先。ゲストは振り分けず、有効な全リレーへ送る。 */
+internal fun articleAuthorRoute(session: AccountSession?): suspend (List<NostrFilter>) -> RoutedFilters = { filters ->
+    session?.authorRelays?.route(filters, RelayStore.enabledRelayUrlsSnapshot())
+        ?: RoutedFilters(filters, RelayTarget.AllEnabled, emptyMap())
+}
+
+/**
+ * 選んだリレー（[relayUrl]）があればそこから、無ければ作者の書き込み先から取る。
+ * 作者のリレーに見つからなければ、有効な全リレーへもう一度聞く（リレーリストが古い人もいるため）。
+ */
+internal suspend fun fetchArticleFromAuthor(
+    pubkey: String,
+    identifier: String,
+    relayUrl: String?,
+    route: suspend (List<NostrFilter>) -> RoutedFilters,
+): ArticleItem? {
+    if (relayUrl != null) return fetchLatestArticleByAddress(pubkey, identifier, RelayTarget.Single(relayUrl))
+    val target = route(listOf(NostrFilter(kinds = listOf(NIP23_ARTICLE_KIND), authors = listOf(pubkey)))).target
+    return fetchLatestArticleByAddress(pubkey, identifier, target)
+        ?: if (target != RelayTarget.AllEnabled) fetchLatestArticleByAddress(pubkey, identifier, RelayTarget.AllEnabled) else null
 }
 
 internal suspend fun fetchLatestArticleByAddress(

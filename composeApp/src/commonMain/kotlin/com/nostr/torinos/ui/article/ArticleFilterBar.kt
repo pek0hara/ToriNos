@@ -50,6 +50,12 @@ enum class ArticleAuthorFilter(val label: String) {
     Own("自分"),
 }
 
+/**
+ * ヘッダーで選んだリレーから読むか。投稿者を指定しない「すべて」だけ。
+ * 「フォロー」「自分」は投稿者ごとに振り分けて取る（docs/relay-selection-outbox-design.md 5.3）。
+ */
+internal fun ArticleAuthorFilter.readsSelectedRelay(): Boolean = this == ArticleAuthorFilter.All
+
 /** 未ログイン時は著者フィルターを使えないため、常に全著者を対象にする。 */
 internal fun ArticleAuthorFilter.toAuthorScope(ownPubkey: String?): ArticleAuthorScope =
     when {
