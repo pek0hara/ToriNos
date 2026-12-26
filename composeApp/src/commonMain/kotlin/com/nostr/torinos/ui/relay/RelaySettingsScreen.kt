@@ -1,10 +1,6 @@
 package com.nostr.torinos.ui.relay
 
-import com.nostr.torinos.ui.components.ActionDropdownMenu
-import com.nostr.torinos.ui.components.ActionDropdownMenuItem
-import com.nostr.torinos.ui.components.ActionDropdownMenuDivider
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +33,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -93,6 +88,11 @@ import com.nostr.torinos.network.DisplayPreferencesStore
 import com.nostr.torinos.network.FeedRelayRedundancy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.ContentCopy
+import com.nostr.torinos.ui.settings.setPlainText
 import com.nostr.torinos.ui.settings.CustomEmojiSettingsBackHandler
 
 /** 候補セクションを折りたたんでいるときに表示する件数。 */
@@ -152,6 +152,7 @@ fun RelaySettingsScreen(
     // 変更は「保存」まで下書き。保存しないで戻ると消えるので、戻る前に確かめる。
     val hasUnsavedChanges = publishedRelayListState.hasChanges && !publishedRelayListState.isPublishing
     var showsLeaveDialog by remember { mutableStateOf(false) }
+    var showsAddDialog by remember { mutableStateOf(false) }
     var leaveAfterSave by remember { mutableStateOf(false) }
     val requestBack = { if (hasUnsavedChanges) showsLeaveDialog = true else onBack() }
     CustomEmojiSettingsBackHandler(enabled = hasUnsavedChanges, onBack = { showsLeaveDialog = true })
@@ -177,6 +178,16 @@ fun RelaySettingsScreen(
             onDismiss = { showsLeaveDialog = false },
         )
     }
+    if (showsAddDialog) {
+        AddRelayDialog(
+            entries = entries,
+            onAdd = { url ->
+                showsAddDialog = false
+                viewModel.add(url)
+            },
+            onDismiss = { showsAddDialog = false },
+        )
+    }
 
     fun submitInput() {
         val url = inputRelayUrl ?: return
@@ -195,6 +206,11 @@ fun RelaySettingsScreen(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "戻る",
                         )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showsAddDialog = true }, enabled = isEditable) {
+                        Icon(Icons.Default.Add, contentDescription = "リレーを追加")
                     }
                 },
             )
@@ -223,7 +239,7 @@ fun RelaySettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .avoidStaleAccessibilityFocus(),
                 // 文字サイズを大きくしても欄の高さが変わらないよう、1行に収めて超えた分は省略する。
-                placeholder = { Text("検索または wss:// で追加", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("リレーを検索", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (input.isNotEmpty()) {
@@ -285,16 +301,6 @@ fun RelaySettingsScreen(
                     }
                 }
 
-                if (!isSearching && !viewModel.isAnonymous) {
-                    item(key = "feed-relay-redundancy") {
-                        val redundancy by DisplayPreferencesStore.feedRelayRedundancy.collectAsState()
-                        FeedRelayRedundancyRow(
-                            selected = redundancy,
-                            onSelect = DisplayPreferencesStore::setFeedRelayRedundancy,
-                        )
-                    }
-                }
-
                 if (!isSearching || sections.active.isNotEmpty()) {
                     item(key = "active-header") {
                         SectionHeader(
@@ -322,7 +328,6 @@ fun RelaySettingsScreen(
                         change = publishedRelayListState.changeOf(entry.url),
                         enabled = isEditable,
                         onClick = { viewModel.showRelayInformation(entry.url) },
-                        onDisable = { viewModel.setEnabled(entry.url, false) },
                         onRevert = { viewModel.revertChange(entry.url) },
                     )
                 }
@@ -392,6 +397,18 @@ fun RelaySettingsScreen(
                                 },
                             )
                         }
+                    }
+                }
+
+                // めったに変えない設定なので、リレーの一覧より下に置く。
+                if (!isSearching && !viewModel.isAnonymous) {
+                    item(key = "feed-relay-redundancy") {
+                        val redundancy by DisplayPreferencesStore.feedRelayRedundancy.collectAsState()
+                        HorizontalDivider(modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
+                        FeedRelayRedundancyRow(
+                            selected = redundancy,
+                            onSelect = DisplayPreferencesStore::setFeedRelayRedundancy,
+                        )
                     }
                 }
             }
@@ -541,8 +558,8 @@ private fun FeedRelayRedundancyRow(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             FeedRelayRedundancy.entries.forEachIndexed { index, option ->
                 val label = when (option) {
-                    FeedRelayRedundancy.One -> "1"
-                    FeedRelayRedundancy.Two -> "2（既定）"
+                    FeedRelayRedundancy.One -> "少なめ（1）"
+                    FeedRelayRedundancy.Two -> "標準（2）"
                     FeedRelayRedundancy.All -> "すべて"
                 }
                 SegmentedButton(
@@ -554,6 +571,15 @@ private fun FeedRelayRedundancyRow(
                 )
             }
         }
+        Text(
+            text = when (selected) {
+                FeedRelayRedundancy.One -> "通信量を抑えます。投稿を取りこぼすことがあります。"
+                FeedRelayRedundancy.Two -> "通信量と取りこぼしにくさのバランスを取ります。"
+                FeedRelayRedundancy.All -> "最も取りこぼしにくく、通信量が増えます。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -691,7 +717,6 @@ private fun ActiveRelayRow(
     change: RelayChange,
     enabled: Boolean,
     onClick: () -> Unit,
-    onDisable: () -> Unit,
     onRevert: () -> Unit,
 ) {
     val isRemoved = change == RelayChange.Removed
@@ -723,14 +748,14 @@ private fun ActiveRelayRow(
                     fontWeight = FontWeight.SemiBold,
                     textDecoration = if (isRemoved) TextDecoration.LineThrough else null,
                     color = if (isRemoved) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 ChangeLabel(change)
             }
             relayRowSubtitle(entry.url, information?.name, usageCount)?.let { RelayRowSubtitleText(it) }
-            // 受信・送信の切り替えは詳細シートで行う。一覧では、片方だけのときと、つながらないときだけ知らせる。
+            // 受信・送信の切り替えは詳細シートで行う。使用をやめる操作も詳細シートにある。一覧では、片方だけのときと、つながらないときだけ知らせる。
             val modeLabel = relayModeLabel(entry.read, entry.write)
             val showsUnavailable = isUnavailable && !isRemoved
             if (!isRemoved && (modeLabel != null || showsUnavailable)) {
@@ -759,37 +784,6 @@ private fun ActiveRelayRow(
                     contentDescription = "${relayDisplayName(entry.url, information?.name)} の変更を取り消す",
                 )
             }
-        } else {
-            RelayRowMenu(
-                enabled = enabled,
-                onShowInformation = onClick,
-                onDisable = onDisable,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RelayRowMenu(
-    enabled: Boolean,
-    onShowInformation: () -> Unit,
-    onDisable: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Icons.Default.MoreVert, contentDescription = "その他の操作")
-        }
-        ActionDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            ActionDropdownMenuItem("リレー情報", Icons.Outlined.Info, onClick = {
-                expanded = false
-                onShowInformation()
-            })
-            ActionDropdownMenuDivider()
-            ActionDropdownMenuItem("使用をやめる", Icons.Outlined.RemoveCircleOutline, destructive = true, enabled = enabled, onClick = {
-                expanded = false
-                onDisable()
-            })
         }
     }
 }
@@ -909,7 +903,7 @@ private fun CandidateRelayRow(
             Text(
                 text = name,
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             relayRowSubtitle(entry.url, information?.name, usageCount)?.let { RelayRowSubtitleText(it) }
@@ -933,6 +927,8 @@ private fun RelayIcon(
     dimmed: Boolean = false,
 ) {
     val shape = RoundedCornerShape(12.dp)
+    // 透過アイコンの裏に頭文字が透けないよう、画像を表示できたら頭文字を消す。
+    var isImageShown by remember(iconUrl) { mutableStateOf(false) }
     Box(modifier = Modifier.size(size.dp)) {
         Box(
             contentAlignment = Alignment.Center,
@@ -941,12 +937,14 @@ private fun RelayIcon(
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
-            Text(
-                text = relayDisplayName(relayUrl, null).firstOrNull()?.uppercase() ?: "R",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold,
-            )
+            if (!isImageShown) {
+                Text(
+                    text = relayDisplayName(relayUrl, null).firstOrNull()?.uppercase() ?: "R",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             if (iconUrl != null) {
                 NetworkImage(
                     url = iconUrl,
@@ -954,6 +952,7 @@ private fun RelayIcon(
                     contentScale = ContentScale.Crop,
                     maxDecodeSizePx = 144,
                     animate = false,
+                    onSuccessSize = { isImageShown = true },
                     modifier = Modifier
                         .size(size.dp)
                         .clip(shape),
@@ -976,15 +975,36 @@ private fun RelayIcon(
     }
 }
 
+/** 色を見分けにくくても分かるよう、形も変える。接続済みは塗り、接続中は二重丸、未接続は輪。 */
 @Composable
 private fun ConnectionDot(state: RelayConnectionState, modifier: Modifier = Modifier) {
+    val color = connectionColor(state)
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .size(14.dp)
             .clip(CircleShape)
-            .background(connectionColor(state))
-            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
-    )
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(2.dp)
+            .semantics { contentDescription = connectionLabel(state) },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (state == RelayConnectionState.Connected) {
+                        Modifier.background(color, CircleShape)
+                    } else {
+                        Modifier.border(2.dp, color, CircleShape)
+                    },
+                ),
+        ) {
+            if (state == RelayConnectionState.Connecting) {
+                Box(modifier = Modifier.size(3.dp).background(color, CircleShape))
+            }
+        }
+    }
 }
 
 @Composable
@@ -998,6 +1018,47 @@ private fun connectionLabel(state: RelayConnectionState): String = when (state) 
     RelayConnectionState.Connected -> "オンライン"
     RelayConnectionState.Connecting -> "接続中"
     RelayConnectionState.Disconnected -> "未接続"
+}
+
+@Composable
+private fun AddRelayDialog(
+    entries: List<RelayEntry>,
+    onAdd: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    val url = relayUrlFromInput(input)
+    val isInUse = url != null && entries.any { it.url == url && it.enabled }
+    val submit = { if (url != null && !isInUse) onAdd(url) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("リレーを追加") },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text("アドレス") },
+                placeholder = { Text("nos.lol") },
+                supportingText = {
+                    Text(if (isInUse) "このリレーは使用中です" else "先頭の wss:// は省略できます")
+                },
+                isError = isInUse,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = submit, enabled = url != null && !isInUse) { Text("追加") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("キャンセル") }
+        },
+    )
 }
 
 @Composable
@@ -1117,6 +1178,8 @@ private fun RelayDetailSheet(
     onSetReadWrite: (read: Boolean, write: Boolean) -> Unit,
 ) {
     val information = state.information
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss) {
         if (showsUsers) {
             FollowedUsersPage(
@@ -1174,6 +1237,13 @@ private fun RelayDetailSheet(
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { coroutineScope.launch { clipboard.setPlainText(url) } }) {
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = "アドレスをコピー",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1273,7 +1343,7 @@ internal data class RelayRowSubtitle(val address: String?, val usage: String?)
 internal fun relayRowSubtitle(relayUrl: String, metadataName: String?, usageCount: Int?): RelayRowSubtitle? {
     val address = relayUrl.removePrefix("wss://").trimEnd('/')
     val showsAddress = relayDisplayName(relayUrl, metadataName) != address
-    val usage = usageCount?.takeIf { it > 0 }?.let { "フォロー中の${it}人" }
+    val usage = usageCount?.takeIf { it > 0 }?.let { "フォロー中の${it}人が利用" }
     return RelayRowSubtitle(address.takeIf { showsAddress }, usage).takeIf { it.address != null || it.usage != null }
 }
 

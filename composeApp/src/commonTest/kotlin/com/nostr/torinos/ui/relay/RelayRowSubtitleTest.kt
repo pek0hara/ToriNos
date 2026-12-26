@@ -7,12 +7,12 @@ import kotlin.test.assertNull
 class RelayRowSubtitleTest {
     @Test
     fun namedRelayShowsHostAndUsage() {
-        assertEquals(RelayRowSubtitle("yabu.me", "フォロー中の120人"), relayRowSubtitle("wss://yabu.me", "やぶみ", 120))
+        assertEquals(RelayRowSubtitle("yabu.me", "フォロー中の120人が利用"), relayRowSubtitle("wss://yabu.me", "やぶみ", 120))
     }
 
     @Test
     fun unnamedRelayDoesNotRepeatTheHost() {
-        assertEquals(RelayRowSubtitle(null, "フォロー中の5人"), relayRowSubtitle("wss://r.bitcoinhold.net", null, 5))
+        assertEquals(RelayRowSubtitle(null, "フォロー中の5人が利用"), relayRowSubtitle("wss://r.bitcoinhold.net", null, 5))
         assertNull(relayRowSubtitle("wss://r.bitcoinhold.net", "  ", 0))
     }
 
