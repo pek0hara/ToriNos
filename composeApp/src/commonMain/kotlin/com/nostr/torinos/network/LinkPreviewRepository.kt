@@ -2,18 +2,26 @@ package com.nostr.torinos.network
 
 import com.nostr.torinos.createHttpClient
 import com.nostr.torinos.util.TtlFetchCache
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.request
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.Url
+import io.ktor.http.charset
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.charsets.Charset
+import io.ktor.utils.io.charsets.Charsets
+import io.ktor.utils.io.charsets.decode
+import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
 
 data class LinkPreview(
     val url: String,
@@ -41,13 +49,17 @@ object LinkPreviewRepository {
 
     private suspend fun doFetch(url: String): LinkPreview? = runCatching {
         withTimeout(5_000) {
-            val response: HttpResponse = httpClient.get(url) {
+            // execute の中で本文を流しながら読む（get だと本文を全部受け取ってから返るため、上限が効かない）。
+            httpClient.prepareGet(url) {
                 header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
                 header(HttpHeaders.UserAgent, "ToriNos/1.0 LinkPreview")
+            }.execute { response ->
+                if (!response.status.isSuccess()) return@execute null
+                if (!isSafeLinkPreviewUrl(response.request.url.toString())) return@execute null
+                if (!isHtmlContentType(response.contentType())) return@execute null
+                val bytes = response.bodyAsChannel().readRemaining(MaxHtmlBytes).readByteArray()
+                parsePreview(url, decodeHtml(bytes, response.charset()).take(MaxHtmlChars))
             }
-            if (!response.status.isSuccess()) return@withTimeout null
-            if (!isSafeLinkPreviewUrl(response.request.url.toString())) return@withTimeout null
-            parsePreview(url, response.bodyAsText().take(MaxHtmlChars))
         }
     }.getOrNull()
 
@@ -124,10 +136,22 @@ object LinkPreviewRepository {
         }?.takeIf(::isSafeLinkPreviewUrl)
     }
 
+    private const val MaxHtmlBytes = 512 * 1024L
     private const val MaxHtmlChars = 200_000
     private const val MaxCacheEntries = 200
     private const val SuccessTtlMillis = 60 * 60 * 1_000L
     private const val FailureTtlMillis = 2 * 60 * 1_000L
+}
+
+/** HTML 以外（動画・画像・PDF など）は本文を読まない。種類が書かれていなければ読んでみる。 */
+internal fun isHtmlContentType(type: ContentType?): Boolean =
+    type == null || type.match(ContentType.Text.Html) || type.match(ContentType("application", "xhtml+xml"))
+
+/** 途中で切った本文を文字にする。末尾の切れた文字で全体が読めなくならないよう、UTF-8 以外は最後の改行までを使う。 */
+internal fun decodeHtml(bytes: ByteArray, charset: Charset?): String {
+    if (charset == null || charset == Charsets.UTF_8) return bytes.decodeToString()
+    val end = bytes.lastIndexOf('\n'.code.toByte()).takeIf { it >= 0 } ?: bytes.size
+    return charset.newDecoder().decode(Buffer().apply { write(bytes, 0, end) })
 }
 
 internal fun isSafeLinkPreviewUrl(value: String): Boolean {
