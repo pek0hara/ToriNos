@@ -1028,6 +1028,102 @@ class JournalControllerTest {
         assertTrue(relay.requests.drop(before).all { it.target == RelayTarget.Explicit(setOf("wss://a")) })
     }
 
+    private val inbox = RelayTarget.Explicit(setOf("wss://inbox"))
+    private val received = setOf(JournalActivityKind.ReceivedLike)
+
+    private fun got(id: String, date: LocalDate) =
+        reaction(id, targetId = "t", pubkey = OWNER, targetAuthor = OTHER, createdAt = epochOf(date))
+
+    @Test
+    fun openingAProfileDoesNotAskTheInboxRelays() = runTest {
+        val relay = FakeRelay(post("theirs", pubkey = OTHER))
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER)
+        controller.setReadRelays(setOf("wss://a"), inbox = setOf("wss://inbox"))
+        settle()
+
+        assertTrue(relay.requests.isNotEmpty())
+        assertTrue(relay.requests.none { it.target == inbox })
+    }
+
+    @Test
+    fun receivedRowsFromTheInboxAreAddedWithoutHoldingTheList() = runTest {
+        val relay = FakeRelay(got("on-a", sep3))
+        relay.eventsByTarget[inbox] = listOf(got("on-inbox", sep2))
+        relay.gates[inbox] = CompletableDeferred()
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER)
+        controller.setReadRelays(setOf("wss://a"), inbox = setOf("wss://inbox"))
+        controller.setKinds(received)
+        settle()
+
+        // 受信用リレーが答えなくても、月の一覧は出る。
+        assertFalse(controller.state.value.isLoading || controller.state.value.isBackfilling)
+        assertEquals(listOf("on-a"), controller.state.value.visibleEntries.map { it.event.id })
+
+        // 月を移っても続け、戻ると足されている。
+        controller.previousMonth()
+        settle()
+        relay.gates.remove(inbox)?.complete(Unit)
+        settle()
+        controller.nextMonth()
+        settle()
+        assertEquals(setOf("on-a", "on-inbox"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+
+        // 更新しても、受信用リレーにだけある行は消えない。
+        relay.gates[inbox] = CompletableDeferred()
+        controller.refresh()
+        settle()
+        assertEquals(setOf("on-a", "on-inbox"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+    }
+
+    @Test
+    fun theInboxAloneDoesNotMarkTheMonthLoaded() = runTest {
+        val relay = FakeRelay()
+        relay.eventsByTarget[inbox] = listOf(got("on-inbox", sep2))
+        relay.gates[RelayTarget.Explicit(setOf("wss://a"))] = CompletableDeferred()
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER)
+        controller.setKinds(received)
+        controller.setReadRelays(setOf("wss://a"), inbox = setOf("wss://inbox"))
+        settle()
+
+        val state = controller.state.value
+        assertEquals(setOf("on-inbox"), state.timeline.eventIdsOn(listOf(sep2)))
+        assertFalse(state.coverage.hasLoadedMonth(sep1, state.kinds, sep15, setOf(OTHER)))
+    }
+
+    @Test
+    fun anInboxRelayFoundLaterIsAddedWithoutReloading() = runTest {
+        val relay = FakeRelay(got("on-a", sep3))
+        relay.eventsByTarget[inbox] = listOf(got("on-inbox", sep2))
+        val controller = controller(relay, isDateSelected = false, targetPubkey = OTHER)
+        controller.setKinds(received)
+        controller.setReadRelays(setOf("wss://a"))
+        settle()
+        val before = relay.requests.size
+
+        controller.setReadRelays(setOf("wss://a"), inbox = setOf("wss://inbox"))
+        settle()
+
+        assertEquals(listOf<RelayTarget>(inbox), relay.requests.drop(before).map { it.target })
+        assertEquals(setOf("on-a", "on-inbox"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+    }
+
+    @Test
+    fun catchingUpAlsoAsksTheInbox() = runTest {
+        val time = MovableClock()
+        val relay = FakeRelay()
+        val controller = controller(relay, clock = time.clock, isDateSelected = false, targetPubkey = OTHER)
+        controller.setKinds(received)
+        controller.setReadRelays(setOf("wss://a"), inbox = setOf("wss://inbox"))
+        settle()
+
+        time.advance(120)
+        relay.eventsByTarget[inbox] = listOf(got("new", sep15))
+        controller.catchUp()
+        settle()
+
+        assertEquals(listOf("new"), controller.state.value.visibleEntries.map { it.event.id })
+    }
+
     @Test
     fun profileJournalShowsTheMonthWithoutWaitingForReferencesOnOtherRelays() = runTest {
         val readTogether = setOf("wss://a", "wss://b")
@@ -1546,10 +1642,17 @@ class JournalControllerTest {
         var downRelayRefuses = false
         /** [downRelay]にだけあるイベント。 */
         val downRelayEvents = mutableListOf<NostrEvent>()
+        /** この宛先への取得だけ、[events]の代わりに返すもの・止めるもの。 */
+        val eventsByTarget = mutableMapOf<RelayTarget, List<NostrEvent>>()
+        val gates = mutableMapOf<RelayTarget, CompletableDeferred<Unit>>()
 
         override suspend fun fetch(request: JournalFetchRequest): JournalFetchResult {
             requests += request
             gate?.await()
+            gates[request.target]?.await()
+            eventsByTarget[request.target]?.let { only ->
+                return JournalFetchResult(request, only.filter { event -> request.filters.any { it.matches(event) } }, true)
+            }
             if (request.dates.size > 1) backfillGate?.await()
             val down = downRelay
             val failed = if (down == null || downRelayRefuses) emptySet() else setOf(down)

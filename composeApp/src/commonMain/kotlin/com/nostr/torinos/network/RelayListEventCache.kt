@@ -97,6 +97,14 @@ internal fun NostrEvent.relayListUrls(): List<String> =
             ?.let(::normalizeRelayUrl)
     }.distinct()
 
+/** kind:10002 で、その人あてのもの（返信・リアクションなど）が届くリレー（印なしか `read`）。タグの順。 */
+internal fun NostrEvent.relayListReadUrls(): List<String> =
+    tags.mapNotNull { tag ->
+        tag.takeIf { it.size >= 2 && it[0] == "r" && it.getOrNull(2) != "write" }
+            ?.get(1)
+            ?.let(::normalizeRelayUrl)
+    }.distinct()
+
 /**
  * kind:10002 で受信用（`read` の印）だけのリレー。その人への返信などを受けるところで、本人の投稿は無いのが普通。
  * 同じリレーが印なしや `write` でも載っていれば含めない。

@@ -8,12 +8,13 @@ import com.nostr.torinos.network.normalizeRelayUrl
 /**
  * プロフィールのジャーナルで読む、その人のリレーリスト（kind:10002 の `r` タグの順）。
  * [isResolved]が false の間はまだ探している（届くのを待つ）。true で空なら、リストが無いので自分のリレー設定から選ぶ。
- * [readOnly]は受信用（`read` の印）だけのリレー。
+ * [readOnly]は受信用（`read` の印）だけのリレー。[inbox]はその人あてのものが届くリレー（印なしと`read`）。
  */
 internal data class JournalProfileRelays(
     val urls: List<String>,
     val isResolved: Boolean,
     val readOnly: Set<String> = emptySet(),
+    val inbox: List<String> = emptyList(),
 )
 
 /** ジャーナルが読むリレー。[menuRelays]はリレーの切り替えメニューに並べるもの。 */
@@ -145,6 +146,30 @@ internal fun profileJournalReadRelays(
     val ordered = (listOf(primary) + kept + evidence.byNewestPost(candidates + eligibleOutside) + rest).distinct()
     return if (count == null) ordered else ordered.take(count)
 }
+
+/**
+ * プロフィールのジャーナルで、もらった種類のときだけ足して読むリレー（docs/relay-selection-outbox-design.md 5.2）。
+ * 読んでいる組（[reading]）にある受信用と合わせて、本数の設定（[count]）まで、多くても[MAX_INBOX_RELAYS]本にする。
+ * 受信用だけのもの（[readOnly]）を先にする。本人の投稿が無い（`Empty`）のは普通なので避けず、つながらない・断るものだけ避ける。
+ */
+internal fun journalInboxRelays(
+    inbox: List<String>,
+    reading: List<String>,
+    failed: Set<String>,
+    readOnly: Set<String> = emptySet(),
+    probe: Map<String, JournalRelayProbeResult> = emptyMap(),
+    count: Int?,
+): Set<String> {
+    val room = minOf(count ?: MAX_INBOX_RELAYS, MAX_INBOX_RELAYS) - reading.count { it in inbox }
+    if (room <= 0) return emptySet()
+    return inbox
+        .filter { it !in reading && it !in failed && probe[it] != JournalRelayProbeResult.Refused }
+        .sortedBy { it !in readOnly }
+        .take(room)
+        .toSet()
+}
+
+private const val MAX_INBOX_RELAYS = 2
 
 /** 自動で最初の1個を選んでよいか。投稿のあるリレーが見つかった、全部答えた、または待ちきった（[waitedOut]）。 */
 internal fun isAutoRelayProbeSettled(probe: JournalRelayProbeState?, waitedOut: Boolean): Boolean =

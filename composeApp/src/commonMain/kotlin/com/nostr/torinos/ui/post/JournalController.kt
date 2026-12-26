@@ -152,6 +152,12 @@ internal class JournalController(
      * 参照先はまずこの組に聞き、なかった分だけ裏でほかの有効なリレーに聞く。件数は有効な全リレーから取る。
      */
     private var readRelays: Set<String>? = null
+    /**
+     * もらった種類だけ足して読む、その人の受信用リレー（[readRelays]にないもの）。
+     * 一覧は待たせず、届いた分を後から足す（docs/relay-selection-outbox-design.md 5.2）。
+     */
+    private var inboxRelays: Set<String> = emptySet()
+    private val inboxJobs = mutableListOf<Job>()
     private var hasConfiguredRelayUrl = false
     /** 保存したメンバーを読み終えたか。読み終えるまでは、後で取り直さないよう取得を始めない。 */
     private var hasLoadedMembers = !isSelf || ownPubkey == null
@@ -407,6 +413,7 @@ internal class JournalController(
         val token = LoadToken(monthGeneration, store.value.selectedMonth)
         catchUpJob = launcher.launch {
             try {
+                fetchFromInbox(plan.requests)
                 val results = fetchAll(plan.requests)
                 if (!isCurrent(token)) return@launch logStale("catchUp", token)
                 val accepted = applyResults(results, replace = false, syncAt = startedAt, syncWithoutDates = true)
@@ -430,14 +437,15 @@ internal class JournalController(
         if (!hasConfiguredRelayUrl) return
         val relay = relayUrl
         if (relay != null && relay !in published.relays) return
-        if (readRelays?.none { it in published.relays } == true) return
         val members = currentMembers() ?: return
         val state = store.value
         val event = published.event
         if (state.timeline[event.id] != null) return
         val roles = JournalActivityClassifier.classify(event, members)
-        val shown = roles.any { (member, kinds) -> member in state.fetchMembers && kinds.any { it in state.kinds } }
-        if (!shown) return
+        val shownKinds = roles.filterKeys { it in state.fetchMembers }.values.flatten().filter { it in state.kinds }
+        if (shownKinds.isEmpty()) return
+        val reading = readRelays?.let { if (shownKinds.any { kind -> kind in ReceivedJournalKinds }) it + inboxRelays else it }
+        if (reading?.none { it in published.relays } == true) return
         log { "published added id=${event.id.take(8)} kind=${event.kind}" }
         update { it.copy(timeline = it.timeline.upsert(listOf(JournalActivity(event, clock.dateOf(event.createdAt), roles)))) }
         launcher.launch { fetchReferences(listOf(event)) }
@@ -455,15 +463,25 @@ internal class JournalController(
     /** 一緒に読んでいるリレー（読む優先順）。画面を作り直したときに、同じ組を選び続けるために使う。 */
     val readRelayUrls: List<String> get() = readRelays.orEmpty().toList()
 
-    /** [urls] を一緒に読む。空なら有効な全リレー（振り分け）。同じ組なら読み直さない。 */
-    fun setReadRelays(urls: Set<String>) {
+    /**
+     * [urls] を一緒に読む。空なら有効な全リレー（振り分け）。同じ組なら読み直さない。
+     * [inbox] はもらった種類のときだけ足して読む。変わっても読み直さず、増えた分だけを足す。
+     */
+    fun setReadRelays(urls: Set<String>, inbox: Set<String> = emptySet()) {
         val next = urls.takeIf { it.isNotEmpty() }
+        val nextInbox = if (next == null) emptySet() else inbox - next
+        val addedInbox = nextInbox - inboxRelays
+        inboxRelays = nextInbox
         if (hasConfiguredRelayUrl && relayUrl == null && readRelays == next) {
-            log { "setReadRelays unchanged urls=$next isLoading=${store.value.isLoading}" }
-            if (store.value.isLoading) loadMonth(store.value.selectedMonth)
+            log { "setReadRelays unchanged urls=$next inbox=$nextInbox isLoading=${store.value.isLoading}" }
+            if (store.value.isLoading) {
+                loadMonth(store.value.selectedMonth)
+            } else if (addedInbox.isNotEmpty()) {
+                fetchMonthFromInbox(addedInbox)
+            }
             return
         }
-        log { "setReadRelays urls=$next (previous=$readRelays) -> reset" }
+        log { "setReadRelays urls=$next inbox=$nextInbox (previous=$readRelays) -> reset" }
         hasConfiguredRelayUrl = true
         relayUrl = null
         readRelays = next
@@ -480,6 +498,7 @@ internal class JournalController(
         hasConfiguredRelayUrl = true
         relayUrl = url
         readRelays = null
+        inboxRelays = emptySet()
         loadMonth(store.value.selectedMonth, reset = true)
     }
 
@@ -665,6 +684,8 @@ internal class JournalController(
         val current = store.value
         // 種類やメンバーの切り替えでは、待っている取り直しを続ける（取得済みの記録はもう付いている）。
         if (reset || refresh || monthStart != current.selectedMonth) relayRetries.cancelAll()
+        // 受信用リレーからの取得は、月を移っても最後まで続ける（取得済みの月へ戻ったときに取り直さないため）。
+        if (reset || refresh) cancelInboxJobs()
         val nextSelectedDate = selectedDate?.takeIf { it.isSameMonth(monthStart) }
             ?: current.selectedDate.takeIf { it.isSameMonth(monthStart) }
             ?: monthStart
@@ -743,6 +764,7 @@ internal class JournalController(
                     emptyList()
                 }
                 val startedAt = clock.nowMillis() / 1_000
+                fetchFromInbox(initialRequests)
                 val results = fetchAll(initialRequests)
                 if (!isCurrent(token)) return@launch logStale("initial", token)
                 val accepted = applyResults(results, replace = refresh, syncAt = startedAt)
@@ -788,6 +810,7 @@ internal class JournalController(
             val requests = JournalFetchPlanner.forRange(
                 token.month.daysOfMonthUntil(today), current.coverage, kinds, current.fetchMembers, relayUrl, clock,
             )
+            fetchFromInbox(requests)
             // 投稿などともらったいいねはフィルターが違う別の取得なので、並べて取る。
             val fetched = coroutineScope {
                 requests.map { request -> async { request to fetchPages(token, request, replace) } }.awaitAll()
@@ -816,8 +839,14 @@ internal class JournalController(
      * [request]の範囲を、打ち切られるたびに`until`を下げて取る。取り切れた日は取得済みにし（[replace]なら置き換え）、
      * 取り切れなかった日のイベントは足すだけにする。[token]の月を離れたら null。
      * [token]が null なら世代を見ない（取り直しは`JournalRelayRetries.cancelAll`で処理ごと止める）。
+     * [record]が false なら足すだけで、取得済みにしない（受信用リレーだけの取得）。
      */
-    private suspend fun fetchPages(token: LoadToken?, request: JournalFetchRequest, replace: Boolean): PagedFetch? {
+    private suspend fun fetchPages(
+        token: LoadToken?,
+        request: JournalFetchRequest,
+        replace: Boolean,
+        record: Boolean = true,
+    ): PagedFetch? {
         val pager = JournalRangePager(request, clock)
         val accepted = mutableListOf<NostrEvent>()
         // 今日が取り切れるのは最初のページを始めた時刻まで（後のページは`until`を下げて古い分を取る）。
@@ -837,7 +866,7 @@ internal class JournalController(
                 accepted += applyResults(
                     listOf(
                         JournalFetchResult(
-                            request.copy(dates = outcome.closedDates),
+                            request.copy(dates = if (record) outcome.closedDates else emptyList()),
                             outcome.events,
                             complete = true,
                             allRelaysFinished = outcome.allRelaysFinished,
@@ -870,10 +899,11 @@ internal class JournalController(
      * 取得済みの記録は、ほかのリレーで取り終えた時点で付いている。
      * 種類やメンバーを切り替えても続け、月の移動・リレーの切り替え・手動の更新でやめる（`loadMonth`）。
      */
-    private fun scheduleRelayRetries(request: JournalFetchRequest, relays: Set<String>) {
+    private fun scheduleRelayRetries(request: JournalFetchRequest, relays: Set<String>, record: Boolean = true) {
         relays.forEach { url ->
             relayRetries.schedule(url) { retryUrl ->
-                val fetched = fetchPages(null, request.copy(target = journalRelayTarget(retryUrl)), replace = false)
+                val retry = request.copy(target = journalRelayTarget(retryUrl))
+                val fetched = (if (record) fetchPages(null, retry, replace = false) else fetchInboxPages(retry))
                     ?: return@schedule true
                 if (fetched.accepted.isNotEmpty()) {
                     log { "retry relay=$retryUrl kinds=${request.kinds} accepted=${fetched.accepted.size}" }
@@ -882,6 +912,57 @@ internal class JournalController(
                 retryUrl !in fetched.retryRelays
             }
         }
+    }
+
+    /**
+     * [requests]のうちもらった種類を、受信用リレー（[relays]）にも裏で聞き、届いた分を足す。
+     * 一覧を待たせないよう終わりを待たず、取得済みの記録も付けない（記録は[readRelays]の取得が付ける）。
+     */
+    private fun fetchFromInbox(requests: List<JournalFetchRequest>, relays: Set<String> = inboxRelays) {
+        if (relays.isEmpty()) return
+        inboxJobs.removeAll { !it.isActive }
+        requests.filter { it.target == RelayTarget.AllEnabled && ReceivedJournalKinds.containsAll(it.kinds) }.forEach { request ->
+            inboxJobs += launcher.launch {
+                try {
+                    val startedAt = clock.nowMillis()
+                    val fetched = fetchInboxPages(request.copy(target = RelayTarget.Explicit(relays))) ?: return@launch
+                    log { "inbox relays=$relays accepted=${fetched.accepted.size} ms=${clock.nowMillis() - startedAt}" }
+                    scheduleRelayRetries(request, fetched.retryRelays, record = false)
+                    if (fetched.accepted.isNotEmpty()) fetchReferences(fetched.accepted)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // 裏で足すだけなので、失敗は表示しない。
+                    log { "inbox failed: ${e::class.simpleName}: ${e.message}" }
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchInboxPages(request: JournalFetchRequest): PagedFetch? {
+        if (request.dates.isNotEmpty()) return fetchPages(null, request, replace = false, record = false)
+        // 取り直し（`catchUp`）は、丸ごと取る日が無いことがある。
+        val result = fetchAll(listOf(request)).single()
+        return PagedFetch(applyResults(listOf(result), replace = false), result.retryRelays)
+    }
+
+    /** 表示中の月のもらった種類を、後から加わった受信用リレー（[relays]）から足す。 */
+    private fun fetchMonthFromInbox(relays: Set<String>) {
+        val state = store.value
+        val requests = JournalFetchPlanner.forRange(
+            state.selectedMonth.daysOfMonthUntil(clock.today()),
+            JournalCoverage(),
+            state.kinds intersect ReceivedJournalKinds,
+            state.fetchMembers,
+            relayUrl = null,
+            clock,
+        )
+        fetchFromInbox(requests, relays)
+    }
+
+    private fun cancelInboxJobs() {
+        inboxJobs.forEach { it.cancel() }
+        inboxJobs.clear()
     }
 
     /** 選択中の月の1日を開く。[force]なら取得済みでも取り直し、完了した分だけ結果で置き換える。 */
@@ -912,7 +993,9 @@ internal class JournalController(
         loadJob = launcher.launch {
             try {
                 val startedAt = clock.nowMillis() / 1_000
-                val results = fetchAll(JournalFetchPlanner.forDate(date, missing, relayUrl, clock))
+                val requests = JournalFetchPlanner.forDate(date, missing, relayUrl, clock)
+                fetchFromInbox(requests)
+                val results = fetchAll(requests)
                 if (!isCurrent(token)) return@launch logStale("date $date", token)
                 val accepted = applyResults(results, replace = force, syncAt = startedAt)
                 scheduleRelayRetries(results)
@@ -1006,7 +1089,9 @@ internal class JournalController(
                 // 件数の上限で打ち切られた結果は、取り切れていない日があるため未完了と同じに扱う。
                 val complete = result.complete && result.truncatedAt == null
                 // 取り終えなかったリレーにしかない行を消さないよう、置き換えは全リレーが取り終えたときだけにする。
-                if (replace && complete && result.allRelaysFinished) {
+                // もらった種類を受信用リレーからも足しているときは、そちらにしかない行を消さないよう置き換えない。
+                val hasInboxRows = inboxRelays.isNotEmpty() && request.kinds.any { it in ReceivedJournalKinds }
+                if (replace && complete && result.allRelaysFinished && !hasInboxRows) {
                     request.dates.forEach { date ->
                         timeline = timeline.removeMatching(date, request.kinds, request.members)
                     }

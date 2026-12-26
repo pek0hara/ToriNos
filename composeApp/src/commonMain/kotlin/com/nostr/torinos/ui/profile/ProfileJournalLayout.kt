@@ -34,6 +34,7 @@ import com.nostr.torinos.ui.article.MatometrSelectionBar
 import com.nostr.torinos.ui.post.JournalBody
 import com.nostr.torinos.network.RelayListEventCache
 import com.nostr.torinos.network.relayListReadOnlyUrls
+import com.nostr.torinos.network.relayListReadUrls
 import com.nostr.torinos.network.relayListUrls
 import com.nostr.torinos.ui.post.JournalListAtTop
 import com.nostr.torinos.ui.post.JournalProfileRelays
@@ -215,6 +216,11 @@ private fun rememberProfileJournalRelays(pubkey: String): JournalProfileRelays {
 }
 
 private fun NostrEvent.toJournalProfileRelays() =
-    JournalProfileRelays(relayListUrls(), isResolved = true, readOnly = relayListReadOnlyUrls())
+    JournalProfileRelays(
+        relayListUrls(),
+        isResolved = true,
+        readOnly = relayListReadOnlyUrls(),
+        inbox = relayListReadUrls(),
+    )
 
 private const val ProfileJournalRelayListWaitMs = 3_000L

@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.post
 
+import com.nostr.torinos.journal.JournalRelayProbeResult
 import com.nostr.torinos.journal.JournalRelayProbeResult.Empty
 import com.nostr.torinos.journal.JournalRelayProbeResult.HasPosts
 import kotlin.test.Test
@@ -131,5 +132,33 @@ class ProfileJournalReadRelaysTest {
         assertFalse(keepsRestoredReadRelays(restored, JournalRelayProbeState(emptyMap(), isComplete = true)))
         // 初めて開いたときは今までどおり選ぶ。
         assertFalse(keepsRestoredReadRelays(emptyList(), probe = null))
+    }
+
+    @Test
+    fun inboxRelaysFillUpToTwoIncludingTheOnesAlreadyRead() {
+        fun pick(
+            reading: List<String>,
+            inbox: List<String> = listOf("wss://both", "wss://in1", "wss://in2"),
+            failed: Set<String> = emptySet(),
+            probe: Map<String, JournalRelayProbeResult> = emptyMap(),
+            count: Int? = 2,
+        ) = journalInboxRelays(inbox, reading, failed, readOnly = setOf("wss://in1", "wss://in2"), probe, count)
+
+        // 書き込み用だけを読んでいるなら、受信用だけのリレーから2本。
+        assertEquals(setOf("wss://in1", "wss://in2"), pick(listOf("wss://out")))
+        // 読んでいるリレーが受信用も兼ねていれば、その分を減らす。
+        assertEquals(setOf("wss://in1"), pick(listOf("wss://out", "wss://both")))
+        assertEquals(emptySet(), pick(listOf("wss://a", "wss://b"), inbox = listOf("wss://a", "wss://b", "wss://c")))
+        // 本人の投稿が無いのは避ける理由にならない。つながらない・断るものは避ける。
+        assertEquals(
+            setOf("wss://in2", "wss://both"),
+            pick(listOf("wss://out"), failed = setOf("wss://in1"), probe = mapOf("wss://in2" to JournalRelayProbeResult.Empty)),
+        )
+        assertEquals(
+            setOf("wss://in2", "wss://both"),
+            pick(listOf("wss://out"), probe = mapOf("wss://in1" to JournalRelayProbeResult.Refused)),
+        )
+        assertEquals(setOf("wss://in1"), pick(listOf("wss://out"), count = 1))
+        assertEquals(2, pick(listOf("wss://out"), count = null).size)
     }
 }

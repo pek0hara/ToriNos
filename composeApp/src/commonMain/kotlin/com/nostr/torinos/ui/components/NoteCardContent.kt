@@ -260,9 +260,6 @@ internal fun NoteCardContent(
         if (isOwnPost && event.kind == 1 && pinnedNotes != null) {
             PinMenuItem(event.id, pinnedNotes, closeMenu)
         }
-        if (!isOwnPost && !fromLongPress && matometrSession != null) {
-            com.nostr.torinos.ui.feed.FavoriteUserMenuItem(event.pubkey, matometrSession, closeMenu)
-        }
         // 当時のタイムラインは「⋯」と長押しの両方に出す（docs/timeline-at-post-design.md T1）。
         if (openTimelineAt != null) {
             ActionDropdownMenuItem("当時のタイムライン", Icons.Outlined.History, compact = true, onClick = {

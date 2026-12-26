@@ -763,28 +763,3 @@ internal fun FavoriteUserButton(pubkey: String) {
         )
     }
 }
-
-/** 投稿の「⋯」の項目。フォロー中の人の投稿だけに出す。 */
-@Composable
-internal fun FavoriteUserMenuItem(
-    pubkey: String,
-    session: com.nostr.torinos.account.AccountSession,
-    closeMenu: () -> Unit,
-) {
-    val followed by session.followRepository.followedPubkeys.collectAsState()
-    if (pubkey !in followed) return
-    val lists by session.feedUserLists.lists.collectAsState()
-    val isFavorite = pubkey in lists.favorites
-    val haptic = LocalHapticFeedback.current
-    ActionDropdownMenuItem(
-        // 「ユーザーをミュート」「ミュートを解除」と言い方をそろえる。1行に収まらないと2行目が切れる。
-        label = if (isFavorite) "お気に入りを解除" else "ユーザーをお気に入り",
-        icon = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
-        compact = true,
-        onClick = {
-            closeMenu()
-            haptic.perform(toggleCue(turningOn = !isFavorite))
-            session.feedUserLists.setFavorite(pubkey, !isFavorite)
-        },
-    )
-}

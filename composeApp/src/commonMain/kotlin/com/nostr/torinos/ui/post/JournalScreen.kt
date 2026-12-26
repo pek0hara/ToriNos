@@ -533,10 +533,23 @@ internal fun JournalBody(
         emptyList()
     }
     if (nextReadRelays != readRelays) SideEffect { readRelays = nextReadRelays }
+    // もらった種類は、その人の受信用リレーにも聞く（開いたときの既定の種類では取りに行かない）。
+    val inboxRelays = if (relayChoice?.isProfileList == true && readRelays.isNotEmpty()) {
+        journalInboxRelays(
+            inbox = profileRelays?.inbox.orEmpty(),
+            reading = readRelays,
+            failed = failedProfileRelays,
+            readOnly = profileRelays?.readOnly.orEmpty(),
+            probe = relayProbe?.results.orEmpty(),
+            count = redundancy.relays,
+        )
+    } else {
+        emptySet()
+    }
     // 自分のジャーナルと、リレーリストが無い人は、有効な全リレーからメンバーごとに振り分けて読む（5.1）。
     val hasRelays = relays.isNotEmpty()
     val readsProfileList = relayChoice?.isProfileList
-    LaunchedEffect(isUserJournal, readsProfileList, readRelays, hasRelays) {
+    LaunchedEffect(isUserJournal, readsProfileList, readRelays, inboxRelays, hasRelays) {
         when {
             !isUserJournal -> if (!hasRelays) return@LaunchedEffect
             readsProfileList == null -> return@LaunchedEffect
@@ -544,7 +557,7 @@ internal fun JournalBody(
         }
         delay(JournalInitialLoadDelayMs)
         if (isUserJournal && readsProfileList == true) {
-            viewModel.setReadRelays(readRelays.toSet())
+            viewModel.setReadRelays(readRelays.toSet(), inboxRelays)
         } else {
             viewModel.setReadRelays(emptySet())
         }

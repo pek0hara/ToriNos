@@ -45,7 +45,7 @@ class JournalViewModel(
     fun refresh() = controller.refresh()
     fun catchUp() = controller.catchUp()
     fun setRelayUrl(url: String?) = controller.setRelayUrl(url)
-    fun setReadRelays(urls: Set<String>) = controller.setReadRelays(urls)
+    fun setReadRelays(urls: Set<String>, inbox: Set<String> = emptySet()) = controller.setReadRelays(urls, inbox)
     fun react(eventId: String, eventPubkey: String) = controller.react(eventId, eventPubkey)
     fun unreact(eventId: String) = controller.unreact(eventId)
     fun reactWithEmoji(eventId: String, eventPubkey: String, option: ReactionOption) =
