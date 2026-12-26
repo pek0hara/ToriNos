@@ -17,6 +17,7 @@ import com.nostr.torinos.model.UnicodeReaction
 import com.nostr.torinos.ui.SafeViewModel
 import com.nostr.torinos.model.ParsedNoteContent
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.time.Clock
 
 /** Feed画面のFacade。履歴・ライブ・gap fill・集約の所有者はFeedController。 */
 class FeedViewModel(
@@ -93,6 +94,8 @@ class FeedViewModel(
         val initialFeedState: InitialFeedState = InitialFeedState.Loading,
         val isRefreshing: Boolean = false,
         val historyRequestGeneration: Int = 0,
+        /** 過去への取得で、一覧に出せるところまでそろった時刻。まだそろっていなければ null。 */
+        val historyRevealedThrough: Long? = null,
         val newPostCount: Int = 0,
     ) {
         fun isLiked(eventId: String): Boolean = likedReactions.containsKey(eventId) ||
@@ -125,6 +128,20 @@ class FeedViewModel(
     )
     val state: StateFlow<UiState> = controller.state
 
+    /** 反応タブの人気順（docs/reaction-feed-design.md 第4版）。[startPopularRanking] を呼ぶまで動かない。 */
+    private val popularRanker = ReactionPopularRanker(
+        scope = viewModelScope,
+        state = controller.state,
+        rank = controller::rankByReactorsSince,
+        isIncomplete = controller::isRankingIncomplete,
+        loadThrough = controller::loadThrough,
+        nowSeconds = { Clock.System.now().epochSeconds },
+    )
+    internal val popularRanking: StateFlow<ReactionRanking?> = popularRanker.ranking
+    fun startPopularRanking() = popularRanker.start()
+    fun stopPopularRanking() = popularRanker.stop()
+    fun setPopularAtTop(value: Boolean) = popularRanker.setAtTop(value)
+
     fun injectProfile(pubkey: String, profile: NostrProfile) = controller.injectProfile(pubkey, profile)
     fun deleteEvent(eventId: String) = controller.deleteEvent(eventId)
     fun consumeEngagementError() = controller.consumeEngagementError()
@@ -143,7 +160,10 @@ class FeedViewModel(
     fun loadNewerStored() = controller.loadNewerStored()
     fun retryHistory() = controller.retryHistory()
     fun resetHistory() = controller.resetHistory()
-    fun refresh() = controller.refresh()
+    fun refresh() {
+        popularRanker.invalidate()
+        controller.refresh()
+    }
     fun refreshReactions(eventId: String) = controller.refreshReactions(eventId)
     fun resetToLatest(request: Int): Boolean = controller.resetToLatest(request)
     fun updateAuthors(authors: List<String>?): Boolean = controller.updateAuthors(authors)

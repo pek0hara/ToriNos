@@ -86,6 +86,7 @@ internal class RelayFeedHistoryCoordinator(
     private var revealedThrough: Long? = null
     /** 問い合わせ先がなかった「もっと読む」を、応答待ちのリレーが返ったら続ける。 */
     private var loadMoreDeferred = false
+    private var deferredWindow: HistoryWindow? = null
     private var storageFailure = false
     private var requiresExplicitLoadMore = false
     private var emptyVisiblePages = 0
@@ -135,15 +136,20 @@ internal class RelayFeedHistoryCoordinator(
     /**
      * 応答待ちのリレーはそのまま残し、表示境界に届いているリレーだけ次ページへ進める。
      * 境界より深く遡ったリレーは、既に表示範囲外の投稿を持っているので問い合わせない。
+     *
+     * [window] を渡すと、その時刻まで届いていないリレーすべてに、大きなページで一度に問い合わせる。
      */
-    fun loadMore() {
+    fun loadMore(window: HistoryWindow? = null) {
         if (!active || paused || storageFailure || !canRequest()) return
         requiresExplicitLoadMore = false
         emptyVisiblePages = 0
         val floor = revealedThrough
         val candidates = relays.filterValues { relay ->
             !relay.opening && relay.session == null && relay.retryJob == null && relay.failureCount < maxFailures &&
-                relay.hasMore() && (floor == null || relay.coverage() >= floor)
+                relay.hasMore() && when {
+                    window != null -> relay.coverage() > window.through
+                    else -> floor == null || relay.coverage() >= floor
+                }
         }.keys
         if (candidates.isEmpty()) {
             feedTraceLog { "$idPrefix loadMore 問い合わせ先なし floor=$floor ${describeRelays()}" }
@@ -153,6 +159,7 @@ internal class RelayFeedHistoryCoordinator(
             // 応答待ちや再試行待ちのリレーが返ったら続ける。
             if (fetching.isNotEmpty() || relays.values.any { it.hasMore() && it.retryJob != null }) {
                 loadMoreDeferred = true
+                deferredWindow = window
             }
             if (fetching.isNotEmpty()) {
                 // 取得中の間だけ読み込み中にする。再試行待ちだけで表示し続けると、止まらなくなる。
@@ -173,7 +180,7 @@ internal class RelayFeedHistoryCoordinator(
         // 全リレーが遅れたことがあるなら外さない。外すと深く遡ったリレーだけで表示が進むため。
         val waitForLate = candidates.all { relays[it]?.late == true }
         candidates.forEach { url ->
-            requestRelay(url, "loadMore")
+            requestRelay(url, "loadMore", window)
             val relay = relays[url] ?: return@forEach
             if (relay.opening || relay.session != null) relay.graceJob = scope.launch { delay(settleDelayMillis) }
             if (relay.late && !waitForLate && (relay.opening || relay.session != null)) {
@@ -277,7 +284,7 @@ internal class RelayFeedHistoryCoordinator(
         relays.clear()
     }
 
-    private fun requestRelay(url: String, reason: String) {
+    private fun requestRelay(url: String, reason: String, window: HistoryWindow? = null) {
         val relay = relays[url] ?: return
         if (!active || storageFailure || !canRequest() || relay.failureCount >= maxFailures) {
             publishState()
@@ -291,9 +298,13 @@ internal class RelayFeedHistoryCoordinator(
         val floor = revealedThrough
         val available = relay.cursors.mapIndexedNotNull { index, cursor ->
             // 表示境界より深く遡ったフィルターは、まだ表示しない投稿を取りに行かない。
-            val beyondFloor = floor != null && (cursor.until ?: Long.MAX_VALUE) < floor
+            val beyondFloor = if (window != null) {
+                (cursor.until ?: Long.MAX_VALUE) <= window.through
+            } else {
+                floor != null && (cursor.until ?: Long.MAX_VALUE) < floor
+            }
             if (cursor.exhausted || cursor.suppressed || beyondFloor) null
-            else RequestedFilter(index, cursor.until, cursor.limit)
+            else RequestedFilter(index, cursor.until, maxOf(cursor.limit, window?.pageSize ?: 0))
         }
         // 全員分で取るのは最初の1回だけ。失敗した後の取り直しは担当者だけにする（時間切れが続くと全員分を何度も取るため）。
         val initial = !relay.hasCompletedInitialPage && relay.lane.initialAuthors != null && relay.failureCount == 0
@@ -317,7 +328,7 @@ internal class RelayFeedHistoryCoordinator(
         }
         relay.retryJob = null
         relay.opening = true
-        relay.page = Page(requested, initial = initial)
+        relay.page = Page(requested, initial = initial, windowed = window != null)
         relay.graceJob?.cancel()
         relay.graceJob = null
         val token = relay.requestToken
@@ -516,7 +527,8 @@ internal class RelayFeedHistoryCoordinator(
         // 追いつきは数ページまでにし、残りは「もっと読む」に合わせて進める。
         val behindRevealed = floor != null && relay.coverage() > floor &&
             relay.catchUpPages < MAX_CATCH_UP_PAGES
-        val nothingVisible = succeeded && revealsHistory && page?.visibleAdded == 0 && relay.hasMore()
+        // 時刻を決めて読むページは、続きを頼んだ側が決める。
+        val nothingVisible = succeeded && page?.windowed != true && revealsHistory && page?.visibleAdded == 0 && relay.hasMore()
         // 受信済みの投稿だけのページ（境界秒の取り直しや、他のリレーと同じ範囲）は「隠れた投稿だけのページ」
         // ではない。自動継続の上限には数えない。
         val duplicateOnly = nothingVisible && page.newlyStored == 0 && page.events.values.any { it.isNotEmpty() }
@@ -540,7 +552,7 @@ internal class RelayFeedHistoryCoordinator(
         }
         if (loadMoreDeferred && relay.session == null && !relay.opening) {
             loadMoreDeferred = false
-            loadMore()
+            loadMore(deferredWindow)
         }
         publishState()
     }
@@ -791,6 +803,8 @@ internal class RelayFeedHistoryCoordinator(
         val requested: List<RequestedFilter>,
         /** レーンの最初のページを全員分で取っている。 */
         val initial: Boolean = false,
+        /** [HistoryWindow] を渡して取っている。 */
+        val windowed: Boolean = false,
         val events: MutableMap<Int, LinkedHashMap<String, NostrEvent>> = mutableMapOf(),
         var visibleAdded: Int = 0,
         /** このページで初めて保存した件数。0 なら重複だけ（または空）のページ。 */
@@ -816,6 +830,9 @@ internal class RelayFeedHistoryCoordinator(
 }
 
 private fun String.shortRelay(): String = removePrefix("wss://").removePrefix("ws://").trimEnd('/')
+
+/** [through] の時刻まで、1回 [pageSize] 件で読む。 */
+internal data class HistoryWindow(val through: Long, val pageSize: Int)
 
 internal data class RelayHistoryUiState(
     val isLoading: Boolean,

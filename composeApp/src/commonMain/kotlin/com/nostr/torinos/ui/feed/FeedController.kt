@@ -189,6 +189,11 @@ internal class FeedController(
      */
     private val takenSharedReplyIds = LinkedHashSet<String>()
 
+    /** 反応タブで見出しに入れ終えた反応。複数のリレーから届く同じ反応で、画面の状態を何度も作り直さない。 */
+    private val seenReactionIds = LinkedHashSet<String>()
+    /** ページの取り込み中に見出しの変わった反応先。取り込みの終わりにまとめて反映する。取り込み中でなければ null。 */
+    private var batchedHeaderTargets: LinkedHashSet<String>? = null
+
     /** 反応タブの見出し（反応した人）のもと。 */
     private val reactionHeaders = ReactionHeaderBook()
 
@@ -605,6 +610,13 @@ internal class FeedController(
         if (current.canLoadMore) relayHistoryCoordinator?.loadMore()
     }
 
+    /** [through] の時刻まで、まとめて読む（反応タブの人気順）。表示窓は動かさない。1回で届かなければ続けて呼ぶ。 */
+    fun loadThrough(through: Long) {
+        if (closed || !currentFeedState().canLoadMore) return
+        trace.count("loadThrough")
+        relayHistoryCoordinator?.loadMore(HistoryWindow(through, WINDOW_PAGE_SIZE))
+    }
+
     fun loadNewerStored() { shiftStoredWindow(older = false) }
 
     fun resetHistory() {
@@ -747,6 +759,7 @@ internal class FeedController(
         pendingRepostTargets.clear()
         repostTargetRequestScheduled = false
         reactionHeaders.clear()
+        seenReactionIds.clear()
 
         relayHistoryCoordinator?.close()
         relayHistoryCoordinator = null
@@ -1164,6 +1177,7 @@ internal class FeedController(
                 var added = 0
                 var visibleAdded = 0
                 if (isFeedTraceEnabled) traceReceived(if (liveGap) "gap" else "page", stored.map { it.event })
+                batchedHeaderTargets = linkedSetOf()
                 stored.forEach { source ->
                     val count = if (liveGap) appendFeedEvent(source.event) else appendHistoryEvent(source.event)
                     if (count == 0) return@forEach
@@ -1172,6 +1186,9 @@ internal class FeedController(
                     val display = rawEvents[sourceDisplayId(source.event)]
                     if (display != null && !isFiltered(display)) visibleAdded += count
                 }
+                val headerTargets = batchedHeaderTargets.orEmpty()
+                batchedHeaderTargets = null
+                markReactedBy(headerTargets)
                 // 保持へ移したので、以後は保持中の投稿として付随情報が残る。
                 stored.forEach { uncommittedHistoryEventIds.remove(it.event.id) }
                 // ページ単位で追跡を始める。次のディスパッチを待たずに表示へ反映する。
@@ -1664,10 +1681,13 @@ internal class FeedController(
             return 0
         }
         // カードのリアクション数は、付随情報の取得を待たずにそろえる。
-        engagementStore.observe(reaction, null)
-        reactionHeaders.add(targetId, reaction)
-        markReactedBy(targetId)
-        scheduleProfileFetch(reaction.pubkey)
+        if (seenReactionIds.add(reaction.id)) {
+            while (seenReactionIds.size > MAX_SEEN_REACTION_IDS) seenReactionIds.remove(seenReactionIds.first())
+            engagementStore.observe(reaction, null)
+            reactionHeaders.add(targetId, reaction)
+            batchedHeaderTargets?.add(targetId) ?: markReactedBy(targetId)
+            scheduleProfileFetch(reaction.pubkey)
+        }
         val target = canonicalEvents[targetId] ?: rawEvents[targetId]
         if (target == null) {
             trace.count(if (targetId in pendingRepostTargets) "reaction.targetPending" else "reaction.targetReq")
@@ -1721,9 +1741,21 @@ internal class FeedController(
         return if (reactedBy == state.reactedBy) state else state.copy(reactedBy = reactedBy)
     }
 
-    private fun markReactedBy(targetId: String) {
-        val reactors = reactionHeaders.reactors(targetId)
-        updateFeedState(immediate = false) { cur -> cur.copy(reactedBy = cur.reactedBy + (targetId to reactors)) }
+    /** 反応タブの人気順で、反応先の投稿の取得か、届いた投稿の一覧への反映が残っている。 */
+    fun isRankingIncomplete(state: UiState): Boolean = pendingRepostTargets.isNotEmpty() ||
+        pendingTimelineEvents.isNotEmpty() ||
+        (!state.hasOlderStoredEvents && state.events.size < revealedEvents().size)
+
+    /** 反応タブの人気順。一覧にある投稿を、[since] 以降に反応した人の多い順に並べた ID。 */
+    fun rankByReactorsSince(state: UiState, since: Long): List<String> =
+        rankByReactors(state.events.map { it.id }) { reactionHeaders.tallySince(it, since) }
+
+    private fun markReactedBy(targetId: String) = markReactedBy(listOf(targetId))
+
+    private fun markReactedBy(targetIds: Collection<String>) {
+        if (targetIds.isEmpty()) return
+        val reactors = targetIds.associateWith(reactionHeaders::reactors)
+        updateFeedState(immediate = false) { cur -> cur.copy(reactedBy = cur.reactedBy + reactors) }
     }
 
     /** イベントをリストに追加し、追加できた件数（0 or 1）を返す */
@@ -2116,6 +2148,7 @@ internal class FeedController(
     private fun revealHistoryThrough(createdAt: Long?) {
         if (createdAt == null) return
         historyRevealOldestAt = historyRevealOldestAt?.let { minOf(it, createdAt) } ?: createdAt
+        updateFeedState(immediate = false) { it.copy(historyRevealedThrough = historyRevealOldestAt) }
         rebuildFilteredEvents()
     }
 
@@ -2227,6 +2260,8 @@ internal class FeedController(
     companion object {
         private val DISPLAY_EVENT_KINDS = linkedSetOf(1, COMMENT_EVENT_KIND)
         private const val FEED_PAGE_SIZE = 30
+        /** [loadThrough] の1回の件数。多くのリレーが1回に返す上限に合わせる。 */
+        private const val WINDOW_PAGE_SIZE = 500
         /** 差分取得でこれを超えて新着が増えたら打ち切る。表示上限 (800 件) より十分小さく取る。 */
         private const val MAX_FEED_SYNC_EVENTS = 500
         private const val ALL_RELAYS_SYNC_KEY = ""
@@ -2239,6 +2274,8 @@ internal class FeedController(
         internal const val MAX_TIMELINE_EVENTS = 800
         private const val MAX_UNCOMMITTED_HISTORY_EVENTS = 5_000
         private const val MAX_SEEN_IDS = 2000
+        /** 反応タブの3時間分（リレー1つで 600 件前後）を十分に超える数。 */
+        private const val MAX_SEEN_REACTION_IDS = 5_000
         private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
         private const val TIMELINE_BATCH_DELAY_MS = 150L
         private const val FEED_STATE_EMIT_DELAY_MS = 150L

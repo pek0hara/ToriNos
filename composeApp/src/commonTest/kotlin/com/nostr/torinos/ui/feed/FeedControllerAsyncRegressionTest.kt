@@ -3272,6 +3272,30 @@ class FeedControllerAsyncRegressionTest {
         controller.close()
     }
 
+    @Test
+    fun popularOrderCountsReactorsInTheWindow() = runTest {
+        val gateway = FakeGateway()
+        val controller = reactionController(gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        assertTrue(controller.state.value.historyRevealedThrough != null)
+        val live = gateway.liveSessions.first()
+        live.event(reactionTo("r1", TARGET_1, 100, pubkey = FOLLOW_A))
+        live.event(reactionTo("r2", TARGET_1, 110, pubkey = FOLLOW_B))
+        live.event(reactionTo("r3", TARGET_2, 200))
+        runCurrent()
+        gateway.deliverTo({ it.isTargetRequest(TARGET_1) }, textNote(TARGET_1))
+        gateway.deliverTo({ it.isTargetRequest(TARGET_2) }, textNote(TARGET_2))
+        settleTimeline()
+
+        val state = controller.state.value
+        assertEquals(listOf(TARGET_2, TARGET_1), state.events.map { it.id })
+        assertEquals(listOf(TARGET_1, TARGET_2), controller.rankByReactorsSince(state, since = 100))
+        assertEquals(listOf(TARGET_2), controller.rankByReactorsSince(state, since = 150))
+        controller.close()
+    }
+
     // --- 反応タブ 第3版：リポストと返信もきっかけにする ---
 
     @Test

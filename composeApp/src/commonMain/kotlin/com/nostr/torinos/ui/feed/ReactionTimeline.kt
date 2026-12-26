@@ -72,6 +72,9 @@ data class FeedReactor(
     val action: FeedReactorAction = FeedReactorAction.Reaction,
 )
 
+/** ある時刻以降に反応した人の数と、そのうち最後の反応の時刻。 */
+internal data class ReactorTally(val count: Int, val latestAt: Long)
+
 /**
  * 反応タブの見出しのもと。反応先ごとに、反応した人（1人1つ、いちばん新しい反応）と、最後の反応の時刻を持つ。
  * 上限を超えたら、古く入った反応先から忘れる。
@@ -101,6 +104,12 @@ internal class ReactionHeaderBook(private val maxTargets: Int = MAX_TARGETS) {
         targets[targetId]?.values?.sortedByDescending { it.createdAt }?.map { it.reactor }.orEmpty()
 
     fun latestAt(targetId: String): Long? = targets[targetId]?.values?.maxOfOrNull { it.createdAt }
+
+    /** [since] 以降に反応した人の数。1人が何度反応しても1人と数える（人気順）。 */
+    fun tallySince(targetId: String, since: Long): ReactorTally {
+        val recent = targets[targetId]?.values?.filter { it.createdAt >= since }.orEmpty()
+        return ReactorTally(count = recent.size, latestAt = recent.maxOfOrNull { it.createdAt } ?: 0L)
+    }
 
     /** 反応のイベントを外す（自分の反応を取り消したとき）。外せたらその反応先を返す。 */
     fun removeEventTarget(eventId: String): String? {

@@ -44,7 +44,9 @@ import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.HeaderSelectorButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,8 +155,16 @@ fun FeedScreen(
     var followingFeedMode by rememberSaveable(accountResetKey, authorPubkey) {
         mutableStateOf(FollowingFeedMode.Following)
     }
+    // 反応タブの並べ方。人気順を初めに出す（docs/reaction-feed-design.md 第4版）。
+    var reactionOrder by rememberSaveable(accountResetKey, authorPubkey) { mutableStateOf(ReactionFeedOrder.Popular) }
     var handledScrollToTopRequest by remember { mutableStateOf(scrollToTopRequest) }
-    val reactionListState = rememberSaveable(accountResetKey, saver = LazyListState.Saver) { LazyListState() }
+    val latestReactionListState = rememberSaveable(accountResetKey, saver = LazyListState.Saver) { LazyListState() }
+    val popularReactionListState = rememberSaveable(accountResetKey, saver = LazyListState.Saver) { LazyListState() }
+    // 並べ方ごとに、読んでいた位置を別に持つ。
+    val reactionListState = when (reactionOrder) {
+        ReactionFeedOrder.Popular -> popularReactionListState
+        ReactionFeedOrder.Latest -> latestReactionListState
+    }
     val isLoggedOutMainFeed = authorPubkey == null && isAccountLoaded && ownPubkey == null
     val visibleFeedTabs = if (isLoggedOutMainFeed) listOf(FeedTab.Global) else FeedTab.entries
     val savedVisibleFeedTab = if (feedTab in visibleFeedTabs) feedTab else FeedTab.Global
@@ -327,7 +337,7 @@ fun FeedScreen(
             rememberCachedProfiles(listOf(followingFilter.pubkey))[followingFilter.pubkey]?.bestName
                 ?: followingFilter.pubkey.take(8)
         visibleFeedTab == FeedTab.Following -> "フォロー"
-        visibleFeedTab == FeedTab.Reactions -> "反応"
+        visibleFeedTab == FeedTab.Reactions -> reactionOrder.label
         else -> selectedRelayName ?: selectedFeedRelayUrl?.relayDisplayName() ?: "—"
     }
     val feedBackgroundColor = MaterialTheme.colorScheme.background
@@ -515,6 +525,9 @@ fun FeedScreen(
                                         )
                                         // 読み込み用のリレー全部から取るタブ（フォロー・反応）は、その数を添える。
                                         val subtitle = when {
+                                            // 反応の人気順は、代わりに数える期間を添える。
+                                            visibleFeedTab == FeedTab.Reactions && reactionOrder == ReactionFeedOrder.Popular ->
+                                                "直近3時間"
                                             visibleFeedTab == FeedTab.Reactions -> "${relays.size}リレー"
                                             followingFeedMode != FollowingFeedMode.Following -> null
                                             followingFilter is FollowingFilter.Favorites -> "${shownFavorites.size}人"
@@ -593,6 +606,22 @@ fun FeedScreen(
                                                     hideUserBar(offerUndo = false)
                                                 }
                                             },
+                                        )
+                                    } else {
+                                        // 反応のタブは、並べ方を切り替えられる。
+                                        ReactionFeedOrder.entries.forEach { order ->
+                                            HeaderDropdownMenuItem(
+                                                label = order.label,
+                                                selected = reactionOrder == order,
+                                                onClick = {
+                                                    reactionOrder = order
+                                                    showRelayMenu = false
+                                                },
+                                            )
+                                        }
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant,
                                         )
                                     }
                                     HeaderDropdownMenuItem(
@@ -876,6 +905,8 @@ fun FeedScreen(
                                 includeRepostsInFeed = false,
                                 hashtag = null,
                                 reactionTimeline = true,
+                                // 並べ方は同じ ViewModel の見せ方だけを変える。切り替えても取り直さない。
+                                popularReactions = reactionOrder == ReactionFeedOrder.Popular,
                                 shareFollowedReplies = true,
                                 startupTraceName = "Reactions",
                                 ownPubkey = ownPubkey,
@@ -975,6 +1006,8 @@ internal fun FeedTimelinePane(
     startupTraceName: String? = null,
     /** 反応タブ（docs/reaction-feed-design.md 第2版）。 */
     reactionTimeline: Boolean = false,
+    /** 反応タブを、直近3時間に反応した人の多い順で出す（docs/reaction-feed-design.md 第4版）。 */
+    popularReactions: Boolean = false,
     /** 投稿者ごとに取得先のリレーを割り当てる（docs/feed-outbox-assignment-design.md）。 */
     outboxRouting: Boolean = false,
     /** 返信を反応タブと受け渡す（docs/reaction-feed-design.md 第3版 G10）。 */
@@ -1128,7 +1161,29 @@ internal fun FeedTimelinePane(
         NoteSkeletonList(contentPadding = contentPadding, modifier = Modifier.fillMaxSize())
         return
     }
-    val shownState = seed ?: state
+    val popularRanking by viewModel.popularRanking.collectAsState()
+    if (isActive && popularReactions) {
+        LifecycleStartEffect(viewModel) {
+            viewModel.startPopularRanking()
+            onStopOrDispose { viewModel.stopPopularRanking() }
+        }
+    }
+    if (popularReactions && listState != null) {
+        // 並びを決め直したら先頭から見せる。一覧は先頭にいた投稿を追うので、配置の前に位置を指定する。
+        var shownRankingVersion by remember(viewModel) { mutableStateOf(viewModel.popularRanking.value?.version) }
+        SideEffect {
+            val version = popularRanking?.version
+            if (version != null && version != shownRankingVersion) {
+                shownRankingVersion = version
+                listState.requestScrollToItem(0)
+            }
+        }
+    }
+    val shownState = seed ?: if (popularReactions) {
+        remember(state, popularRanking) { state.rankedBy(popularRanking) }
+    } else {
+        state
+    }
     val shownViewModel = if (seed != null && seedViewModel != null) seedViewModel else viewModel
     // 先に出したら、本来の投稿に替わるときは段階表示をしない。出ている一覧が一度消えるため。
     var wasSeeded by remember(viewModel, authorPubkeys) { mutableStateOf(false) }
@@ -1163,54 +1218,61 @@ internal fun FeedTimelinePane(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        NoteTimeline(
-            state = shownState,
-            ownPubkey = ownPubkey,
-            onUserClick = onUserClick,
-            onLoadMore = viewModel::loadMore,
-            onLoadMoreExplicitly = viewModel::loadMoreExplicitly,
-            onLoadNewerStored = viewModel::loadNewerStored,
-            onRetryHistory = viewModel::retryHistory,
-            onResetHistory = {
-                viewModel.resetHistory()
-                shouldStageInitialEvents = true
-                resetToTopRequest++
-            },
-            onLike = shownViewModel::react,
-            onUnlike = shownViewModel::unreact,
-            onEmojiReact = shownViewModel::reactWithEmoji,
-            onEmojiUnreact = shownViewModel::unreactWithEmoji,
-            onDelete = shownViewModel::deleteEvent,
-            modifier = modifier,
-            contentPadding = contentPadding,
-            topOverlayVisibility = topOverlayVisibility,
-            onReply = onReply,
-            onOpenReplies = onOpenReplies,
-            onOpenLikes = onOpenLikes,
-            onOpenReposts = onOpenReposts,
-            onRefreshReactions = shownViewModel::refreshReactions,
-            onRepost = shownViewModel::repost,
-            onUnrepost = shownViewModel::unrepost,
-            onReport = shownViewModel::reportEvent,
-            onHashtagClick = onHashtagClick,
-            scrollToTopRequest = scrollToTopRequest,
-            resetToTopRequest = resetToTopRequest,
-            showPostRequest = showPostRequest,
-            initialPostId = initialPostId,
-            initialPostSearchDone = isAutoLoadOlderDone,
-            listState = listState,
-            isRefreshing = shownState.isRefreshing,
-            emptyStateDelayMillis = 500L,
-            eventEnterFadeMillis = 150,
-            stageInitialEvents = shouldStageInitialEvents && !wasSeeded,
-            onAtTopChanged = viewModel::setAtTop,
-            atTopReportKey = viewModel,
-            startupTraceName = startupTraceName,
-            onRefresh = {
-                onRefresh?.invoke()
-                viewModel.refresh()
-            },
-        )
+        // 並べ方を切り替えたら、一覧の内部の状態（段階表示など）を引き継がない。
+        key(popularReactions) {
+            NoteTimeline(
+                state = shownState,
+                emptyText = if (popularReactions) "直近3時間に反応された投稿はありません" else "ポストがありません",
+                ownPubkey = ownPubkey,
+                onUserClick = onUserClick,
+                onLoadMore = viewModel::loadMore,
+                onLoadMoreExplicitly = viewModel::loadMoreExplicitly,
+                onLoadNewerStored = viewModel::loadNewerStored,
+                onRetryHistory = viewModel::retryHistory,
+                onResetHistory = {
+                    viewModel.resetHistory()
+                    shouldStageInitialEvents = true
+                    resetToTopRequest++
+                },
+                onLike = shownViewModel::react,
+                onUnlike = shownViewModel::unreact,
+                onEmojiReact = shownViewModel::reactWithEmoji,
+                onEmojiUnreact = shownViewModel::unreactWithEmoji,
+                onDelete = shownViewModel::deleteEvent,
+                modifier = modifier,
+                contentPadding = contentPadding,
+                topOverlayVisibility = topOverlayVisibility,
+                onReply = onReply,
+                onOpenReplies = onOpenReplies,
+                onOpenLikes = onOpenLikes,
+                onOpenReposts = onOpenReposts,
+                onRefreshReactions = shownViewModel::refreshReactions,
+                onRepost = shownViewModel::repost,
+                onUnrepost = shownViewModel::unrepost,
+                onReport = shownViewModel::reportEvent,
+                onHashtagClick = onHashtagClick,
+                scrollToTopRequest = scrollToTopRequest,
+                resetToTopRequest = resetToTopRequest,
+                showPostRequest = showPostRequest,
+                initialPostId = initialPostId,
+                initialPostSearchDone = isAutoLoadOlderDone,
+                listState = listState,
+                isRefreshing = shownState.isRefreshing,
+                emptyStateDelayMillis = 500L,
+                eventEnterFadeMillis = 150,
+                stageInitialEvents = shouldStageInitialEvents && !wasSeeded,
+                // 新着の件数は新着順の位置で数える。
+                onAtTopChanged = { atTop ->
+                    if (popularReactions) viewModel.setPopularAtTop(atTop) else viewModel.setAtTop(atTop)
+                },
+                atTopReportKey = viewModel,
+                startupTraceName = startupTraceName,
+                onRefresh = {
+                    onRefresh?.invoke()
+                    viewModel.refresh()
+                },
+            )
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier

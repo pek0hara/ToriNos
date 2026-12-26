@@ -46,6 +46,37 @@ class ReactionTimelineTest {
         assertNull(reaction(kind = 30023, tags = listOf(listOf("e", note))).reactionTimelineTargetId())
     }
 
+    // --- 第4版：人気順 ---
+
+    @Test
+    fun tallyCountsPeopleWithinTheWindow() {
+        val book = ReactionHeaderBook()
+        fun add(id: String, pubkey: String, at: Long) = book.add(
+            note,
+            NostrEvent(id = id, pubkey = pubkey, createdAt = at, kind = 7, tags = listOf(listOf("e", note)), content = "+", sig = "s"),
+        )
+        add("r1", alice, 100)
+        add("r2", alice, 110)
+        add("r3", bob, 50)
+
+        assertEquals(ReactorTally(1, 110), book.tallySince(note, 100))
+        assertEquals(ReactorTally(2, 110), book.tallySince(note, 50))
+        assertEquals(ReactorTally(0, 0), book.tallySince(note, 111))
+        assertEquals(ReactorTally(0, 0), book.tallySince("unknown", 0))
+    }
+
+    @Test
+    fun rankingPutsMoreReactorsFirstThenTheLatestReaction() {
+        val tallies = mapOf(
+            "old" to ReactorTally(2, 10),
+            "one" to ReactorTally(1, 99),
+            "none" to ReactorTally(0, 0),
+            "b" to ReactorTally(2, 20),
+            "a" to ReactorTally(2, 20),
+        )
+        assertEquals(listOf("a", "b", "old", "one"), rankByReactors(tallies.keys.toList(), tallies::getValue))
+    }
+
     // --- 第3版：リポストと返信もきっかけにする ---
 
     @Test
