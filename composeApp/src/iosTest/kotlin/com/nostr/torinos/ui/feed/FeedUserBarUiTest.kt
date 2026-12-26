@@ -51,6 +51,7 @@ class FeedUserBarUiTest {
         val pins = mutableListOf<Pair<String, Boolean>>()
         var star = 0
         var hidden = 0
+        var edits = 0
     }
 
     private fun bar(filter: () -> FollowingFilter, calls: Calls, favoritesOnly: List<String>? = null): @androidx.compose.runtime.Composable () -> Unit = {
@@ -69,7 +70,7 @@ class FeedUserBarUiTest {
                 onSetFavorite = { key, value -> calls.favorites += key to value },
                 onSetPinned = { key, value -> calls.pins += key to value },
                 onOpenProfile = {},
-                onEditFavorites = {},
+                onEditFavorites = { calls.edits++ },
                 onReorderFavorites = {},
                 onReorderPinned = {},
                 onHide = { calls.hidden++ },
@@ -84,6 +85,7 @@ class FeedUserBarUiTest {
         var filter by mutableStateOf<FollowingFilter>(FollowingFilter.All)
         setContent(bar({ filter }, calls))
         saveImage("all")
+        onNodeWithContentDescription("お気に入りを追加").assertDoesNotExist()
 
         onNodeWithContentDescription("Choの投稿").performClick()
         onNodeWithContentDescription("お気に入りユーザーの投稿").performClick()
@@ -143,7 +145,29 @@ class FeedUserBarUiTest {
         onNodeWithContentDescription("Benの投稿").assertDoesNotExist()
         val cho = onNodeWithContentDescription("Choの投稿").fetchSemanticsNode().positionInRoot.x
         val aki = onNodeWithContentDescription("Akiの投稿").fetchSemanticsNode().positionInRoot.x
-        assertEquals(true, cho < aki)
+        val add = onNodeWithContentDescription("お気に入りを追加")
+        assertEquals(true, cho < aki && aki < add.fetchSemanticsNode().positionInRoot.x)
+        add.performClick()
+        assertEquals(1, calls.edits)
+    }
+
+    @Test
+    fun reorderButtonAsksOnlyWhenBothCanBeReordered() = runComposeUiTest {
+        val opened = mutableListOf<String>()
+        var hasPinned by mutableStateOf(false)
+        setContent {
+            NostrTheme {
+                ReorderButton({ opened += "favorites" }, { opened += "pinned"; Unit }.takeIf { hasPinned })
+            }
+        }
+        onNodeWithContentDescription("並べ替え").performClick()
+        assertEquals(listOf("favorites"), opened)
+
+        hasPinned = true
+        onNodeWithContentDescription("並べ替え").performClick()
+        assertEquals(listOf("favorites"), opened)
+        onNodeWithText("固定の並べ替え").performClick()
+        assertEquals(listOf("favorites", "pinned"), opened)
     }
 
     @Test

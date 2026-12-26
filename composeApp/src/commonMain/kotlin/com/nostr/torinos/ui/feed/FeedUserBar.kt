@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.key
@@ -21,6 +20,7 @@ import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,6 +44,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
@@ -62,6 +64,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -227,6 +230,9 @@ internal fun FeedUserBar(
                 }
             }
             items(recent, key = { it }, contentType = { "person" }) { person(it, Modifier.animateItem()) }
+            if (favoritesOnly != null) {
+                item(key = ADD_KEY, contentType = "add") { AddFavoriteItem(onEditFavorites, Modifier.animateItem()) }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
@@ -234,6 +240,30 @@ internal fun FeedUserBar(
 
 private const val FAVORITES_KEY = "favorites"
 private const val SEPARATOR_KEY = "separator"
+private const val ADD_KEY = "add"
+
+/** お気に入りの並びの最後に出す「+」。編集画面を開く。 */
+@Composable
+private fun AddFavoriteItem(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(BarItemSize)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(BAR_AVATAR_SIZE.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.Add,
+                contentDescription = "お気に入りを追加",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -440,17 +470,17 @@ internal fun FavoriteUsersSheet(
         val selectedFirst = initialSelection.filter { it in matchingSet }
         selectedFirst + (matching - selectedFirst.toSet())
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // 途中の高さで止めず、最初から全部見せる。
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 640.dp).imePadding().navigationBarsPadding(),
+            Modifier.fillMaxWidth().fillMaxHeight(0.9f).imePadding().navigationBarsPadding(),
         ) {
-            SheetTitle("お気に入りと固定", onDismiss)
-            Text(
-                "★はまとめて読む人、ピンは列の左側に固定する人です。ほかの端末にも同期され、ほかの人には見えません。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            SheetTitle("お気に入りと固定", onDismiss) {
+                ReorderButton(onReorderFavorites, onReorderPinned)
+            }
             if (syncFailed) {
                 Text(
                     "同期できませんでした。この端末には保存してあり、次にアプリを開いたときにやり直します。",
@@ -458,10 +488,6 @@ internal fun FavoriteUsersSheet(
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
                 )
-            }
-            FlowRow(Modifier.padding(horizontal = 4.dp)) {
-                onReorderFavorites?.let { ReorderButton("お気に入りの並べ替え", it) }
-                onReorderPinned?.let { ReorderButton("固定の並べ替え", it) }
             }
             OutlinedTextField(
                 value = query,
@@ -536,11 +562,25 @@ internal fun FavoriteUserList(
     }
 }
 
+/** 並べ替えを開く。お気に入りと固定の両方を並べ替えられるときは、どちらかを選ぶ。 */
 @Composable
-private fun ReorderButton(label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
-        Text(label, modifier = Modifier.padding(start = 6.dp))
+internal fun ReorderButton(onReorderFavorites: (() -> Unit)?, onReorderPinned: (() -> Unit)?) {
+    val only = if (onReorderFavorites != null && onReorderPinned != null) null else onReorderFavorites ?: onReorderPinned ?: return
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = only ?: { menuOpen = true }) {
+            Icon(Icons.Outlined.SwapVert, contentDescription = "並べ替え", tint = MaterialTheme.colorScheme.primary)
+        }
+        ActionDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            ActionDropdownMenuItem("お気に入りの並べ替え", Icons.Outlined.StarBorder, onClick = {
+                menuOpen = false
+                onReorderFavorites?.invoke()
+            })
+            ActionDropdownMenuItem("固定の並べ替え", Icons.Outlined.PushPin, onClick = {
+                menuOpen = false
+                onReorderPinned?.invoke()
+            })
+        }
     }
 }
 
@@ -554,15 +594,13 @@ internal fun ReorderUsersSheet(
     onDismiss: () -> Unit,
 ) {
     val profiles = rememberCachedProfiles(users)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        // 途中の高さで止めず、最初から全部見せる。
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding()) {
             SheetTitle(title, onDismiss)
-            Text(
-                "右の≡を上下に動かします。列には、上から順に左から並びます。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            )
             Box(Modifier.verticalScroll(rememberScrollState())) {
                 ReorderUserList(users, profiles, onReorder)
             }
@@ -670,12 +708,13 @@ internal fun ReorderUserList(
 }
 
 @Composable
-private fun SheetTitle(title: String, onDone: () -> Unit) {
+private fun SheetTitle(title: String, onDone: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        action()
         TextButton(onClick = onDone) { Text("完了") }
     }
 }
