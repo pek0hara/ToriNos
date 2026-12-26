@@ -9,7 +9,6 @@ import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.extractNpubReferences
 import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.network.FollowListNotFoundException
-import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.network.RelayListEventCache
@@ -53,9 +52,6 @@ class UserProfileViewModel(
     val state: StateFlow<UserProfileState> = _state.asStateFlow()
 
     private val shortKey = pubkey.take(16)
-    private val followingSubId = "uf-$shortKey"
-    private val relayListSubId = "url-$shortKey"
-    private val generalStatusSubId = "ugs-$shortKey"
 
     private val collectorJobs = mutableListOf<Job>()
     private var linkedProfileObserverJob: Job? = null
@@ -165,12 +161,14 @@ class UserProfileViewModel(
         }
         startCollectors()
         launch {
-            NostrRepository.subscribe(
-                relayListSubId,
-                NostrFilter(kinds = listOf(10002), authors = listOf(pubkey), limit = 1),
-            )
-            NostrRepository.subscribe(
-                generalStatusSubId,
+            fetchLatestProfileEvent("url", NostrFilter(kinds = listOf(10002), authors = listOf(pubkey), limit = 1)) { event ->
+                val latestEvent = RelayListEventCache.putEvent(event)
+                _state.update { it.copy(relayUrls = latestEvent.relayUrls()) }
+            }
+        }
+        launch {
+            fetchLatestProfileEvent(
+                "ugs",
                 NostrFilter(
                     kinds = listOf(PROFILE_STATUS_KIND),
                     authors = listOf(pubkey),
@@ -178,6 +176,7 @@ class UserProfileViewModel(
                     limit = 1,
                 ),
                 relayUrl = deferredRelayUrl,
+                onEvent = ::applyGeneralStatusEvent,
             )
         }
     }
@@ -193,11 +192,21 @@ class UserProfileViewModel(
         if (followingCountStarted) return
         followingCountStarted = true
         launch {
-            NostrRepository.subscribe(
-                followingSubId,
+            var latestAt = -1L
+            fetchLatestProfileEvent(
+                "uf",
                 NostrFilter(kinds = listOf(3), authors = listOf(pubkey), limit = 1),
                 relayUrl = deferredRelayUrl,
-            )
+            ) { event ->
+                if (event.createdAt > latestAt) {
+                    latestAt = event.createdAt
+                    val count = event.tags
+                        .mapNotNull { tag -> tag.takeIf { it.size >= 2 && it[0] == "p" }?.get(1) }
+                        .distinct()
+                        .size
+                    _state.update { it.copy(followingCount = count) }
+                }
+            }
         }
     }
 
@@ -212,35 +221,6 @@ class UserProfileViewModel(
                 if (profile == null || profile == _state.value.profile) return@collect
                 _state.update { it.copy(profile = profile) }
                 scheduleLinkedProfileFetch(profile.about.orEmpty())
-            }
-        }
-
-        collectorJobs += launch {
-            NostrRepository.events(relayListSubId).collect { event ->
-                if (event.kind != 10002) return@collect
-                val latestEvent = RelayListEventCache.putEvent(event)
-                _state.update { it.copy(relayUrls = latestEvent.relayUrls()) }
-            }
-        }
-
-        collectorJobs += launch {
-            NostrRepository.events(generalStatusSubId).collect { event ->
-                applyGeneralStatusEvent(event)
-            }
-        }
-
-        collectorJobs += launch {
-            var latestAt = -1L
-            NostrRepository.events(followingSubId).collect { event ->
-                if (event.kind != 3) return@collect
-                if (event.createdAt > latestAt) {
-                    latestAt = event.createdAt
-                    val count = event.tags
-                        .mapNotNull { tag -> tag.takeIf { it.size >= 2 && it[0] == "p" }?.get(1) }
-                        .distinct()
-                        .size
-                    _state.update { it.copy(followingCount = count) }
-                }
             }
         }
 
@@ -281,9 +261,6 @@ class UserProfileViewModel(
         collectorJobs.forEach { it.cancel() }
         followerCountLoader.close()
         linkedProfileObserverJob?.cancel()
-        NostrRepository.close(followingSubId)
-        NostrRepository.close(relayListSubId)
-        NostrRepository.close(generalStatusSubId)
     }
 
     private fun scheduleLinkedProfileFetch(text: String) {

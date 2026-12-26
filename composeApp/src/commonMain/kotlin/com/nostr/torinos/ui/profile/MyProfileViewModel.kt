@@ -6,7 +6,6 @@ import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.model.extractNpubReferences
-import com.nostr.torinos.network.NostrRepository
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.network.RelayListEventCache
@@ -49,8 +48,6 @@ class MyProfileViewModel(
     val state: StateFlow<MyProfileState> = _state.asStateFlow()
 
     private val subIdKey = ownPubkey.take(16)
-    private val relayListSubId = "mp-relay-list-$subIdKey"
-    private val generalStatusSubId = "mp-general-status-$subIdKey"
 
     private val collectorJobs = mutableListOf<Job>()
     private var linkedProfileObserverJob: Job? = null
@@ -131,9 +128,8 @@ class MyProfileViewModel(
             }
         }
 
-        collectorJobs += launch {
-            NostrRepository.events(relayListSubId).collect { event ->
-                if (event.kind != 10002) return@collect
+        launch {
+            fetchLatestProfileEvent("mprl", NostrFilter(kinds = listOf(10002), authors = listOf(ownPubkey), limit = 1)) { event ->
                 val relayUrls = RelayListEventCache.putEvent(event).relayUrls()
                 if (relayUrls.isNotEmpty()) {
                     hasPublishedRelayList = true
@@ -142,25 +138,16 @@ class MyProfileViewModel(
             }
         }
 
-        collectorJobs += launch {
-            NostrRepository.events(generalStatusSubId).collect { event ->
-                applyGeneralStatusEvent(event)
-            }
-        }
-
         launch {
-            NostrRepository.subscribe(
-                relayListSubId,
-                NostrFilter(kinds = listOf(10002), authors = listOf(ownPubkey), limit = 1),
-            )
-            NostrRepository.subscribe(
-                generalStatusSubId,
+            fetchLatestProfileEvent(
+                "mpgs",
                 NostrFilter(
                     kinds = listOf(PROFILE_STATUS_KIND),
                     authors = listOf(ownPubkey),
                     dTags = listOf(PROFILE_GENERAL_STATUS_TAG),
                     limit = 1,
                 ),
+                onEvent = ::applyGeneralStatusEvent,
             )
         }
     }
@@ -270,8 +257,6 @@ class MyProfileViewModel(
         collectorJobs.forEach { it.cancel() }
         followerCountLoader.close()
         linkedProfileObserverJob?.cancel()
-        NostrRepository.close(relayListSubId)
-        NostrRepository.close(generalStatusSubId)
     }
 
     private fun scheduleLinkedProfileFetch(text: String) {
