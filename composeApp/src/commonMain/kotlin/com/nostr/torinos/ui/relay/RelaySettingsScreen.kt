@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -572,8 +573,8 @@ private fun FeedRelayRedundancyRow(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             FeedRelayRedundancy.entries.forEachIndexed { index, option ->
                 val label = when (option) {
-                    FeedRelayRedundancy.One -> "少なめ（1）"
-                    FeedRelayRedundancy.Two -> "標準（2）"
+                    FeedRelayRedundancy.One -> "少なめ"
+                    FeedRelayRedundancy.Two -> "標準"
                     FeedRelayRedundancy.All -> "すべて"
                 }
                 SegmentedButton(
@@ -581,15 +582,22 @@ private fun FeedRelayRedundancyRow(
                     onClick = { onSelect(option) },
                     shape = SegmentedButtonDefaults.itemShape(index, FeedRelayRedundancy.entries.size),
                     modifier = Modifier.semantics { contentDescription = "投稿を探すリレーの数 $label" },
-                    label = { Text(label, maxLines = 1) },
+                    label = {
+                        Text(
+                            text = label,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                 )
             }
         }
         Text(
             text = when (selected) {
-                FeedRelayRedundancy.One -> "通信量を抑えます。投稿を取りこぼすことがあります。"
-                FeedRelayRedundancy.Two -> "通信量と取りこぼしにくさのバランスを取ります。"
-                FeedRelayRedundancy.All -> "最も取りこぼしにくく、通信量が増えます。"
+                FeedRelayRedundancy.One -> "1人につき1本から読みます。通信量を抑えますが、投稿を取りこぼすことがあります。"
+                FeedRelayRedundancy.Two -> "1人につき2本から読みます。通信量と取りこぼしにくさのバランスを取ります。"
+                FeedRelayRedundancy.All -> "使用中のリレーすべてから読みます。最も取りこぼしにくく、通信量が増えます。"
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1350,7 +1358,7 @@ internal fun activeRelayHeaderTitle(rowCount: Int, additions: Int, removals: Int
     return "使用中 $rowCount" + if (pending.isEmpty()) "" else pending.joinToString("・", prefix = "（", postfix = "）")
 }
 
-/** 一覧の2行目。アドレス（`wss://` は省く）と、フォロー中で使っている人の数。 */
+/** 一覧で名前の下に出す内容。アドレス（`wss://` は省く）と、フォロー中で使っている人の数。 */
 internal data class RelayRowSubtitle(val address: String?, val usage: String?)
 
 /** 名前がアドレスと同じ（名前を持たない）ときはアドレスを繰り返さない。どちらも無ければ null。 */
@@ -1361,29 +1369,17 @@ internal fun relayRowSubtitle(relayUrl: String, metadataName: String?, usageCoun
     return RelayRowSubtitle(address.takeIf { showsAddress }, usage).takeIf { it.address != null || it.usage != null }
 }
 
-/** 長いアドレスだけを省略し、人数は切らずに見せる。 */
+/** 横に並べるとアドレスがほとんど切れるため、アドレスと人数は行を分ける。 */
 @Composable
 private fun RelayRowSubtitleText(subtitle: RelayRowSubtitle) {
-    val style = MaterialTheme.typography.bodySmall
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Row {
-        subtitle.address?.let { address ->
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        listOfNotNull(subtitle.address, subtitle.usage).forEach { line ->
             Text(
-                text = address,
-                style = style,
-                color = color,
+                text = line,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-        subtitle.usage?.let { usage ->
-            Text(
-                text = if (subtitle.address != null) " · $usage" else usage,
-                style = style,
-                color = color,
-                maxLines = 1,
-                softWrap = false,
             )
         }
     }
