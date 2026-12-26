@@ -293,7 +293,7 @@ class ChatAccount internal constructor(
                 NostrRepository.relayAuthStates.collect { states ->
                     states.forEach { (url, state) ->
                         if (state is RelayAuthState.Authenticated && state.pubkey == pubkey && url in _buzz.value) {
-                            syncOwnProfileOnce(url)
+                            checkOwnProfile(url)
                         }
                     }
                     buzzCommunitiesRemovedByRelay(previous, states, _buzz.value, pubkey, checkingBuzz.value)
@@ -352,6 +352,7 @@ class ChatAccount internal constructor(
     /** このアカウントから外す（ToriNos の保存から消すだけで、コミュニティからの退会ではない）。 */
     suspend fun removeBuzzCommunity(relayUrl: String) {
         _buzz.update { it - relayUrl }
+        profileSyncGate.forget(relayUrl)
         LocalSettingsStorage.putString(buzzKey, encodeAuthRelays(_buzz.value))
         // 外したコミュニティに、認証済みの接続を残さない。
         NostrRepository.dropRelayAuthIfDisallowed(relayUrl)
@@ -651,6 +652,9 @@ class ChatAccount internal constructor(
     /** Buzz コミュニティに参加できた。10009 の暗号化項目へ書き足す（失敗しても参加は成功。次にタブを開いたときに書き直す）。 */
     fun recordBuzzJoined(relayUrl: String) {
         val url = normalizeRelayUrl(relayUrl) ?: return
+        // 参加した直後から、ほかのメンバーに名前とアイコンが出るようにする。
+        profileSyncGate.forget(url)
+        checkOwnProfile(url)
         scope.launch {
             try {
                 updateList(GroupsListChange.AddPrivateRelays(setOf(url)), userInitiated = true)
@@ -713,7 +717,12 @@ class ChatAccount internal constructor(
                     true
                 }
                 else -> when (val check = checkBuzzMembership(url)) {
-                    BuzzMembershipCheck.Member -> { addBuzzCommunity(url); true }
+                    BuzzMembershipCheck.Member -> {
+                        addBuzzCommunity(url)
+                        // 認証は一覧に入れる前に済んでいるので、認証の通知では確かめられない。
+                        checkOwnProfile(url)
+                        true
+                    }
                     is BuzzMembershipCheck.NotMember -> { skipUntilListChanges(url, listId, "not a member: ${check.reason}"); true }
                     is BuzzMembershipCheck.Unknown -> false
                 }
@@ -956,7 +965,9 @@ class ChatAccount internal constructor(
         } catch (e: Throwable) {
             return GroupPublishOutcome.Failed(e.message ?: "署名できませんでした")
         }
-        return publishSignedToGroup(ref, event)
+        val outcome = publishSignedToGroup(ref, event)
+        if (outcome is GroupPublishOutcome.Published && showsAuthorProfile(event.kind)) checkOwnProfile(ref.relayUrl)
+        return outcome
     }
 
     /**
@@ -1331,6 +1342,8 @@ class ChatAccount internal constructor(
                 async {
                     val outcome = publishKeepingRelay(url, event)
                     if (outcome !is GroupPublishOutcome.Published) {
+                        // 次の投稿や認証のときに、間隔を待たずに確かめ直す。
+                        profileSyncGate.forget(url)
                         logException("Buzz profile publish failed: $url", IllegalStateException(outcome.toString()))
                     }
                 }
@@ -1338,21 +1351,30 @@ class ChatAccount internal constructor(
         }
     }
 
-    /** このセッションで kind 0 を確かめ始めた Buzz のリレー。1つのリレーにつき1回だけ確かめる。 */
-    private val profileSyncedRelays = MutableStateFlow<Set<String>>(emptySet())
+    private val profileSyncGate = OwnProfileSyncGate(OWN_PROFILE_MAX_AGE_MS, OWN_PROFILE_RETRY_MS)
 
-    private fun syncOwnProfileOnce(relayUrl: String) {
-        var first = false
-        profileSyncedRelays.update { if (relayUrl in it) it else { first = true; it + relayUrl } }
-        if (!first) return
+    /**
+     * 参加中の Buzz の [relayUrl] にある自分の kind 0 が古くないかを、裏で確かめる（認証・参加・投稿のとき）。
+     * 続けて呼ばれても、確かめた直後は何もしない。
+     */
+    private fun checkOwnProfile(relayUrl: String) {
+        if (closed || relayUrl !in _buzz.value) return
+        if (!profileSyncGate.tryStart(relayUrl, nowMillis())) return
         scope.launch {
-            val ok = runCatching { syncOwnProfile(relayUrl) }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrDefault(false)
-            // 確かめられなかったら、次に認証し直したときにもう一度試す。
-            if (!ok) profileSyncedRelays.update { it - relayUrl }
+            var confirmed = false
+            try {
+                confirmed = syncOwnProfile(relayUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logException("ChatAccount", e, "failed to check own profile on $relayUrl")
+            } finally {
+                profileSyncGate.finish(relayUrl, confirmed, nowMillis())
+            }
         }
     }
+
+    private fun nowMillis(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
 
     /**
      * [relayUrl]（Buzz のリレー）にある自分の kind 0 を読み、手元の最新版より古いか無ければ、手元の署名済みイベントをそのまま送る。
@@ -1363,10 +1385,13 @@ class ChatAccount internal constructor(
     private suspend fun syncOwnProfile(relayUrl: String): Boolean = keepingRelay(relayUrl) {
         // 手元の版が古いまま送らないよう、通常のリレーの最新を先に確かめる。
         ProfileRepository.awaitFresh(pubkey, maxAgeMillis = OWN_PROFILE_MAX_AGE_MS)
+        if (ProfileRepository.latestEvent(pubkey) == null) ProfileRepository.awaitFresh(pubkey, maxAgeMillis = 0L)
         val check = ProfileRepository.fetchFromRelay(pubkey, relayUrl)
         if (check !is RelayProfileCheck.Answered) return@keepingRelay false
         // リレーの版を取り込んだ後の手元の最新と比べる。
-        val resend = profileEventToResend(ProfileRepository.latestEvent(pubkey), check) ?: return@keepingRelay true
+        // 手元に元イベントが無ければ比べられていない。確かめ終えたことにせず、後でもう一度試す。
+        val local = ProfileRepository.latestEvent(pubkey) ?: return@keepingRelay false
+        val resend = profileEventToResend(local, check) ?: return@keepingRelay true
         val outcome = publishWithAuthRetry(GroupRef(relayUrl, ""), resend)
         if (outcome !is GroupPublishOutcome.Published) {
             logException("Buzz profile resend failed: $relayUrl", IllegalStateException(outcome.toString()))
@@ -1459,8 +1484,11 @@ class ChatAccount internal constructor(
     }
 }
 
-/** Buzz へ送り直す前に、通常のリレーの自分の kind 0 を取り直す間隔。 */
+/** 自分の kind 0 を、通常のリレーから取り直す間隔と、Buzz のリレーで確かめ直す間隔。 */
 private const val OWN_PROFILE_MAX_AGE_MS = 10 * 60 * 1000L
+
+/** Buzz の自分の kind 0 を確かめられなかったとき、次に試すまでの間隔。 */
+private const val OWN_PROFILE_RETRY_MS = 60 * 1000L
 
 /** 何にも当たらない ID。接続を保つためだけの購読に使う。 */
 private const val KEEP_ALIVE_ID = "0000000000000000000000000000000000000000000000000000000000000000"
