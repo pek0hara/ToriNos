@@ -161,6 +161,26 @@ platform :ios do
 
     upload_to_testflight(metadata_options)
   end
+
+  desc "Update the App Store release notes from fastlane/metadata/ios/<locale>/release_notes.txt (does not submit for review)"
+  lane :release_notes do |options|
+    UI.user_error!("version を指定してください（例: version:1.18.0）") if options[:version].to_s.empty?
+
+    api_key = app_store_connect_api_key_from_env
+    UI.user_error!("App Store Connect APIキーの環境変数を設定してください。") unless api_key
+
+    upload_to_app_store(
+      api_key: api_key,
+      app_identifier: "com.nostr.torinos.app",
+      app_version: options[:version],
+      metadata_path: File.expand_path("metadata/ios", __dir__),
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      submit_for_review: false,
+      run_precheck_before_submit: false,
+      force: true
+    )
+  end
 end
 
 platform :android do
