@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.ui.profile.AvatarCircle
@@ -400,7 +401,7 @@ private fun FollowPicker(
     if (recipients.size >= BADGE_AWARD_RECIPIENTS_MAX) Text("一度に授与できるのは${BADGE_AWARD_RECIPIENTS_MAX}人までです",
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     // Bounded height: the sheet scrolls as a whole, and a lazy list inside it needs a fixed size.
-    LazyColumn(Modifier.fillMaxWidth().height(400.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().height(400.dp).dismissKeyboardOnListTouch()) {
         items(shown, key = { it }) { pubkey ->
             FollowRow(pubkey, profiles[pubkey], followStatus(pubkey, recipients, awarded), onClick = { onToggle(pubkey) })
         }

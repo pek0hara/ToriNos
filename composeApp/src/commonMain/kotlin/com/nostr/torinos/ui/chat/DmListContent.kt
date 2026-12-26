@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.chat.dmDisplayName
 import com.nostr.torinos.dm.DmConversationSummary
 import com.nostr.torinos.dm.DmInboxState
@@ -257,6 +258,7 @@ internal fun NewDmSheet(
             )
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                    .dismissKeyboardOnListTouch()
                     .verticalScroll(androidx.compose.foundation.rememberScrollState()),
             ) {
                 if (shown.isEmpty()) {

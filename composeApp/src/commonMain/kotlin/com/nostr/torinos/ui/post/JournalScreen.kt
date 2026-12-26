@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.post
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.*
 
 import androidx.compose.animation.AnimatedVisibility
@@ -751,7 +752,7 @@ internal fun JournalBody(
                     }
                     LazyColumn(
                         state = journalListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch(),
                     ) {
                         items(
                             items = visibleEntries,

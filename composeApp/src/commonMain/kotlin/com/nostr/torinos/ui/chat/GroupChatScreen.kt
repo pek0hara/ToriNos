@@ -2281,7 +2281,7 @@ private fun AddMembersSheet(
                 singleLine = true,
                 enabled = !sheet.isSubmitting,
             )
-            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).dismissKeyboardOnListTouch().verticalScroll(rememberScrollState())) {
                 when {
                     sheet.isLoadingCandidates && shown.isEmpty() ->
                         CircularProgressIndicator(modifier = Modifier.padding(8.dp).size(20.dp), strokeWidth = 2.dp)

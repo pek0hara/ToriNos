@@ -16,6 +16,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.interaction.InteractionStats
 import kotlinx.coroutines.launch
@@ -125,7 +126,7 @@ fun FollowListScreen(
         } else {
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch(),
                     state = listState,
                 ) {
                     item(contentType = "search") {

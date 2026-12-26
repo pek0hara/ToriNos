@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
@@ -521,7 +522,7 @@ internal fun FavoriteUserList(
     onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    LazyColumn(Modifier.fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxWidth().dismissKeyboardOnListTouch()) {
         items(shown, key = { it }) { pubkey ->
             val isFavorite = pubkey in favorites
             val isPinned = pubkey in pinned

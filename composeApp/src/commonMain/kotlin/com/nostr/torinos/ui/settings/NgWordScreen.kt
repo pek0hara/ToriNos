@@ -22,6 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import com.nostr.torinos.ui.components.rememberDismissKeyboard
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.AppTopBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import com.nostr.torinos.ui.components.avoidStaleAccessibilityFocus
 @Composable
 fun NgWordScreen(onBack: () -> Unit = {}) {
     DismissKeyboardOnLeave()
+    val dismissKeyboard = rememberDismissKeyboard()
     val ngWordStore = LocalAccountSession.current?.ngWordStore
     val ngWords = ngWordStore?.ngWords?.collectAsState()?.value.orEmpty()
     var input by remember { mutableStateOf("") }
@@ -83,6 +86,7 @@ fun NgWordScreen(onBack: () -> Unit = {}) {
                     onClick = {
                         ngWordStore?.add(input)
                         input = ""
+                        dismissKeyboard()
                     },
                     enabled = input.isNotBlank(),
                 ) {
@@ -109,7 +113,7 @@ fun NgWordScreen(onBack: () -> Unit = {}) {
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.weight(1f)) {
+                LazyColumn(modifier = Modifier.weight(1f).dismissKeyboardOnListTouch()) {
                     items(ngWords, key = { it }) { word ->
                         Row(
                             modifier = Modifier

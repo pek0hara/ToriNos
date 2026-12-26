@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.search
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.*
 
 import androidx.compose.foundation.layout.Arrangement
@@ -114,7 +115,7 @@ internal fun PostSearchResults(
                 onRetry = onRetry,
                 modifier = Modifier.align(Alignment.Center),
             )
-            is PostResultsBody.Results -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            is PostResultsBody.Results -> LazyColumn(state = listState, modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch()) {
                 items(state.events, key = { it.id }) { event ->
                     // フィードと同じく、いいね・絵文字・リポスト・返信ができる（ブックマークの一覧と共通）。
                     com.nostr.torinos.ui.timeline.EngagedNoteCard(

@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.rememberDismissKeyboard
 import com.nostr.torinos.ui.components.avoidStaleAccessibilityFocus
 import com.nostr.torinos.zap.DEFAULT_ZAP_AMOUNTS
 import com.nostr.torinos.zap.MAX_ZAP_AMOUNT_CHOICES
@@ -58,6 +59,14 @@ internal fun ZapAmountEditor(
     val focus = remember { FocusRequester() }
     val canAdd = amounts.size < MAX_ZAP_AMOUNT_CHOICES
 
+    val dismissKeyboard = rememberDismissKeyboard()
+
+    // 入力欄を消す前に閉じる。iOS の数字キーボードには完了キーがなく、ほかに閉じる手段がない。
+    fun close() {
+        dismissKeyboard()
+        adding = false
+    }
+
     fun commit() {
         when (val result = addZapAmount(amounts, entry)) {
             is ZapAmountEdit.Updated -> {
@@ -65,7 +74,7 @@ internal fun ZapAmountEditor(
                 entry = ""
                 error = null
                 // 上限に達したら入力欄を閉じる。まだ足せるなら続けて打てるよう開いたままにする。
-                if (result.amounts.size >= MAX_ZAP_AMOUNT_CHOICES) adding = false
+                if (result.amounts.size >= MAX_ZAP_AMOUNT_CHOICES) close()
             }
             is ZapAmountEdit.Rejected -> error = result.reason
         }
@@ -127,7 +136,7 @@ internal fun ZapAmountEditor(
                 keyboardActions = KeyboardActions(onDone = { commit() }),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).avoidStaleAccessibilityFocus(),
             )
-            TextButton(onClick = { adding = false; entry = ""; error = null }) { Text("閉じる") }
+            TextButton(onClick = { close(); entry = ""; error = null }) { Text("閉じる") }
         }
         if (amounts != DEFAULT_ZAP_AMOUNTS) {
             TextButton(onClick = { onAmountsChange(DEFAULT_ZAP_AMOUNTS); error = null }) {

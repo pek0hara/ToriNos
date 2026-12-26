@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.chat
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.text.appendInlineContent
@@ -1847,7 +1848,7 @@ private fun CreateDmSheet(
                 supportingText = if (!state.canPickMore) { { Text("宛先は${MAX_DM_OTHERS}人までです") } } else null,
             )
             Spacer(Modifier.height(4.dp))
-            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).dismissKeyboardOnListTouch().verticalScroll(rememberScrollState())) {
                 if (shown.isEmpty()) {
                     Text(
                         if (state.query.isBlank() && state.candidates.isEmpty()) "候補がありません。npub を貼り付けて指定できます" else if (state.query.isBlank()) "" else "見つかりません。npub を貼り付けて指定できます",

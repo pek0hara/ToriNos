@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.settings
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.model.TimelineReplyKind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -163,7 +164,8 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .dismissKeyboardOnListTouch(),
         ) {
             when (page) {
                 null -> {

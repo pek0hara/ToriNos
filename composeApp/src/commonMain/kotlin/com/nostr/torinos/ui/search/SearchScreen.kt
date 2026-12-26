@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.search
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.AppTab
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -307,7 +308,7 @@ private fun UserSearchResults(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch()) {
                     items(state.users, key = { it.first }) { (pubkey, profile) ->
                         UserSearchRow(
                             pubkey = pubkey,

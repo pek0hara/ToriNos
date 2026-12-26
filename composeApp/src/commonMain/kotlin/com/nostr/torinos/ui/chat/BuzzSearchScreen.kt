@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.chat.BuzzMessageHit
@@ -156,6 +157,7 @@ fun BuzzSearchScreen(
                 state.query.isEmpty() && state.recent.isNotEmpty() -> RecentSearches(
                     searches = state.recent,
                     onPick = { query ->
+                        dismissKeyboard()
                         input = query
                         viewModel.onQueryChange(query)
                         viewModel.recordQuery(query)
@@ -260,7 +262,7 @@ private fun SearchHint(modifier: Modifier = Modifier) {
 
 @Composable
 private fun RecentSearches(searches: List<String>, onPick: (String) -> Unit, onClear: () -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "recent-header") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp),
@@ -305,7 +307,7 @@ private fun SearchResults(
 ) {
     val authors = remember(state.shownMessages) { state.shownMessages.map { it.author }.toSet() }
     val profiles by remember(authors) { ProfileRepository.observe(authors) }.collectAsState(emptyMap())
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch(), contentPadding = PaddingValues(bottom = 32.dp)) {
         if (state.shownChannels.isNotEmpty()) {
             item(key = "h-channels") { SectionLabel("トピック") }
             items(state.shownChannels, key = { "c-" + it.ref.groupId }) { channel ->

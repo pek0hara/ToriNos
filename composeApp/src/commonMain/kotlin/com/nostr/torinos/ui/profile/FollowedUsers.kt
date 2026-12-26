@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.account.LocalAccountSession
 import com.nostr.torinos.interaction.InteractionStatsStore
 import com.nostr.torinos.model.NostrProfile
@@ -242,7 +243,7 @@ internal fun FollowedUsersPage(
                 shape = RoundedCornerShape(28.dp),
             )
         }
-        LazyColumn {
+        LazyColumn(Modifier.dismissKeyboardOnListTouch()) {
             items(visibleUsers, key = { it }) { pubkey ->
                 val profile = profiles[pubkey]
                 Row(

@@ -11,6 +11,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import com.nostr.torinos.ui.components.DismissKeyboardOnLeave
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.interaction.DirectedPair
 import com.nostr.torinos.interaction.InteractionSummary
@@ -732,6 +734,7 @@ private fun ConnectionSearchPanel(
         connectionMapTraceLog { "candidate profiles asked=${toFetch.size} cached=$cached follows=${follows.size} rootRanked=${state.rootRanked.size}" }
         ProfileRepository.ensureProfiles(toFetch, ProfileFetchPolicy.CacheFirst(CANDIDATE_PROFILE_MAX_AGE_MS))
     }
+    DismissKeyboardOnLeave()
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -757,7 +760,7 @@ private fun ConnectionSearchPanel(
                 .focusRequester(focusRequester)
                 .avoidStaleAccessibilityFocus(),
         )
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().dismissKeyboardOnListTouch()) {
             items(candidates, key = { it.pubkey }) { candidate ->
                 val profile = profiles[candidate.pubkey]
                 Row(

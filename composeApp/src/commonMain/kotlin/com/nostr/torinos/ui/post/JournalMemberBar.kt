@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.post
 
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.ui.components.ActionDropdownMenu
 import com.nostr.torinos.ui.components.ActionDropdownMenuItem
 import androidx.compose.material.icons.outlined.PersonRemove
@@ -252,7 +253,7 @@ internal fun JournalMemberSheet(
             )
             // 候補は取得の途中から出し、届くたびに並べ直す。行にキーを付けると、一覧は先頭に見えていた行
             // （最初は読み込み中の行）を追いかけて位置を変え、先頭から見えなくなる。キーを付けず行の順番で位置を保つ。
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().dismissKeyboardOnListTouch()) {
                 if (directPubkey != null && filtered.none { it.pubkey == directPubkey }) {
                     item {
                         JournalMemberCandidateRow(
