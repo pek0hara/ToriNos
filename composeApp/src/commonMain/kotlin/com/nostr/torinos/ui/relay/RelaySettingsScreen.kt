@@ -78,6 +78,8 @@ import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.DismissKeyboardOnLeave
 import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.ui.components.avoidStaleAccessibilityFocus
+import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
+import com.nostr.torinos.ui.components.rememberDismissKeyboard
 import com.nostr.torinos.ui.profile.FollowedUsersPage
 import com.nostr.torinos.ui.profile.FollowedUsersSummary
 import io.ktor.http.Url
@@ -111,6 +113,7 @@ fun RelaySettingsScreen(
     },
 ) {
     DismissKeyboardOnLeave()
+    val dismissKeyboard = rememberDismissKeyboard()
     val entries by viewModel.entries.collectAsState()
     val informationState by viewModel.informationState.collectAsState()
     val relayInformation by viewModel.relayInformation.collectAsState()
@@ -195,6 +198,12 @@ fun RelaySettingsScreen(
         input = ""
     }
 
+    fun showDetail(url: String) {
+        // 検索中に開くと、キーボードが詳細シートに重なるため先に閉じる。
+        dismissKeyboard()
+        viewModel.showRelayInformation(url)
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -255,7 +264,12 @@ fun RelaySettingsScreen(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Done,
                 ),
-                keyboardActions = KeyboardActions(onDone = { submitInput() }),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        submitInput()
+                        dismissKeyboard()
+                    },
+                ),
             )
 
             // 一覧の先頭へ差し込むと、スクロール位置の維持で画面外に押し出されるため一覧の外に置く。
@@ -290,7 +304,7 @@ fun RelaySettingsScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).dismissKeyboardOnListTouch(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
                 if (viewModel.isAnonymous) {
@@ -327,7 +341,7 @@ fun RelaySettingsScreen(
                         usageCount = usageCounts[entry.url],
                         change = publishedRelayListState.changeOf(entry.url),
                         enabled = isEditable,
-                        onClick = { viewModel.showRelayInformation(entry.url) },
+                        onClick = { showDetail(entry.url) },
                         onRevert = { viewModel.revertChange(entry.url) },
                     )
                 }
@@ -379,7 +393,7 @@ fun RelaySettingsScreen(
                         information = relayInformation[entry.url],
                         usageCount = usageCounts[entry.url],
                         enabled = isEditable,
-                        onClick = { viewModel.showRelayInformation(entry.url) },
+                        onClick = { showDetail(entry.url) },
                         onAdd = { viewModel.setEnabled(entry.url, true) },
                     )
                 }
