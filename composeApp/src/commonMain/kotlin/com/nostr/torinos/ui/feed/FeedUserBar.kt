@@ -1,6 +1,24 @@
 package com.nostr.torinos.ui.feed
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -25,8 +43,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -93,8 +110,7 @@ private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
 
 /** 列に出す人のプロフィール。端末にないものは取りに行く。 */
 @Composable
-internal fun rememberFeedUserBarProfiles(order: FeedUserBarOrder): Map<String, NostrProfile> {
-    val people = remember(order) { (order.pinned + order.recent).toSet() }
+internal fun rememberFeedUserBarProfiles(people: Set<String>): Map<String, NostrProfile> {
     LaunchedEffect(people) {
         if (people.isNotEmpty()) {
             ProfileRepository.ensureProfiles(people, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS))
@@ -113,6 +129,8 @@ internal fun FeedUserBar(
     profiles: Map<String, NostrProfile>,
     filter: FollowingFilter,
     favorites: Set<String>,
+    /** お気に入りを見ている間に出す人（自分で決めた順）。null なら [order] を出す（U21）。 */
+    favoritesOnly: List<String>?,
     /** まだ見ていない投稿がある人。 */
     unread: Set<String>,
     onSelectFavorites: () -> Unit,
@@ -121,6 +139,7 @@ internal fun FeedUserBar(
     onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
     onOpenProfile: (String) -> Unit,
     onEditFavorites: () -> Unit,
+    onReorderFavorites: () -> Unit,
     onReorderPinned: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
@@ -133,7 +152,9 @@ internal fun FeedUserBar(
     LaunchedEffect(order.recent, allowReorder) { onRecentReorder(order.recent, allowReorder) }
 
     // 保留中の並びには、固定したばかりの人が残っていることがある。同じ人を二重に出さない。
-    val recent = shownRecent.filter { it !in order.pinned }
+    val leading = favoritesOnly ?: order.pinned
+    val recent = if (favoritesOnly != null) emptyList() else shownRecent.filter { it !in order.pinned }
+    LaunchedEffect(favoritesOnly != null) { rowState.scrollToItem(0) }
 
     Column(modifier.fillMaxWidth().height(FeedUserBarHeight)) {
         LazyRow(
@@ -164,9 +185,11 @@ internal fun FeedUserBar(
                     dimmed = filter is FollowingFilter.Person,
                     menuOpen = openMenuKey == FAVORITES_KEY,
                     onMenuOpenChange = { openMenuKey = if (it) FAVORITES_KEY else null },
+                    canReorderFavorites = favorites.size > 1,
                     canReorderPinned = order.pinned.size > 1,
                     onClick = onSelectFavorites,
                     onEditFavorites = onEditFavorites,
+                    onReorderFavorites = onReorderFavorites,
                     onReorderPinned = onReorderPinned,
                     onHide = onHide,
                 )
@@ -175,9 +198,11 @@ internal fun FeedUserBar(
                 PersonItem(
                     pubkey = pubkey,
                     profile = profiles[pubkey],
-                    selected = filter == FollowingFilter.Person(pubkey),
-                    dimmed = filter != FollowingFilter.All && filter != FollowingFilter.Person(pubkey),
+                    selected = filter is FollowingFilter.Person && filter.pubkey == pubkey,
+                    dimmed = filter is FollowingFilter.Person && filter.pubkey != pubkey,
                     isFavorite = pubkey in favorites,
+                    // お気に入りだけを出しているときは、全員に付いて意味がないので星を出さない。
+                    showsFavoriteMark = favoritesOnly == null,
                     isPinned = pubkey in order.pinned,
                     isUnread = pubkey in unread,
                     menuOpen = openMenuKey == pubkey,
@@ -189,8 +214,8 @@ internal fun FeedUserBar(
                     modifier = itemModifier,
                 )
             }
-            items(order.pinned, key = { it }, contentType = { "person" }) { person(it, Modifier.animateItem()) }
-            if (order.pinned.isNotEmpty() && recent.isNotEmpty()) {
+            items(leading, key = { it }, contentType = { "person" }) { person(it, Modifier.animateItem()) }
+            if (leading.isNotEmpty() && recent.isNotEmpty()) {
                 item(key = SEPARATOR_KEY, contentType = "separator") {
                     Box(
                         Modifier
@@ -249,9 +274,11 @@ private fun FavoritesItem(
     dimmed: Boolean,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
+    canReorderFavorites: Boolean,
     canReorderPinned: Boolean,
     onClick: () -> Unit,
     onEditFavorites: () -> Unit,
+    onReorderFavorites: () -> Unit,
     onReorderPinned: () -> Unit,
     onHide: () -> Unit,
 ) {
@@ -272,9 +299,13 @@ private fun FavoritesItem(
             }
         }
         ActionDropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
-            ActionDropdownMenuItem("お気に入りと固定を編集", Icons.Outlined.Edit, onClick = {
+            ActionDropdownMenuItem("お気に入りを編集", Icons.Outlined.Edit, onClick = {
                 onMenuOpenChange(false)
                 onEditFavorites()
+            })
+            ActionDropdownMenuItem("お気に入りの並べ替え", Icons.Outlined.SwapVert, enabled = canReorderFavorites, onClick = {
+                onMenuOpenChange(false)
+                onReorderFavorites()
             })
             ActionDropdownMenuItem("固定の並べ替え", Icons.Outlined.SwapVert, enabled = canReorderPinned, onClick = {
                 onMenuOpenChange(false)
@@ -296,6 +327,7 @@ private fun PersonItem(
     selected: Boolean,
     dimmed: Boolean,
     isFavorite: Boolean,
+    showsFavoriteMark: Boolean,
     isPinned: Boolean,
     isUnread: Boolean,
     menuOpen: Boolean,
@@ -335,7 +367,7 @@ private fun PersonItem(
                     .background(MaterialTheme.colorScheme.primary, CircleShape),
             )
         }
-        if (isFavorite) {
+        if (isFavorite && showsFavoriteMark) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -381,12 +413,13 @@ private fun PersonItem(
 @Composable
 internal fun FavoriteUsersSheet(
     followed: Set<String>,
-    favorites: Set<String>,
-    pinned: Set<String>,
+    favorites: List<String>,
+    pinned: List<String>,
     syncFailed: Boolean,
     onSetFavorite: (pubkey: String, favorite: Boolean) -> Unit,
     onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
-    /** 固定が2人以上いるときだけ渡す。 */
+    /** 並べ替えは、2人以上いるときだけ渡す。 */
+    onReorderFavorites: (() -> Unit)?,
     onReorderPinned: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
@@ -399,11 +432,13 @@ internal fun FavoriteUsersSheet(
     }
     val rank = rememberOwnInteractionRank()
     // 開いたときのお気に入りと固定を先頭に出す。押すたびに並べ替えると、行が指の下から動いてしまう。
-    val initialSelection = remember { favorites + pinned }
+    val initialSelection = remember { (favorites + pinned).distinct() }
     var query by remember { mutableStateOf("") }
     val shown = remember(users, profiles, query, rank) {
-        filterFollowedUsers(sortFollowedUsers(users, profiles, rank), profiles, query)
-            .sortedByDescending { it in initialSelection }
+        val matching = filterFollowedUsers(sortFollowedUsers(users, profiles, rank), profiles, query)
+        val matchingSet = matching.toSet()
+        val selectedFirst = initialSelection.filter { it in matchingSet }
+        selectedFirst + (matching - selectedFirst.toSet())
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -424,11 +459,9 @@ internal fun FavoriteUsersSheet(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
                 )
             }
-            if (onReorderPinned != null) {
-                TextButton(onClick = onReorderPinned, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("固定の並べ替え", modifier = Modifier.padding(start = 6.dp))
-                }
+            FlowRow(Modifier.padding(horizontal = 4.dp)) {
+                onReorderFavorites?.let { ReorderButton("お気に入りの並べ替え", it) }
+                onReorderPinned?.let { ReorderButton("固定の並べ替え", it) }
             }
             OutlinedTextField(
                 value = query,
@@ -441,8 +474,8 @@ internal fun FavoriteUsersSheet(
             FavoriteUserList(
                 shown = shown,
                 profiles = profiles,
-                favorites = favorites,
-                pinned = pinned,
+                favorites = favorites.toSet(),
+                pinned = pinned.toSet(),
                 emptyText = if (followed.isEmpty()) "フォローしている人がいません" else "一致する人はいません",
                 onSetFavorite = onSetFavorite,
                 onSetPinned = onSetPinned,
@@ -503,28 +536,132 @@ internal fun FavoriteUserList(
     }
 }
 
-/** 列に固定した人の順番を変えるシート。 */
+@Composable
+private fun ReorderButton(label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick) {
+        Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(label, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+/** お気に入りや、列に固定した人の順番を変えるシート。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PinnedUsersSheet(
-    pinned: List<String>,
-    onMove: (pubkey: String, delta: Int) -> Unit,
+internal fun ReorderUsersSheet(
+    title: String,
+    users: List<String>,
+    onReorder: (List<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val profiles = rememberCachedProfiles(pinned)
+    val profiles = rememberCachedProfiles(users)
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding()) {
-            SheetTitle("固定の並べ替え", onDismiss)
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(pinned, key = { it }) { pubkey ->
-                    val name = profiles[pubkey]?.bestName ?: pubkey.take(8)
-                    UserRow(pubkey, profiles[pubkey], Modifier.animateItem()) {
-                        IconButton(onClick = { onMove(pubkey, -1) }, enabled = pubkey != pinned.first()) {
-                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "${name}を前へ")
+            SheetTitle(title, onDismiss)
+            Text(
+                "右の≡を上下に動かします。列には、上から順に左から並びます。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+            Box(Modifier.verticalScroll(rememberScrollState())) {
+                ReorderUserList(users, profiles, onReorder)
+            }
+        }
+    }
+}
+
+private val ReorderRowHeight = 56.dp
+private val ReorderHandleWidth = 64.dp
+
+/**
+ * 右端の取っ手をドラッグして並べ替える一覧。並びは、指を離したときに1回だけ [onReorder] で伝える。
+ * ドラッグは動かない一覧全体で受ける。行ごとに受けると、行が動いたところでドラッグが切れるため（設定の画面と同じ）。
+ */
+@Composable
+internal fun ReorderUserList(
+    users: List<String>,
+    profiles: Map<String, NostrProfile>,
+    onReorder: (List<String>) -> Unit,
+) {
+    val rowHeight = with(LocalDensity.current) { ReorderRowHeight.toPx() }
+    val handleWidth = with(LocalDensity.current) { ReorderHandleWidth.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val currentOnReorder by rememberUpdatedState(onReorder)
+    var order by remember { mutableStateOf(users) }
+    LaunchedEffect(users) { order = users }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dragTop by remember { mutableFloatStateOf(0f) }
+
+    fun moved(pubkey: String, to: Int): List<String> =
+        (order - pubkey).toMutableList().apply { add(to.coerceIn(0, size), pubkey) }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(ReorderRowHeight * order.size)
+            .pointerInput(rowHeight, handleWidth) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // 取っ手の外は、一覧のスクロールに任せる。
+                    if (down.position.x < size.width - handleWidth) return@awaitEachGesture
+                    val pubkey = order.getOrNull((down.position.y / rowHeight).toInt()) ?: return@awaitEachGesture
+                    val start = awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                        ?: return@awaitEachGesture
+                    val before = order
+                    dragTop = order.indexOf(pubkey) * rowHeight
+                    dragging = pubkey
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    try {
+                        drag(start.id) { change ->
+                            // 処理済みにすると positionChange() が 0 になるので、先に読む。
+                            val amount = change.positionChange().y
+                            change.consume()
+                            dragTop = (dragTop + amount).coerceIn(0f, rowHeight * (order.size - 1))
+                            val target = (dragTop / rowHeight).roundToInt()
+                            if (pubkey in order && order.indexOf(pubkey) != target) order = moved(pubkey, target)
                         }
-                        IconButton(onClick = { onMove(pubkey, 1) }, enabled = pubkey != pinned.last()) {
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "${name}を後ろへ")
-                        }
+                    } finally {
+                        dragging = null
+                        if (order != before) currentOnReorder(order)
+                    }
+                }
+            },
+    ) {
+        order.forEachIndexed { index, pubkey ->
+            key(pubkey) {
+                val isDragging = dragging == pubkey
+                val top by animateFloatAsState(index * rowHeight)
+                Row(
+                    modifier = Modifier
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (isDragging) dragTop else top }
+                        .fillMaxWidth()
+                        .height(ReorderRowHeight)
+                        .background(
+                            if (isDragging) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                        )
+                        .semantics(mergeDescendants = true) {
+                            // ドラッグできない人のために、上下の移動を読み上げの操作にも出す。
+                            customActions = listOfNotNull(
+                                CustomAccessibilityAction("前へ移動") {
+                                    currentOnReorder(moved(pubkey, index - 1))
+                                    true
+                                }.takeIf { index > 0 },
+                                CustomAccessibilityAction("後ろへ移動") {
+                                    currentOnReorder(moved(pubkey, index + 1))
+                                    true
+                                }.takeIf { index < order.lastIndex },
+                            )
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) { UserRow(pubkey, profiles[pubkey]) {} }
+                    Box(Modifier.width(ReorderHandleWidth), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.DragHandle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -601,7 +738,8 @@ internal fun FavoriteUserMenuItem(
     val isFavorite = pubkey in lists.favorites
     val haptic = LocalHapticFeedback.current
     ActionDropdownMenuItem(
-        label = if (isFavorite) "お気に入りユーザーから外す" else "お気に入りユーザーに追加",
+        // 「ユーザーをミュート」「ミュートを解除」と言い方をそろえる。1行に収まらないと2行目が切れる。
+        label = if (isFavorite) "お気に入りを解除" else "ユーザーをお気に入り",
         icon = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
         compact = true,
         onClick = {

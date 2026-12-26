@@ -203,15 +203,20 @@ fun FeedScreen(
         is FollowingFilter.Person -> userBar.personListState
     }
     val userSeen = accountSession?.feedUserSeen?.seen?.collectAsState()?.value
-    val unreadUsers = remember(userSeen, userBar.latestPostAt, userBarOrder) {
-        (userBarOrder.pinned + userBarOrder.recent).filterTo(mutableSetOf()) { pubkey ->
+    // お気に入りを見ている間は、列もお気に入りの人だけにする（U21）。
+    val barFavorites = shownFavorites.takeIf { followingFilter.favoritesScope != null }
+    val barPeople = remember(userBarOrder, barFavorites) {
+        (barFavorites ?: (userBarOrder.pinned + userBarOrder.recent)).toSet()
+    }
+    val unreadUsers = remember(userSeen, userBar.latestPostAt, barPeople) {
+        barPeople.filterTo(mutableSetOf()) { pubkey ->
             userSeen != null && userBar.latestPostAt[pubkey]?.let { userSeen.isUnread(pubkey, it) } == true
         }
     }
     // 絞り込んだ直後に、取得済みの投稿を先に出すために使う。
     var everyoneViewModel by remember { mutableStateOf<FeedViewModel?>(null) }
     var showFavoritesSheet by remember { mutableStateOf(false) }
-    var showPinnedSheet by remember { mutableStateOf(false) }
+    var reorderSheet by remember { mutableStateOf<ReorderSheet?>(null) }
     val userBarSnackbar = remember { SnackbarHostState() }
 
     // 投稿したら全員に戻してから、その投稿を見せる（U16）。一覧は作られた時点の要求を扱わないので、
@@ -673,23 +678,25 @@ fun FeedScreen(
                         order = userBarOrder,
                         onRecentReorder = userBar::updateRecent,
                         shownRecent = userBar.shownRecent,
-                        profiles = rememberFeedUserBarProfiles(userBarOrder),
+                        profiles = rememberFeedUserBarProfiles(barPeople),
                         filter = followingFilter,
                         favorites = userLists.favorites.toSet(),
+                        favoritesOnly = barFavorites,
                         unread = unreadUsers,
                         onSelectFavorites = {
                             if (shownFavorites.isEmpty()) {
                                 showFavoritesSheet = true
                             } else {
-                                userBar.toggle(FollowingFilter.Favorites(fromMenu = false))
+                                userBar.toggleFavorites()
                             }
                         },
-                        onSelectPerson = { userBar.toggle(FollowingFilter.Person(it)) },
+                        onSelectPerson = userBar::togglePerson,
                         onSetFavorite = { pubkey, favorite -> accountSession.feedUserLists.setFavorite(pubkey, favorite) },
                         onSetPinned = { pubkey, pinned -> accountSession.feedUserLists.setPinned(pubkey, pinned) },
                         onOpenProfile = onUserClick,
                         onEditFavorites = { showFavoritesSheet = true },
-                        onReorderPinned = { showPinnedSheet = true },
+                        onReorderFavorites = { reorderSheet = ReorderSheet(isFavorites = true, returnsToEditor = false) },
+                        onReorderPinned = { reorderSheet = ReorderSheet(isFavorites = false, returnsToEditor = false) },
                         onHide = { hideUserBar(offerUndo = true) },
                     )
                 }
@@ -899,27 +906,36 @@ fun FeedScreen(
     if (showFavoritesSheet) {
         FavoriteUsersSheet(
             followed = barEligible,
-            favorites = userLists.favorites.toSet(),
-            pinned = userLists.pinned.toSet(),
+            favorites = userLists.favorites,
+            pinned = userLists.pinned,
             syncFailed = accountSession?.feedUserLists?.syncFailed?.collectAsState()?.value == true,
             onSetFavorite = { pubkey, favorite -> accountSession?.feedUserLists?.setFavorite(pubkey, favorite) },
             onSetPinned = { pubkey, pinned -> accountSession?.feedUserLists?.setPinned(pubkey, pinned) },
-            onReorderPinned = if (userBarOrder.pinned.size > 1) {
-                {
-                    showFavoritesSheet = false
-                    showPinnedSheet = true
-                }
-            } else {
-                null
-            },
+            onReorderFavorites = {
+                showFavoritesSheet = false
+                reorderSheet = ReorderSheet(isFavorites = true, returnsToEditor = true)
+            }.takeIf { shownFavorites.size > 1 },
+            onReorderPinned = {
+                showFavoritesSheet = false
+                reorderSheet = ReorderSheet(isFavorites = false, returnsToEditor = true)
+            }.takeIf { userBarOrder.pinned.size > 1 },
             onDismiss = { showFavoritesSheet = false },
         )
     }
-    if (showPinnedSheet) {
-        PinnedUsersSheet(
-            pinned = userBarOrder.pinned,
-            onMove = { pubkey, delta -> accountSession?.feedUserLists?.movePinned(pubkey, delta, userBarOrder.pinned) },
-            onDismiss = { showPinnedSheet = false },
+    reorderSheet?.let { sheet ->
+        ReorderUsersSheet(
+            title = if (sheet.isFavorites) "お気に入りの並べ替え" else "固定の並べ替え",
+            users = if (sheet.isFavorites) shownFavorites else userBarOrder.pinned,
+            onReorder = { users ->
+                accountSession?.feedUserLists?.let { store ->
+                    if (sheet.isFavorites) store.reorderFavorites(users) else store.reorderPinned(users)
+                }
+            },
+            onDismiss = {
+                reorderSheet = null
+                // 編集画面から開いたときは、編集に戻す。
+                showFavoritesSheet = sheet.returnsToEditor
+            },
         )
     }
 }
@@ -1225,6 +1241,8 @@ enum class FeedTab(val label: String) {
     /** フォロー中の人が反応した投稿（docs/reaction-feed-design.md）。ログイン中だけ出す。 */
     Reactions("反応"),
 }
+
+private data class ReorderSheet(val isFavorites: Boolean, val returnsToEditor: Boolean)
 
 private enum class FollowingFeedMode {
     Following,

@@ -55,16 +55,20 @@ internal data class FeedUserLists(
         else -> copy(pinned = pinned - pubkey)
     }
 
-    /**
-     * [pubkey] を、[visible]（画面に出している固定の並び）の中で1つ前（[delta] < 0）か後ろへ動かす。
-     * 出していない人（フォローを外した人など）は飛ばして、見えている隣の人と入れ替える。
-     */
-    fun withPinnedMoved(pubkey: String, delta: Int, visible: List<String>): FeedUserLists {
-        val index = visible.indexOf(pubkey)
-        if (index < 0) return this
-        val other = visible.getOrNull(index + if (delta > 0) 1 else -1) ?: return this
-        return copy(pinned = pinned.map { if (it == pubkey) other else if (it == other) pubkey else it })
-    }
+    fun withFavoritesReordered(visible: List<String>): FeedUserLists = withFavorites(reorderVisible(favorites, visible))
+    fun withPinnedReordered(visible: List<String>): FeedUserLists = copy(pinned = reorderVisible(pinned, visible))
+}
+
+/**
+ * [all] のうち [visible]（画面に出している人）だけを、[visible] の順に並べ替える。
+ * 出していない人（フォローを外した人など）は、いまの場所に残す。
+ */
+internal fun reorderVisible(all: List<String>, visible: List<String>): List<String> {
+    val known = all.toSet()
+    val moving = visible.filter { it in known }.distinct()
+    val movingSet = moving.toSet()
+    val next = moving.iterator()
+    return all.map { if (it in movingSet) next.next() else it }
 }
 
 internal const val FAVORITES_LIST_ID = "favorites"
@@ -181,7 +185,8 @@ internal class FeedUserListStore(
 
     fun setFavorite(pubkey: String, favorite: Boolean) = edit { it.withFavorite(pubkey, favorite) }
     fun setPinned(pubkey: String, pinned: Boolean) = edit { it.withPinned(pubkey, pinned) }
-    fun movePinned(pubkey: String, delta: Int, visible: List<String>) = edit { it.withPinnedMoved(pubkey, delta, visible) }
+    fun reorderFavorites(visible: List<String>) = edit { it.withFavoritesReordered(visible) }
+    fun reorderPinned(visible: List<String>) = edit { it.withPinnedReordered(visible) }
 
     private fun edit(transform: (FeedUserLists) -> FeedUserLists) {
         stateLock.withStateLock {

@@ -16,6 +16,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.nostr.torinos.model.NostrEvent
@@ -49,7 +53,7 @@ class FeedUserBarUiTest {
         var hidden = 0
     }
 
-    private fun bar(filter: () -> FollowingFilter, calls: Calls): @androidx.compose.runtime.Composable () -> Unit = {
+    private fun bar(filter: () -> FollowingFilter, calls: Calls, favoritesOnly: List<String>? = null): @androidx.compose.runtime.Composable () -> Unit = {
         NostrTheme {
             FeedUserBar(
                 order = FeedUserBarOrder(keys.take(2), keys.drop(2)),
@@ -58,6 +62,7 @@ class FeedUserBarUiTest {
                 profiles = profiles,
                 filter = filter(),
                 favorites = setOf(keys[0], keys[2]),
+                favoritesOnly = favoritesOnly,
                 unread = setOf(keys[1], keys[2]),
                 onSelectFavorites = { calls.star++ },
                 onSelectPerson = { calls.people += it },
@@ -65,6 +70,7 @@ class FeedUserBarUiTest {
                 onSetPinned = { key, value -> calls.pins += key to value },
                 onOpenProfile = {},
                 onEditFavorites = {},
+                onReorderFavorites = {},
                 onReorderPinned = {},
                 onHide = { calls.hidden++ },
                 modifier = Modifier.size(390.dp, FeedUserBarHeight),
@@ -126,6 +132,42 @@ class FeedUserBarUiTest {
 
         assertEquals(listOf(keys[0] to false), calls.favorites)
         assertEquals(listOf(keys[0] to true, keys[1] to false), calls.pins)
+    }
+
+    @Test
+    fun favoritesModeShowsOnlyFavoritesInTheirOrder() = runComposeUiTest {
+        val calls = Calls()
+        setContent(bar({ FollowingFilter.Favorites(fromMenu = false) }, calls, favoritesOnly = listOf(keys[2], keys[0])))
+        saveImage("favorites")
+        onNodeWithContentDescription("お気に入りユーザーの投稿").assertIsSelected()
+        onNodeWithContentDescription("Benの投稿").assertDoesNotExist()
+        val cho = onNodeWithContentDescription("Choの投稿").fetchSemanticsNode().positionInRoot.x
+        val aki = onNodeWithContentDescription("Akiの投稿").fetchSemanticsNode().positionInRoot.x
+        assertEquals(true, cho < aki)
+    }
+
+    @Test
+    fun draggingTheHandleReordersOnce() = runComposeUiTest {
+        val results = mutableListOf<List<String>>()
+        var users by mutableStateOf(keys.take(4))
+        setContent {
+            NostrTheme {
+                androidx.compose.foundation.layout.Box(Modifier.size(390.dp, 300.dp).testTag("list")) {
+                    ReorderUserList(users, profiles, onReorder = { results += it; users = it })
+                }
+            }
+        }
+        val row = with(density) { 56.dp.toPx() }
+        // 取っ手の外を動かしても並べ替えない。
+        onNodeWithTag("list").performTouchInput { swipe(Offset(100f, row / 2), Offset(100f, row * 2.5f), 300) }
+        assertEquals(0, results.size)
+        // 1番目を3番目へ。
+        onNodeWithTag("list").performTouchInput {
+            swipe(Offset(width - 30f, row / 2), Offset(width - 30f, row * 2.6f), 300)
+        }
+        waitForIdle()
+        assertEquals(listOf(listOf(keys[1], keys[2], keys[0], keys[3])), results)
+        saveImage("reorder")
     }
 
     @Test

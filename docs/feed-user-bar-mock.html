@@ -63,7 +63,7 @@ function html(s){
  const m=(a,l,ck)=>`<button data-a="${a}">${ck===undefined?"":`<span class="ck">${ck?"✓":""}</span>`}${l}</button>`;
  let o="";
  if(s.menu=="head")o=`<div class="menu" style="left:54px;top:62px">${m("all","フォロー",!s.filter)}${m("fav","お気に入り",s.filter=="fav")}${m("none","ミュートフィード",false)}<hr><button data-a="toggle" role="switch" aria-checked="${s.show}">ユーザーの列を表示<span class="sw ${s.show?"on":""}"></span></button>${m("none","リレー設定")}</div>`;
- else if(s.menu=="star")o=`<div class="menu" style="left:12px;top:168px">${m("edit","お気に入りと固定を編集")}${m("none","固定の並べ替え")}<hr>${m("hide","列を隠す")}</div>`;
+ else if(s.menu=="star")o=`<div class="menu" style="left:12px;top:168px">${m("edit","お気に入りを編集")}${m("none","お気に入りの並べ替え")}${m("none","固定の並べ替え")}<hr>${m("hide","列を隠す")}</div>`;
  else if(s.menu){const k=s.menu;o=`<div class="menu" style="left:70px;top:168px">${m("tf",s.fav.includes(k)?"お気に入りから外す":"お気に入りに追加")}${m("tp",s.pin.includes(k)?"固定を外す":"列に固定")}${m("none","プロフィールを開く")}</div>`}
  if(o)o='<div class="veil" data-a="none"></div>'+o;
  if(s.edit)o+=`<div class="veil" data-a="done" style="background:#0004"></div><div class="sheet"><div class="hd">お気に入りと固定<button data-a="done">完了</button></div>${Object.keys(P).map(k=>`<div class="row">${av(k)}${P[k][0]}<button class="pinb ${s.pin.includes(k)?"on":""}" data-p="${k}" aria-pressed="${s.pin.includes(k)}" aria-label="${P[k][0]}を列に固定"><svg viewBox="0 0 24 24"><path d="M16 9V4h1V2H7v2h1v5c0 1.7-1.3 3-3 3v2h6v7l1 1 1-1v-7h6v-2c-1.7 0-3-1.3-3-3z"/></svg></button><button class="favb ${s.fav.includes(k)?"on":""}" data-e="${k}" aria-pressed="${s.fav.includes(k)}" aria-label="${P[k][0]}をお気に入り">${s.fav.includes(k)?"★":"☆"}</button></div>`).join("")}</div>`;

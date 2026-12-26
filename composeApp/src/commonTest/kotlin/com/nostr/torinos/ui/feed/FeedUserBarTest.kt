@@ -67,15 +67,38 @@ class FeedUserBarTest {
     @Test
     fun selectingTheSameTargetAgainReturnsToEveryone() {
         val bar = FeedUserBarViewModel()
-        bar.toggle(FollowingFilter.Person("a"))
-        bar.toggle(FollowingFilter.Person("b"))
+        bar.togglePerson("a")
+        bar.togglePerson("b")
         assertEquals(FollowingFilter.Person("b"), bar.filter)
-        bar.toggle(FollowingFilter.Person("b"))
+        bar.togglePerson("b")
         assertEquals(FollowingFilter.All, bar.filter)
 
         // メニューから選んだお気に入りも、列の★で解除できる。
         bar.select(FollowingFilter.Favorites(fromMenu = true))
-        bar.toggle(FollowingFilter.Favorites(fromMenu = false))
+        bar.toggleFavorites()
+        assertEquals(FollowingFilter.All, bar.filter)
+    }
+
+    @Test
+    fun personChosenWithinFavoritesReturnsToFavorites() {
+        val favorites = FollowingFilter.Favorites(fromMenu = true)
+        val bar = FeedUserBarViewModel()
+        bar.select(favorites)
+        bar.togglePerson("a")
+        bar.togglePerson("b")
+        assertEquals(FollowingFilter.Person("b", within = favorites), bar.filter)
+        assertEquals(favorites, bar.filter.favoritesScope)
+        assertEquals(favorites, bar.filter.afterBarHidden())
+        // お気に入りから外したら、お気に入り全員に戻る。最後の1人なら全員に戻る。
+        assertEquals(favorites, bar.filter.normalized(listOf("a"), setOf("a", "b")))
+        assertEquals(FollowingFilter.All, bar.filter.normalized(emptyList(), setOf("a", "b")))
+
+        bar.togglePerson("b")
+        assertEquals(favorites, bar.filter)
+        bar.togglePerson("a")
+        bar.toggleFavorites()
+        assertEquals(favorites, bar.filter)
+        bar.toggleFavorites()
         assertEquals(FollowingFilter.All, bar.filter)
     }
 
@@ -107,11 +130,14 @@ class FeedUserBarTest {
     }
 
     @Test
-    fun movesPinnedPersonPastHiddenOnes() {
-        val lists = FeedUserLists(pinned = listOf("a", "hidden", "b", "c"))
+    fun reorderingKeepsHiddenPeopleInPlace() {
+        val lists = FeedUserLists(pinned = listOf("a", "hidden", "b", "c")).withFavorites(listOf("x", "y"))
 
-        assertEquals(listOf("b", "hidden", "a", "c"), lists.withPinnedMoved("b", -1, listOf("a", "b", "c")).pinned)
-        assertEquals(lists, lists.withPinnedMoved("a", -1, listOf("a", "b", "c")))
+        assertEquals(listOf("c", "hidden", "a", "b"), lists.withPinnedReordered(listOf("c", "a", "b")).pinned)
+        assertEquals(listOf("y", "x"), lists.withFavoritesReordered(listOf("y", "x")).favorites)
+        // 並べ替えの間に増えた人は残し、いなくなった人は戻さない。
+        assertEquals(listOf("y", "x"), lists.withFavoritesReordered(listOf("y", "gone", "x")).favorites)
+        assertEquals(listOf("x", "y"), lists.withFavoritesReordered(listOf("y")).favorites)
     }
 
     @Test

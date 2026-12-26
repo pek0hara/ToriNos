@@ -14,7 +14,9 @@ internal sealed interface FollowingFilter {
 
     /** [fromMenu] は「フォロー ▾」から選んだこと。列を隠しても続ける（U13 の例外）。 */
     data class Favorites(val fromMenu: Boolean) : FollowingFilter
-    data class Person(val pubkey: String) : FollowingFilter
+
+    /** [within] は、お気に入りの中から選んだときの元の絞り込み。解除するとここへ戻る。 */
+    data class Person(val pubkey: String, val within: Favorites? = null) : FollowingFilter
 }
 
 /** 列に出す人。[pinned] は固定した順、[recent] は最新の投稿が新しい順。 */
@@ -64,12 +66,24 @@ internal fun mergeLatestPostAt(current: Map<String, Long>, events: List<NostrEve
 internal fun FollowingFilter.normalized(favorites: List<String>, eligible: Set<String>): FollowingFilter = when (this) {
     FollowingFilter.All -> this
     is FollowingFilter.Favorites -> if (favorites.any { it in eligible }) this else FollowingFilter.All
-    is FollowingFilter.Person -> if (pubkey in eligible) this else FollowingFilter.All
+    is FollowingFilter.Person -> when {
+        within == null -> if (pubkey in eligible) this else FollowingFilter.All
+        pubkey in favorites && pubkey in eligible -> this
+        else -> within.normalized(favorites, eligible)
+    }
 }
 
 /** 列を隠したあとの絞り込み（U13）。 */
 internal fun FollowingFilter.afterBarHidden(): FollowingFilter =
-    if (this is FollowingFilter.Favorites && fromMenu) this else FollowingFilter.All
+    favoritesScope?.takeIf { it.fromMenu } ?: FollowingFilter.All
+
+/** お気に入りを見ている間（その中の1人に絞り込んでいるときも）の、お気に入りの絞り込み。列をお気に入りだけにする。 */
+internal val FollowingFilter.favoritesScope: FollowingFilter.Favorites?
+    get() = when (this) {
+        FollowingFilter.All -> null
+        is FollowingFilter.Favorites -> this
+        is FollowingFilter.Person -> within
+    }
 
 /** 列の状態。スレッドなどを開いて戻っても残し、アプリを起動し直すと全員から始める（U17）。 */
 internal class FeedUserBarViewModel : ViewModel() {
@@ -97,11 +111,21 @@ internal class FeedUserBarViewModel : ViewModel() {
         filter = next
     }
 
-    /** 選択中のものをもう一度押したら全員に戻す（U5）。 */
-    fun toggle(next: FollowingFilter) {
+    /** ★を押した。お気に入り全員を見ているときは全員に戻す（U5）。 */
+    fun toggleFavorites() {
         val current = filter
-        val same = current == next || (current is FollowingFilter.Favorites && next is FollowingFilter.Favorites)
-        select(if (same) FollowingFilter.All else next)
+        select(
+            if (current is FollowingFilter.Favorites) FollowingFilter.All
+            else current.favoritesScope ?: FollowingFilter.Favorites(fromMenu = false),
+        )
+    }
+
+    /** 人を押した。選択中の人なら、元（全員かお気に入り）に戻す（U5・U21）。 */
+    fun togglePerson(pubkey: String) {
+        val current = filter
+        val scope = current.favoritesScope
+        val isSelected = current is FollowingFilter.Person && current.pubkey == pubkey
+        select(if (isSelected) scope ?: FollowingFilter.All else FollowingFilter.Person(pubkey, within = scope))
     }
 
     fun onEvents(events: List<NostrEvent>) {
