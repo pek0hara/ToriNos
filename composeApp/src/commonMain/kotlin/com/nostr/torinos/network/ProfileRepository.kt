@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.nostr.torinos.util.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -318,14 +320,11 @@ private object ProfileFetchCoordinator {
     private suspend fun fetch(batch: Batch) {
         var completedSuccessfully = false
         val receivedPubkeys = linkedSetOf<String>()
-        val pendingEvents = mutableListOf<NostrEvent>()
+        val received = ProfileEventBatcher(scope, APPLY_INTERVAL_MS) { events ->
+            receivedPubkeys.addAll(ProfileCache.putEvents(events).keys)
+        }
         var session: SubscriptionSession? = null
         var progressive = false
-        fun applyPendingEvents() {
-            if (pendingEvents.isEmpty()) return
-            receivedPubkeys.addAll(ProfileCache.putEvents(pendingEvents).keys)
-            pendingEvents.clear()
-        }
         try {
             // リレー指定がなければ、まず先頭の少数リレーだけに聞く。全リレーに同じ kind:0 を聞くと
             // 同一イベントが台数分返る。取れなかった分は finishBatch で全リレーへ広げる。
@@ -367,11 +366,11 @@ private object ProfileFetchCoordinator {
                     is SubscriptionSignal.Event -> {
                         val event = signal.event
                         if (event.kind == PROFILE_KIND && event.pubkey in batch.pubkeys) {
-                            pendingEvents.add(event)
+                            received.add(event)
                         }
                     }
                     is SubscriptionSignal.FetchCompleted -> {
-                        applyPendingEvents()
+                        received.flush()
                         completedSuccessfully = signal.outcomes.isNotEmpty() &&
                             !signal.timedOut &&
                             signal.outcomes.values.all { it is RelayOutcome.Eose }
@@ -384,7 +383,7 @@ private object ProfileFetchCoordinator {
         } catch (e: Throwable) {
             appLog("[ProfileFetchCoordinator] fetch failed: ${e::class.simpleName}: ${e.message}")
         } finally {
-            applyPendingEvents()
+            withContext(NonCancellable) { received.flush() }
             runCatching { session?.close() }
             finishBatch(batch, receivedPubkeys, completedSuccessfully, progressive)
         }
@@ -430,6 +429,8 @@ private object ProfileFetchCoordinator {
     private const val PROFILE_KIND = 0
     private const val MAX_BATCH_SIZE = 100
     private const val BATCH_DELAY_MS = 200L
+    /** 届いたプロフィールを、取得の完了を待たずに反映する間隔。 */
+    private const val APPLY_INTERVAL_MS = 80L
     private const val FETCH_TIMEOUT_MS = 8_000L
     private const val PRIMARY_RELAY_COUNT = 2
     private const val PRIMARY_FETCH_TIMEOUT_MS = 3_000L
