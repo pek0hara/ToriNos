@@ -16,7 +16,7 @@ class JournalReferenceSourceTest {
         val relays = FakeRelays(selected to setOf(hexId(1), hexId(2)))
         val received = mutableListOf<String>()
 
-        relays.source().fetch(setOf(hexId(1), hexId(2)), selected) { received += it.id }
+        relays.source().fetch(setOf(hexId(1), hexId(2)), setOf(selected)) { received += it.id }
 
         assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(selected)) to setOf(hexId(1), hexId(2))), relays.requests)
         assertEquals(setOf(hexId(1), hexId(2)), received.toSet())
@@ -28,7 +28,7 @@ class JournalReferenceSourceTest {
         val relays = FakeRelays(selected to setOf(hexId(1)), other to setOf(hexId(2)))
         val received = mutableListOf<String>()
 
-        relays.source().fetch(setOf(hexId(1), hexId(2)), selected) { received += it.id }
+        relays.source().fetch(setOf(hexId(1), hexId(2)), setOf(selected)) { received += it.id }
 
         assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(selected)) to setOf(hexId(1), hexId(2))), relays.requests)
         assertEquals(setOf(hexId(1)), received.toSet())
@@ -39,10 +39,26 @@ class JournalReferenceSourceTest {
         val relays = FakeRelays(selected to setOf(hexId(1)), other to setOf(hexId(2)))
         val received = mutableListOf<String>()
 
-        relays.source().fetchElsewhere(setOf(hexId(2)), selected) { received += it.id }
+        relays.source().fetchElsewhere(setOf(hexId(2)), setOf(selected)) { received += it.id }
 
         assertEquals(listOf<Request>(RelayTarget.Explicit(setOf(other, another)) to setOf(hexId(2))), relays.requests)
         assertEquals(setOf(hexId(2)), received.toSet())
+    }
+
+    @Test
+    fun asksTheRelaysReadTogetherFirstAndTheRestElsewhere() = runTest {
+        val relays = FakeRelays(selected to setOf(hexId(1)), other to setOf(hexId(2)), another to setOf(hexId(3)))
+        val received = mutableListOf<String>()
+
+        relays.source().fetch(setOf(hexId(1), hexId(2), hexId(3)), setOf(selected, other)) { received += it.id }
+        assertEquals(setOf(hexId(1), hexId(2)), received.toSet())
+        relays.source().fetchElsewhere(setOf(hexId(3)), setOf(selected, other)) { received += it.id }
+
+        assertEquals(
+            listOf<RelayTarget>(RelayTarget.Explicit(setOf(selected, other)), RelayTarget.Explicit(setOf(another))),
+            relays.requests.map { it.first },
+        )
+        assertEquals(setOf(hexId(1), hexId(2), hexId(3)), received.toSet())
     }
 
     @Test
@@ -50,7 +66,7 @@ class JournalReferenceSourceTest {
         // 選んだリレーがなければ fetch がもう全リレーに聞いている。
         val relays = FakeRelays(other to setOf(hexId(1)))
 
-        relays.source().fetchElsewhere(setOf(hexId(1)), relayUrl = null) {}
+        relays.source().fetchElsewhere(setOf(hexId(1)), relayUrls = null) {}
 
         assertTrue(relays.requests.isEmpty())
     }
@@ -59,7 +75,7 @@ class JournalReferenceSourceTest {
     fun withoutASelectedRelayAsksEveryEnabledRelayOnce() = runTest {
         val relays = FakeRelays(other to setOf(hexId(1)))
 
-        relays.source().fetch(setOf(hexId(1)), relayUrl = null) {}
+        relays.source().fetch(setOf(hexId(1)), relayUrls = null) {}
 
         assertEquals(listOf<Request>(RelayTarget.AllEnabled to setOf(hexId(1))), relays.requests)
     }
@@ -68,7 +84,7 @@ class JournalReferenceSourceTest {
     fun doesNotFallBackWhenTheSelectedRelayIsTheOnlyOne() = runTest {
         val relays = FakeRelays(enabled = listOf(selected))
 
-        relays.source().fetchElsewhere(setOf(hexId(1)), selected) {}
+        relays.source().fetchElsewhere(setOf(hexId(1)), setOf(selected)) {}
 
         assertTrue(relays.requests.isEmpty())
     }
@@ -78,7 +94,7 @@ class JournalReferenceSourceTest {
         val ids = (1..250).mapTo(mutableSetOf(), ::hexId)
         val relays = FakeRelays(selected to ids)
 
-        relays.source(chunkSize = 100).fetch(ids, selected) {}
+        relays.source(chunkSize = 100).fetch(ids, setOf(selected)) {}
 
         assertEquals(listOf(100, 100, 50), relays.requests.map { it.second.size })
         assertTrue(relays.requests.all { it.first == RelayTarget.Explicit(setOf(selected)) })

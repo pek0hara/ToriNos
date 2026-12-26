@@ -638,7 +638,7 @@ class JournalControllerTest {
 
         // 選択日の分は先に取り、残りの日の分は日ごとではなく月の取得を終えてから1回で取る。
         assertEquals(listOf(setOf(hexId(20)), setOf(hexId(21), hexId(22))), references.requests.map { it.first })
-        assertTrue(references.requests.all { it.second == "wss://memo" })
+        assertTrue(references.requests.all { it.second == setOf("wss://memo") })
         assertEquals(setOf(hexId(20), hexId(21), hexId(22)), controller.state.value.referencedEvents.keys)
     }
 
@@ -1023,6 +1023,35 @@ class JournalControllerTest {
         settle()
         assertTrue(relay.requests.drop(before).isNotEmpty())
         assertTrue(relay.requests.drop(before).all { it.target == RelayTarget.Explicit(setOf("wss://a")) })
+    }
+
+    @Test
+    fun profileJournalShowsTheMonthWithoutWaitingForReferencesOnOtherRelays() = runTest {
+        val readTogether = setOf("wss://a", "wss://b")
+        val references = FakeReferences(post(hexId(20))).apply {
+            elsewhere[hexId(21)] = post(hexId(21))
+            elsewhereGate = CompletableDeferred()
+        }
+        val controller = controller(
+            FakeRelay(reply("r1", hexId(20), pubkey = OTHER), reply("r2", hexId(21), pubkey = OTHER)),
+            references = references,
+            isDateSelected = false,
+            targetPubkey = OTHER,
+        )
+
+        controller.setReadRelays(readTogether)
+        settle()
+
+        // 返信先は一緒に読むリレーだけに聞き、なかった分は裏で探す。その間も月の一覧は出ている。
+        assertTrue(references.requests.isNotEmpty())
+        assertTrue(references.requests.all { it.second == readTogether })
+        assertEquals(listOf(setOf(hexId(21))), references.elsewhereRequests)
+        assertFalse(controller.state.value.isBackfilling)
+        assertEquals(setOf("r1", "r2"), controller.state.value.visibleEntries.map { it.event.id }.toSet())
+
+        references.elsewhereGate?.complete(Unit)
+        settle()
+        assertTrue(hexId(21) in controller.state.value.referencedEvents)
     }
 
     @Test
@@ -1578,7 +1607,7 @@ class JournalControllerTest {
     }
 
     private object NoReferences : JournalReferenceSource {
-        override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) = Unit
+        override suspend fun fetch(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) = Unit
     }
 
     /**
@@ -1587,17 +1616,17 @@ class JournalControllerTest {
      */
     private class FakeReferences(vararg known: NostrEvent) : JournalReferenceSource {
         private val byId = known.associateBy { it.id }
-        val requests = mutableListOf<Pair<Set<String>, String?>>()
+        val requests = mutableListOf<Pair<Set<String>, Set<String>?>>()
         val elsewhere = mutableMapOf<String, NostrEvent>()
         val elsewhereRequests = mutableListOf<Set<String>>()
         var elsewhereGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
-            requests += ids to relayUrl
+        override suspend fun fetch(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) {
+            requests += ids to relayUrls
             ids.mapNotNull(byId::get).forEach(onEvent)
         }
 
-        override suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
+        override suspend fun fetchElsewhere(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) {
             elsewhereRequests += ids
             elsewhereGate?.await()
             ids.mapNotNull(elsewhere::get).forEach(onEvent)

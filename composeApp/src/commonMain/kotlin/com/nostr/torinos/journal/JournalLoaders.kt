@@ -146,14 +146,14 @@ internal class NostrJournalEngagementSource(
 
 /** 行の表示に必要な参照先（返信の親・引用・アクティビティの対象）をIDで取得する。 */
 internal interface JournalReferenceSource {
-    /** [relayUrl]だけに問い合わせる（null なら有効な全リレー）。 */
-    suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit)
+    /** [relayUrls]だけに問い合わせる（null なら有効な全リレー）。 */
+    suspend fun fetch(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit)
 
     /**
-     * [relayUrl]になかったものを、ほかの有効なリレーに問い合わせる。[relayUrl]が null なら[fetch]が全リレーに聞いているので何もしない。
+     * [relayUrls]になかったものを、ほかの有効なリレーに問い合わせる。[relayUrls]が null なら[fetch]が全リレーに聞いているので何もしない。
      * 遅いリレーの答えまで待つことがあるので、一覧を出すのは待たせない（呼ぶ側で裏で動かす）。
      */
-    suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) = Unit
+    suspend fun fetchElsewhere(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) = Unit
 }
 
 /**
@@ -167,14 +167,14 @@ internal class NostrJournalReferenceSource(
     private val enabledRelayUrls: () -> List<String> = RelayStore::enabledRelayUrlsSnapshot,
     private val chunkSize: Int = REFERENCE_CHUNK_SIZE,
 ) : JournalReferenceSource {
-    override suspend fun fetch(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
+    override suspend fun fetch(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) {
         if (ids.isEmpty()) return
-        fetchChunked(ids, journalRelayTarget(relayUrl), onEvent)
+        fetchChunked(ids, relayUrls?.let { RelayTarget.Explicit(it) } ?: RelayTarget.AllEnabled, onEvent)
     }
 
-    override suspend fun fetchElsewhere(ids: Set<String>, relayUrl: String?, onEvent: (NostrEvent) -> Unit) {
-        if (ids.isEmpty() || relayUrl == null) return
-        val others = enabledRelayUrls().filterTo(linkedSetOf()) { it != relayUrl }
+    override suspend fun fetchElsewhere(ids: Set<String>, relayUrls: Set<String>?, onEvent: (NostrEvent) -> Unit) {
+        if (ids.isEmpty() || relayUrls == null) return
+        val others = enabledRelayUrls().filterTo(linkedSetOf()) { it !in relayUrls }
         if (others.isEmpty()) return
         fetchChunked(ids, RelayTarget.Explicit(others), onEvent)
     }

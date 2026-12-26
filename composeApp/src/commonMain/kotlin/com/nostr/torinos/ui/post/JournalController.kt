@@ -149,7 +149,7 @@ internal class JournalController(
     /**
      * プロフィールのジャーナルで一緒に読むリレー（docs/relay-selection-outbox-design.md 5.2）。
      * null なら [relayUrl] のとおり（null なら有効な全リレーからメンバーごとに振り分ける）。
-     * 件数・参照先は有効な全リレーから取る（[relayUrl] が null のときと同じ）。
+     * 参照先はまずこの組に聞き、なかった分だけ裏でほかの有効なリレーに聞く。件数は有効な全リレーから取る。
      */
     private var readRelays: Set<String>? = null
     private var hasConfiguredRelayUrl = false
@@ -1182,7 +1182,7 @@ internal class JournalController(
         val fetched = mutableListOf<NostrEvent>()
         if (missing.isNotEmpty()) {
             try {
-                referenceSource.fetch(missing, relayUrl) { event -> fetched += event }
+                referenceSource.fetch(missing, referenceRelays()) { event -> fetched += event }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -1235,11 +1235,11 @@ internal class JournalController(
         val asking = ids - referencesFetchingElsewhere
         if (asking.isEmpty()) return
         referencesFetchingElsewhere += asking
-        val relay = relayUrl
+        val relays = referenceRelays()
         launcher.launch {
             val found = mutableListOf<NostrEvent>()
             try {
-                referenceSource.fetchElsewhere(asking, relay) { event ->
+                referenceSource.fetchElsewhere(asking, relays) { event ->
                     found += event
                     update { it.copy(referencedEvents = it.referencedEvents + (event.id to event)) }
                 }
@@ -1255,6 +1255,9 @@ internal class JournalController(
             if (found.isNotEmpty()) watchProfiles(found.withMentionedPubkeys())
         }
     }
+
+    /** 参照先を先に聞くリレー（投稿を読んでいるリレー）。null なら有効な全リレー。 */
+    private fun referenceRelays(): Set<String>? = readRelays ?: relayUrl?.let(::setOf)
 
     /** 監視中の人のプロフィールがそろうのを[REVEAL_PROFILE_WAIT_MS]まで待つ。取得はその後も続く。 */
     private suspend fun awaitWatchedProfiles() {
