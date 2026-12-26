@@ -20,10 +20,10 @@ internal fun Modifier.sideDrawerWidth(): Modifier = layout { measurable, constra
 }
 
 /** 狭い画面では本文を少し残して、押せば閉じられることを示す。 */
-private const val SideDrawerWidthFraction = 0.92f
+private const val SideDrawerWidthFraction = 0.96f
 
 /**
- * 縦長・横長で共通の上限。スマートフォンの縦画面の幅（〜430dp）では割合のほうが効き、
+ * 縦長・横長で共通の上限。縦画面の幅が約416dpまでのスマートフォンでは割合のほうが効き、
  * それより広い画面では本文を覆いすぎないよう、Material 3 のモーダルサイドシートの最大幅にそろえる。
  */
 private val SideDrawerMaxWidth = 400.dp
