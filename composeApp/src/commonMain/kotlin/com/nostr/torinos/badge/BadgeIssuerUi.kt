@@ -20,6 +20,7 @@ import com.nostr.torinos.ui.profile.AvatarCircle
 import com.nostr.torinos.network.ImageUploader
 import com.nostr.torinos.network.Nip05Repository
 import com.nostr.torinos.network.ProfileFetchPolicy
+import com.nostr.torinos.network.NAME_LOOKUP_PROFILE_MAX_AGE_MS
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.ui.components.formatTimestamp
 import com.nostr.torinos.ui.components.rememberOptimizedImagePickerLauncher
@@ -279,7 +280,7 @@ private fun BadgeAwardEditor(session: AccountSession, badge: IssuedBadge, onDone
     val profilesFlow = remember(follows) { ProfileRepository.observe(follows) }
     val profiles by profilesFlow.collectAsState(initial = remember(follows) { ProfileRepository.getCached(follows) })
     // Names are needed for search; profiles already cached are not fetched again.
-    LaunchedEffect(follows) { if (follows.isNotEmpty()) ProfileRepository.ensureProfiles(follows, ProfileFetchPolicy.CacheFirst(300_000)) }
+    LaunchedEffect(follows) { if (follows.isNotEmpty()) ProfileRepository.ensureProfiles(follows, ProfileFetchPolicy.CacheFirst(NAME_LOOKUP_PROFILE_MAX_AGE_MS)) }
     fun rejection(pubkey: String): String? = when {
         pubkey in recipients -> "すでに追加しています"
         pubkey in awarded -> "この人にはすでに授与しています"

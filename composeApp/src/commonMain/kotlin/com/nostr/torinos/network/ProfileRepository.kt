@@ -40,6 +40,12 @@ sealed interface ProfileFetchPolicy {
     data object ForceRefresh : ProfileFetchPolicy
 }
 
+/**
+ * 名前での絞り込みのために、フォロー中の全員をまとめて求めるときの期限。
+ * 期限切れは全リレーへ聞き直すので、表示用の15分にすると、開くたびに全員分を台数分受け取ることになる。
+ */
+internal const val NAME_LOOKUP_PROFILE_MAX_AGE_MS = 24 * 60 * 60 * 1_000L
+
 /** 画面からプロフィールキャッシュとkind:0取得を利用するための統一窓口。 */
 object ProfileRepository {
     fun observe(pubkey: String): Flow<NostrProfile?> = ProfileCache.observe(pubkey)

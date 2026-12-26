@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import com.nostr.torinos.ui.components.dismissKeyboardOnListTouch
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.network.ProfileFetchPolicy
+import com.nostr.torinos.network.NAME_LOOKUP_PROFILE_MAX_AGE_MS
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.ui.components.ActionDropdownMenu
 import com.nostr.torinos.ui.components.ActionDropdownMenuDivider
@@ -458,7 +459,7 @@ internal fun FavoriteUsersSheet(
     val profiles = rememberCachedProfiles(users)
     LaunchedEffect(followed) {
         if (followed.isNotEmpty()) {
-            ProfileRepository.ensureProfiles(followed, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS))
+            ProfileRepository.ensureProfiles(followed, ProfileFetchPolicy.CacheFirst(NAME_LOOKUP_PROFILE_MAX_AGE_MS))
         }
     }
     val rank = rememberOwnInteractionRank()
