@@ -51,7 +51,6 @@ class UserProfileViewModel(
     private val _state = MutableStateFlow(UserProfileState())
     val state: StateFlow<UserProfileState> = _state.asStateFlow()
 
-    private val shortKey = pubkey.take(16)
 
     private val collectorJobs = mutableListOf<Job>()
     private var linkedProfileObserverJob: Job? = null
@@ -60,10 +59,8 @@ class UserProfileViewModel(
     private val linkedProfilePubkeys = linkedSetOf<String>()
     private val followerCountStore = FollowerCountStore.shared
     private val followerCountLoader = FollowerCountLoader(
-        pubkey = pubkey,
-        subId = "ur-$shortKey",
         launch = { block -> launch(block = block) },
-        relayUrl = deferredRelayUrl,
+        newCollection = { FollowerCollection.shared.renew(pubkey) },
         store = followerCountStore,
     )
 

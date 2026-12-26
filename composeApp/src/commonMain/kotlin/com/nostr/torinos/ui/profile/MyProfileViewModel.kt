@@ -47,7 +47,6 @@ class MyProfileViewModel(
     private val _state = MutableStateFlow(MyProfileState())
     val state: StateFlow<MyProfileState> = _state.asStateFlow()
 
-    private val subIdKey = ownPubkey.take(16)
 
     private val collectorJobs = mutableListOf<Job>()
     private var linkedProfileObserverJob: Job? = null
@@ -62,9 +61,8 @@ class MyProfileViewModel(
 
     private val followerCountStore = FollowerCountStore.shared
     private val followerCountLoader = FollowerCountLoader(
-        pubkey = ownPubkey,
-        subId = "mp-followers-$subIdKey",
         launch = { block -> launch(block = block) },
+        newCollection = { FollowerCollection.shared.renew(ownPubkey) },
         store = followerCountStore,
     )
 

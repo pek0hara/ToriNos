@@ -43,6 +43,8 @@ data class FollowListState(
     /** まだ取っていないフォロワーがいる可能性がある。「さらに読み込む」を出す。 */
     val canLoadMore: Boolean = false,
     val isLoadingMore: Boolean = false,
+    /** 続きは、まだ聞いていないリレーにしかない（新しい人がいるとは限らない）。 */
+    val hasUncheckedRelaysOnly: Boolean = false,
 )
 
 /**
@@ -54,7 +56,6 @@ class FollowListViewModel(
     private val ownPubkey: String,
     private val accountPubkey: String? = null,
 ) : SafeViewModel() {
-    private val followerCountStore = FollowerCountStore.shared
     private val interactionStore = InteractionStatsStore.shared
     private var interactionSummary: InteractionSummary? = null
     /** フォロワーごとの、相手の kind 3 の時刻（フォローした日時の代わり）。 */
@@ -65,7 +66,7 @@ class FollowListViewModel(
     private val _state = MutableStateFlow(FollowListState())
     val state: StateFlow<FollowListState> = _state.asStateFlow()
 
-    private val followerPager = FollowerPager(ownPubkey)
+    private val followers by lazy { FollowerCollection.shared.recent(ownPubkey) }
     private val followingListSubId = "fl-kind3-${ownPubkey.take(16)}"
     private val collectorJobs = mutableListOf<Job>()
     private val queuedProfilePubkeys = linkedSetOf<String>()
@@ -183,38 +184,34 @@ class FollowListViewModel(
     }
 
     private suspend fun loadFollowers() {
-        loadFollowerPage()
+        collectorJobs += launch {
+            followers.state.collect(::applyFollowers)
+        }
+        followers.loadFirst()
+        // 取得が始まる前の状態と区別するため、終わってから「いません」を出せるようにする。
+        _state.update { it.copy(isLoading = false) }
     }
 
     /** フォロワーの続きを取る。1件が大きいので、押されたときだけ取る。 */
     fun loadMoreFollowers() {
-        if (_state.value.isLoadingMore || !_state.value.canLoadMore) return
-        _state.update { it.copy(isLoadingMore = true) }
-        launch { loadFollowerPage() }
+        if (!_state.value.canLoadMore || _state.value.isLoadingMore) return
+        launch { followers.loadMore() }
     }
 
-    private suspend fun loadFollowerPage() {
-        try {
-            followerPager.loadNext(onFirstEnd = { _state.update { it.copy(isLoading = false) } }) { event ->
-                val pubkey = event.pubkey
-                if (event.createdAt > (followedAt[pubkey] ?: Long.MIN_VALUE)) followedAt[pubkey] = event.createdAt
-                if (knownPubkeys.add(pubkey)) {
-                    profileMap[pubkey] = ProfileRepository.getCached(pubkey)
-                    schedulePublishEntries()
-                    queueProfileRequests(listOf(pubkey))
-                }
-            }
-            // 画面を閉じて中断したときはここに来ない。数えた結果をプロフィールのフォロワー数にも使う。
-            if (shouldRecordFollowerCount(cancelled = false, count = knownPubkeys.size)) {
-                followerCountStore.record(
-                    pubkey = ownPubkey,
-                    count = knownPubkeys.size,
-                    limited = followerPager.hasMore,
-                    followers = knownPubkeys.toSet(),
-                )
-            }
-        } finally {
-            _state.update { it.copy(isLoading = false, isLoadingMore = false, canLoadMore = followerPager.hasMore) }
+    private fun applyFollowers(current: FollowerCollectionState) {
+        followedAt.putAll(current.followers)
+        val added = current.followers.keys.filter(knownPubkeys::add)
+        if (added.isNotEmpty()) {
+            profileMap.putAll(ProfileRepository.getCached(added))
+            queueProfileRequests(added)
+        }
+        if (current.followers.isNotEmpty()) schedulePublishEntries()
+        _state.update {
+            it.copy(
+                canLoadMore = current.hasMore && current.isLoaded,
+                isLoadingMore = current.isLoading && current.isLoaded,
+                hasUncheckedRelaysOnly = !current.isTruncated,
+            )
         }
     }
 
@@ -342,11 +339,3 @@ internal fun hasCompletedAllFollowRelays(
 
 internal fun hasCompletedAnyFollowRelay(completedRelayUrls: Set<String>): Boolean =
     completedRelayUrls.isNotEmpty()
-
-internal suspend fun awaitFollowerRelayCompletion(
-    completion: CompletableDeferred<Unit>,
-    timeoutMillis: Long,
-): Boolean = withTimeoutOrNull(timeoutMillis) {
-    completion.await()
-    true
-} == true

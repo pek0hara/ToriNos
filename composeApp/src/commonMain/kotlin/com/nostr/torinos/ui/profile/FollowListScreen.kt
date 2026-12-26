@@ -188,7 +188,9 @@ fun FollowListScreen(
                         item(key = "load-more", contentType = "load-more") {
                             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                                 if (state.isLoadingMore) CircularProgressIndicator()
-                                else FilledTonalButton(onClick = viewModel::loadMoreFollowers) { Text("さらに読み込む") }
+                                else FilledTonalButton(onClick = viewModel::loadMoreFollowers) {
+                                    Text(if (state.hasUncheckedRelaysOnly) "ほかのリレーも確認する" else "さらに読み込む")
+                                }
                             }
                         }
                     }
