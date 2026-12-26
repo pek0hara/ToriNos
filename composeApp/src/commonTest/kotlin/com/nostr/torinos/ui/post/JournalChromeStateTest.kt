@@ -17,6 +17,7 @@ class JournalChromeStateTest {
     fun openedStateKeepsFilterAndFooterVisibleWithCollapsedCalendar() {
         val chrome = newState()
         assertTrue(chrome.calendarCollapsed)
+        assertTrue(chrome.isCalendarVisible)
         assertFalse(chrome.footerHidden)
         assertTrue(chrome.isKindFilterVisible)
         assertFalse(chrome.isMemberBarVisible)
@@ -28,11 +29,13 @@ class JournalChromeStateTest {
         chrome.toggleMemberBar()
         chrome.collapseByScroll(true)
         assertTrue(chrome.footerHidden)
+        assertFalse(chrome.isCalendarVisible)
         assertFalse(chrome.isKindFilterVisible)
         assertFalse(chrome.isMemberBarVisible)
 
         chrome.collapseByScroll(false)
         assertFalse(chrome.calendarCollapsed)
+        assertTrue(chrome.isCalendarVisible)
         assertTrue(chrome.isKindFilterVisible)
         assertTrue(chrome.isMemberBarVisible)
     }
@@ -60,11 +63,12 @@ class JournalChromeStateTest {
 
     @Test
     fun showingHiddenChromeKeepsTheCalendarCollapsed() {
-        // プロフィールでヘッダーを広げたとき: チップは出すが、カレンダーは週のまま。
+        // プロフィールでヘッダーを広げたとき: チップと週の行を出すが、月全体には広げない。
         val chrome = newState()
         chrome.collapseByScroll(true)
         chrome.showHiddenByScroll()
         assertTrue(chrome.calendarCollapsed)
+        assertTrue(chrome.isCalendarVisible)
         assertFalse(chrome.footerHidden)
         assertTrue(chrome.isKindFilterVisible)
     }

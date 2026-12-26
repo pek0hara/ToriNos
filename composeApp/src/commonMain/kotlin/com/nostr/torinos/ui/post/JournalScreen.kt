@@ -264,7 +264,7 @@ internal fun JournalBody(
     /**
      * 上へ戻したとき・先頭で引っ張ったときに、スクロールで畳んだカレンダー・チップを広げるか（ジャーナルのタブ）。
      * false なら、下へ読み進めたときに畳むだけで、スクロールでは戻さない（プロフィール）。
-     * そのときチップは[collapseCalendarRequest]が false に戻ったとき（ヘッダーを広げたとき）に出し直す。
+     * そのときチップとカレンダーの週の行は[collapseCalendarRequest]が false に戻ったとき（ヘッダーを広げたとき）に出し直す。
      */
     expandOnScroll: Boolean = true,
     /** プロフィール用。その人のリレーリスト。null なら自分のリレー設定で選んでいるリレーを読む。 */
@@ -596,14 +596,23 @@ internal fun JournalBody(
                     onPreviousMonth = previousMonth,
                     onNextMonth = nextMonth,
                     onToggleCalendar = viewModel::toggleDateSelection,
+                    isCalendarHidden = !chrome.isCalendarVisible,
+                    onShowCalendar = { chrome.collapseByScroll(false) },
                 )
                 // 日を選んでいないときもカレンダーは出したままにし、押した日の一覧へ切り替えられるようにする。
-                JournalCalendarGrid(
-                    state = state,
-                    collapsed = chrome.calendarCollapsed,
-                    onSelectDate = viewModel::toggleDate,
-                    onExpand = { chrome.calendarCollapsed = false },
-                )
+                // 読み進めている間だけは週の行も隠し、年月の見出しだけにする。
+                AnimatedVisibility(
+                    visible = chrome.isCalendarVisible,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                ) {
+                    JournalCalendarGrid(
+                        state = state,
+                        collapsed = chrome.calendarCollapsed,
+                        onSelectDate = viewModel::toggleDate,
+                        onExpand = { chrome.calendarCollapsed = false },
+                    )
+                }
             }
         }
         AnimatedVisibility(

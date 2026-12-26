@@ -30,6 +30,9 @@ internal class JournalChromeState(
 
     val footerHidden: Boolean get() = calendarCollapsed && collapsedByScroll
 
+    /** スクロールで隠している間は、週の行も出さず年月の見出しだけにする。開いた直後は週の行を出しておく。 */
+    val isCalendarVisible: Boolean get() = !footerHidden
+
     // フィルターはスクロールで畳んだときだけカレンダー・フッターと一緒に隠す。開いた直後の畳んだ状態では出しておく。
     val isKindFilterVisible: Boolean get() = showKindFilter && !footerHidden
     val isMemberBarVisible: Boolean get() = showMemberBar && !footerHidden
@@ -40,7 +43,7 @@ internal class JournalChromeState(
         collapsedByScroll = collapsed
     }
 
-    /** スクロールで隠したチップ・フッターだけを出し直す。カレンダーは畳んだまま（プロフィールのヘッダーを広げたとき）。 */
+    /** スクロールで隠したチップ・フッター・カレンダーの週の行を出し直す。月全体には広げない（プロフィールのヘッダーを広げたとき）。 */
     fun showHiddenByScroll() {
         collapsedByScroll = false
     }

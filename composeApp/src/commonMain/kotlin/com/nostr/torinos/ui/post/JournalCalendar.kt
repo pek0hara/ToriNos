@@ -53,6 +53,9 @@ internal fun JournalCalendarHeader(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onToggleCalendar: () -> Unit,
+    /** カレンダーがスクロールで隠れているか。その間は見出しを押すと[onShowCalendar]で出す。 */
+    isCalendarHidden: Boolean = false,
+    onShowCalendar: () -> Unit = {},
 ) {
     // 見出しの縦幅を詰めるため、この行だけボタンを48dp四方へ広げない。矢印は横幅を残して押しやすくする。
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
@@ -72,12 +75,27 @@ internal fun JournalCalendarHeader(
                     contentDescription = "前月",
                 )
             }
-            Text(
-                text = "${state.selectedMonth.year}年${state.selectedMonth.month.ordinal + 1}月",
-                modifier = Modifier.clickable(onClick = onToggleCalendar),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.clickable(
+                    onClickLabel = if (isCalendarHidden) "カレンダーを広げる" else null,
+                    onClick = if (isCalendarHidden) onShowCalendar else onToggleCalendar,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${state.selectedMonth.year}年${state.selectedMonth.month.ordinal + 1}月",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (isCalendarHidden) {
+                    Icon(
+                        Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             IconButton(
                 onClick = onNextMonth,
                 enabled = state.canGoNextMonth,
