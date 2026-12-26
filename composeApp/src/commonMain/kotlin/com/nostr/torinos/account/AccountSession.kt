@@ -3,6 +3,7 @@ package com.nostr.torinos.account
 import com.nostr.torinos.crypto.KeyStorage
 import com.nostr.torinos.crypto.StoredAccount
 import com.nostr.torinos.crypto.hexToNsec
+import com.nostr.torinos.util.appLog
 import com.nostr.torinos.util.logException
 import com.nostr.torinos.util.signerTraceLog
 import com.nostr.torinos.network.FollowRepository
@@ -29,8 +30,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.nostr.torinos.util.SynchronousLock
 import com.nostr.torinos.util.withLock
@@ -423,16 +425,32 @@ internal object KeyStorageAccountStorage : AccountStorage {
     }
 }
 
+/** セッションの開始前に、リレー設定が購読へ反映されるのを待つ上限。 */
+private const val RELAY_ROUTING_TIMEOUT_MS = 10_000L
+
+/** 起動時の復元に失敗したとき、もう一度試すまでの時間。 */
+private val RESTORE_RETRY_DELAYS_MS = listOf(300L, 1_000L, 2_000L)
+
+/** [block] を [timeoutMillis] まで待つ。間に合わなくても失敗にせず、記録して先へ進む。 */
+internal suspend fun continueAfterTimeout(timeoutMillis: Long, what: String, block: suspend () -> Unit) {
+    val finished = withTimeoutOrNull(timeoutMillis) {
+        block()
+        true
+    }
+    if (finished == null) appLog("[AccountSessionManager] $what was not ready in ${timeoutMillis}ms; continuing")
+}
+
 class AccountSessionManager internal constructor(
     private val storage: AccountStorage,
     private val signerFactory: (AccountCredentials, AccountSessionLease) -> AccountSigner = ::createAccountSigner,
     private val prepareAccount: suspend (AccountSession?) -> Unit = { session ->
         RelayStore.activateAccount(session?.pubkey)
-        withTimeout(10_000L) {
+        continueAfterTimeout(RELAY_ROUTING_TIMEOUT_MS, "relay routing") {
             NostrRepository.awaitRelayRouting(RelayStore.enabledRelayUrlsSnapshot().toSet())
         }
         session?.prepareLocalState()
     },
+    private val restoreRetryDelaysMs: List<Long> = RESTORE_RETRY_DELAYS_MS,
 ) {
     // AccountSessionHost の破棄で呼び出し元 ViewModel がキャンセルされても、
     // Switching に入った遷移は必ず終端状態まで完了させる。
@@ -442,6 +460,10 @@ class AccountSessionManager internal constructor(
     val state: StateFlow<AccountSessionState> = _state.asStateFlow()
     private val _transitionError = MutableStateFlow<String?>(null)
     val transitionError: StateFlow<String?> = _transitionError.asStateFlow()
+    private val _restoreFailed = MutableStateFlow(false)
+
+    /** 起動時の復元に失敗して、保存済みのアカウントがあるかもしれないのに匿名でいる。[retryRestore] でやり直せる。 */
+    val restoreFailed: StateFlow<Boolean> = _restoreFailed.asStateFlow()
     private val _removedAccounts = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     /** ログアウト・削除が済んだアカウントの pubkey。プッシュ通知の登録を解除するのに使う。 */
@@ -463,15 +485,48 @@ class AccountSessionManager internal constructor(
             AccountSessionState.Loading -> "loading"
         }
 
-    suspend fun initialize(): Result<AccountSessionState> = transitionMutex.withLock {
-        if (_state.value !is AccountSessionState.Loading) return@withLock Result.success(_state.value)
-        runCatching {
-            val next = activeOrAnonymous(storage.loadActiveCredentials())
-            _state.value = next
-            next
-        }.onFailure {
-            _state.value = fallbackAnonymousSession()
-            _transitionError.value = "アカウントを復元できませんでした"
+    /**
+     * 起動時に、保存済みのアカウントを復元する。
+     * 呼び出し元の画面が作り直されてキャンセルされても続ける（キャンセルを復元の失敗と取り違えない）。
+     */
+    suspend fun initialize(): Result<AccountSessionState> = transitionScope.async {
+        transitionMutex.withLock {
+            if (_state.value !is AccountSessionState.Loading) return@withLock Result.success(_state.value)
+            restoreStoredAccount()
+        }
+    }.await()
+
+    /** 起動時の復元に失敗したあと、もう一度試す。ほかの方法でログイン済みなら何もしない。 */
+    suspend fun retryRestore(): Result<AccountSessionState> = transitionScope.async {
+        transitionMutex.withLock {
+            _transitionError.value = null
+            if (!_restoreFailed.value || _state.value !is AccountSessionState.Anonymous) {
+                return@withLock Result.success(_state.value)
+            }
+            _state.value = AccountSessionState.Loading
+            restoreStoredAccount()
+        }
+    }.await()
+
+    /** 起動直後の一時的な失敗で匿名に確定しないよう、間を置いて試し直す。[transitionMutex] を取って呼ぶ。 */
+    private suspend fun restoreStoredAccount(): Result<AccountSessionState> {
+        var attempt = 0
+        while (true) {
+            val result = runCatching { activeOrAnonymous(storage.loadActiveCredentials()) }
+            result.onSuccess {
+                _restoreFailed.value = false
+                _state.value = it
+                return result
+            }
+            logException("AccountSessionManager", result.exceptionOrNull()!!, "Failed to restore account (attempt ${attempt + 1})")
+            val retryDelay = restoreRetryDelaysMs.getOrNull(attempt++)
+            if (retryDelay == null) {
+                _restoreFailed.value = true
+                _state.value = fallbackAnonymousSession()
+                _transitionError.value = "アカウントを復元できませんでした"
+                return result
+            }
+            delay(retryDelay)
         }
     }
 
@@ -504,7 +559,10 @@ class AccountSessionManager internal constructor(
             check(credentials.pubkey == pubkey) {
                 "切り替え先と読み込んだアカウントが一致しません"
             }
-            newActiveSession(credentials).also { _state.value = AccountSessionState.Active(it) }
+            newActiveSession(credentials).also {
+                _restoreFailed.value = false
+                _state.value = AccountSessionState.Active(it)
+            }
         }
         if (result.isFailure) {
             _state.value = restorePreviousSession(current)
@@ -544,7 +602,10 @@ class AccountSessionManager internal constructor(
                         "保存したアカウントと読み込んだアカウントが一致しません"
                     }
                 }
-                newActiveSession(credentials).also { _state.value = AccountSessionState.Active(it) }
+                newActiveSession(credentials).also {
+                    _restoreFailed.value = false
+                    _state.value = AccountSessionState.Active(it)
+                }
             }
             if (result.isFailure) {
                 _state.value = restorePreviousSession(previousSession)
@@ -656,7 +717,10 @@ class AccountSessionManager internal constructor(
                 }.getOrDefault(false)
                 if (!stillLoggedIn) PlatformSigners.forgetUnlockedKey(currentSession.pubkey)
             }
-            activeOrAnonymous(stored.getOrThrow()).also { _state.value = it }
+            activeOrAnonymous(stored.getOrThrow()).also {
+                _restoreFailed.value = false
+                _state.value = it
+            }
         }.onFailure {
             logException("AccountSessionManager", it, "Failed to follow account changed in another tab")
             _state.value = fallbackAnonymousSession()
@@ -730,7 +794,8 @@ class AccountSessionManager internal constructor(
 
     private suspend fun restorePreviousSession(previous: AccountSession?): AccountSessionState {
         if (previous == null) {
-            runCatching { storage.logout() }
+            // 復元に失敗して匿名でいる間は、保存済みのアカウントをログアウトさせない（次の起動ややり直しで戻れるように）。
+            if (!_restoreFailed.value) runCatching { storage.logout() }
             return fallbackAnonymousSession()
         }
         return runCatching {

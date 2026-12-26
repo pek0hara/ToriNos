@@ -264,6 +264,7 @@ class AccountSessionManagerTest {
             storage = FakeAccountStorage(activePubkey = PUBKEY_A),
             signerFactory = { credentials, lease -> FakeSigner(credentials.pubkey, lease) },
             prepareAccount = { error("preparation failed") },
+            restoreRetryDelaysMs = emptyList(),
         )
         assertTrue(manager.initialize().isFailure)
         assertTrue(manager.state.value is AccountSessionState.Anonymous)
@@ -430,11 +431,81 @@ class AccountSessionManagerTest {
         assertEquals(writesBefore, storage.writeCount)
     }
 
+    @Test
+    fun initializeRetriesAfterATemporaryFailure() = runBlocking {
+        val storage = FakeAccountStorage(activePubkey = PUBKEY_A, temporaryLoadFailures = 2)
+        val manager = newManager(storage, restoreRetryDelaysMs = listOf(1, 1))
+
+        assertTrue(manager.initialize().getOrThrow() is AccountSessionState.Active)
+        assertEquals(PUBKEY_A, manager.currentPubkey)
+        assertEquals(null, manager.transitionError.value)
+        assertEquals(false, manager.restoreFailed.value)
+    }
+
+    @Test
+    fun accountCanBeRestoredAgainAfterRetriesRunOut() = runBlocking {
+        val storage = FakeAccountStorage(activePubkey = PUBKEY_A, temporaryLoadFailures = 2)
+        val manager = newManager(storage, restoreRetryDelaysMs = listOf(1))
+
+        assertTrue(manager.initialize().isFailure)
+        assertTrue(manager.state.value is AccountSessionState.Anonymous)
+        assertTrue(manager.restoreFailed.value)
+        assertTrue(manager.transitionError.value != null)
+
+        assertTrue(manager.retryRestore().getOrThrow() is AccountSessionState.Active)
+        assertEquals(PUBKEY_A, manager.currentPubkey)
+        assertEquals(false, manager.restoreFailed.value)
+        assertEquals(null, manager.transitionError.value)
+        assertEquals(0, storage.writeCount)
+    }
+
+    @Test
+    fun failedLoginAfterFailedRestoreDoesNotLogOutTheStoredAccount() = runBlocking {
+        val storage = FakeAccountStorage(activePubkey = PUBKEY_A, temporaryLoadFailures = 2)
+        val manager = newManager(storage, restoreRetryDelaysMs = emptyList())
+        manager.initialize()
+
+        assertTrue(manager.activateCurrentAccount(PUBKEY_A).isFailure)
+        assertTrue(storage.accountsForTest.none { it.isLoggedOut })
+        assertTrue(manager.retryRestore().getOrThrow() is AccountSessionState.Active)
+    }
+
+    @Test
+    fun cancellingTheCallerDoesNotTurnTheRestoreIntoAnAnonymousSession() = runBlocking {
+        // 起動中に画面が作り直されると、initialize を呼んだ側だけがキャンセルされる。
+        val started = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val manager = AccountSessionManager(
+            storage = FakeAccountStorage(activePubkey = PUBKEY_A),
+            signerFactory = { credentials, lease -> FakeSigner(credentials.pubkey, lease) },
+            prepareAccount = {
+                started.complete(Unit)
+                proceed.await()
+            },
+        )
+        val caller = launch { manager.initialize() }
+        started.await()
+        caller.cancelAndJoin()
+        proceed.complete(Unit)
+
+        val restored = withTimeout(5_000) { manager.state.first { it !is AccountSessionState.Loading } }
+        assertTrue(restored is AccountSessionState.Active)
+        assertEquals(null, manager.transitionError.value)
+    }
+
+    @Test
+    fun slowPreparationContinuesInsteadOfFailing() = runBlocking {
+        continueAfterTimeout(10, "test") { awaitCancellation() }
+        assertFailsWith<IllegalStateException> { continueAfterTimeout(1_000, "test") { error("real failure") } }
+        Unit
+    }
+
     private class FakeAccountStorage(
         activePubkey: String? = null,
         private val failSwitch: Boolean = false,
         private val failLoadForPubkey: String? = null,
         initiallyLoggedOut: Set<String> = emptySet(),
+        private var temporaryLoadFailures: Int = 0,
     ) : AccountStorage {
         private val accounts = linkedMapOf(
             PUBKEY_A to PRIVATE_KEY_A,
@@ -462,6 +533,10 @@ class AccountSessionManagerTest {
         }
 
         override suspend fun loadActiveCredentials(): AccountCredentials? {
+            if (temporaryLoadFailures > 0) {
+                temporaryLoadFailures--
+                error("temporarily unavailable")
+            }
             val pubkey = activePubkey ?: return null
             if (pubkey in loggedOutPubkeys) return null
             if (pubkey == failLoadForPubkey) error("load failed")
@@ -500,11 +575,15 @@ class AccountSessionManagerTest {
         }
     }
 
-    private fun newManager(storage: AccountStorage): AccountSessionManager =
+    private fun newManager(
+        storage: AccountStorage,
+        restoreRetryDelaysMs: List<Long> = emptyList(),
+    ): AccountSessionManager =
         AccountSessionManager(
             storage = storage,
             signerFactory = { credentials, lease -> FakeSigner(credentials.pubkey, lease) },
             prepareAccount = {},
+            restoreRetryDelaysMs = restoreRetryDelaysMs,
         )
 
     private class FakeSigner(

@@ -34,23 +34,20 @@ static NSMutableDictionary * _Nonnull KeychainBaseQuery(NSString * _Nonnull serv
     return query;
 }
 
-static NSData * _Nullable KeychainCopyData(id _Nonnull query) {
+/** 読めなかった理由を呼び出し側で見分けられるよう、結果コードを status に返す（項目が無い / 今は読めない）。 */
+static NSData * _Nullable KeychainReadData(NSString * _Nonnull service,
+                                           NSString * _Nonnull account,
+                                           BOOL synchronizable,
+                                           OSStatus * _Nonnull status) {
+    NSMutableDictionary *query = KeychainBaseQuery(service, account, YES, synchronizable);
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    query[(__bridge id)kSecReturnData] = @YES;
     CFTypeRef result = NULL;
-    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    if (status != errSecSuccess || result == NULL) {
+    *status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    if (*status != errSecSuccess || result == NULL) {
         return nil;
     }
     return (__bridge_transfer NSData *)result;
-}
-
-static NSData * _Nullable KeychainLoadData(NSString * _Nonnull service,
-                                           NSString * _Nonnull account,
-                                           BOOL includeSynchronizable,
-                                           BOOL synchronizable) {
-    NSMutableDictionary *query = KeychainBaseQuery(service, account, includeSynchronizable, synchronizable);
-    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
-    query[(__bridge id)kSecReturnData] = @YES;
-    return KeychainCopyData(query);
 }
 
 static OSStatus KeychainItemDelete(id _Nonnull attrs) {
@@ -69,26 +66,30 @@ static OSStatus KeychainDeleteData(NSString * _Nonnull service,
     return SecItemDelete((__bridge CFDictionaryRef)query);
 }
 
-static OSStatus KeychainSaveData(NSString * _Nonnull service,
-                                 NSString * _Nonnull account,
-                                 NSData * _Nonnull data) {
-    KeychainDeleteData(service, account, NO, NO);
-    KeychainDeleteData(service, account, YES, YES);
-
-    NSMutableDictionary *attrs = KeychainBaseQuery(service, account, NO, NO);
-    attrs[(__bridge id)kSecValueData] = data;
-    attrs[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-    return SecItemAdd((__bridge CFDictionaryRef)attrs, NULL);
-}
-
+/**
+ * 同期する項目として保存する。消してから足すと、足すのに失敗したとき鍵を失うので、今ある項目は上書きし、無いときだけ足す。
+ * 同期しない古い項目は、保存できてから消す。
+ */
 static OSStatus KeychainSaveSynchronizableData(NSString * _Nonnull service,
                                                NSString * _Nonnull account,
                                                NSData * _Nonnull data) {
-    KeychainDeleteData(service, account, NO, NO);
-    KeychainDeleteData(service, account, YES, YES);
-
-    NSMutableDictionary *attrs = KeychainBaseQuery(service, account, YES, YES);
-    attrs[(__bridge id)kSecValueData] = data;
-    attrs[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
-    return SecItemAdd((__bridge CFDictionaryRef)attrs, NULL);
+    NSMutableDictionary *query = KeychainBaseQuery(service, account, YES, YES);
+    NSDictionary *changes = @{ (__bridge id)kSecValueData: data };
+    OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)changes);
+    if (status == errSecItemNotFound) {
+        NSMutableDictionary *attrs = [query mutableCopy];
+        attrs[(__bridge id)kSecValueData] = data;
+        attrs[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlock;
+        status = SecItemAdd((__bridge CFDictionaryRef)attrs, NULL);
+        if (status == errSecDuplicateItem) {
+            // 確かめてから足すまでの間に iCloud の同期で届いた。
+            status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)changes);
+        }
+    }
+    if (status != errSecSuccess) {
+        return status;
+    }
+    // 古い項目が残ると読み込みで先に見つかるので、消せなければ失敗として返す。
+    OSStatus deleted = KeychainDeleteData(service, account, YES, NO);
+    return deleted == errSecItemNotFound ? errSecSuccess : deleted;
 }

@@ -59,6 +59,7 @@ fun App() {
     NostrTheme(fontScale = fontScale) {
         val accountSessionState by AccountSessions.manager.state.collectAsState()
         val accountTransitionError by AccountSessions.manager.transitionError.collectAsState()
+        val accountRestoreFailed by AccountSessions.manager.restoreFailed.collectAsState()
         val appScope = rememberCoroutineScope()
         val appExceptionHandler = remember {
             loggingExceptionHandler("App", "Uncaught app coroutine exception")
@@ -145,14 +146,22 @@ fun App() {
         }
 
         accountTransitionError?.let { message ->
+            val dismiss = AccountSessions.manager::consumeTransitionError
             AlertDialog(
-                onDismissRequest = AccountSessions.manager::consumeTransitionError,
-                text = { Text(message) },
+                onDismissRequest = dismiss,
+                text = { Text(if (accountRestoreFailed) "$message。保存したアカウントは削除していません。" else message) },
                 confirmButton = {
-                    TextButton(onClick = AccountSessions.manager::consumeTransitionError) {
-                        Text("OK")
+                    if (accountRestoreFailed) {
+                        TextButton(onClick = {
+                            appScope.launch(appExceptionHandler) { AccountSessions.manager.retryRestore() }
+                        }) { Text("再試行") }
+                    } else {
+                        TextButton(onClick = dismiss) { Text("OK") }
                     }
                 },
+                dismissButton = if (accountRestoreFailed) {
+                    { TextButton(onClick = dismiss) { Text("閉じる") } }
+                } else null,
             )
         }
     }
