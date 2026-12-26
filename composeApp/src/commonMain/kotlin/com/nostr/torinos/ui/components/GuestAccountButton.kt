@@ -1,6 +1,7 @@
 package com.nostr.torinos.ui.components
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -28,7 +29,7 @@ internal fun GuestAccountButton(
     size: Int = HeaderAccountAvatarSize,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
+    Box(Modifier.padding(HeaderAccountPadding)) {
         IconButton(onClick = { expanded = true }) {
             Icon(
                 Icons.Default.AccountCircle,

@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
@@ -23,8 +25,14 @@ import androidx.compose.ui.unit.dp
  */
 internal val LocalOpenAccountSwitcher = compositionLocalOf<(() -> Unit)?> { null }
 
-/** ヘッダー左端の自分のアバターの大きさ（dp）。押せる範囲（48dp）いっぱいに近づけて見やすくする。 */
-internal const val HeaderAccountAvatarSize = 40
+/** ヘッダー左端の自分のアバターの大きさ（dp）。投稿カードとユーザーの列のアイコンと同じにする。 */
+internal const val HeaderAccountAvatarSize = 42
+
+/**
+ * アバターの左端を投稿カードのアイコン（左から16dp）に、続くタイトルをカードの本文（左から68dp）にそろえる余白。
+ * トップバー自体の左右4dpの余白と、48dpの押せる範囲の中で中央に置く分（3dp）を引いてある。
+ */
+internal val HeaderAccountPadding = PaddingValues(start = 9.dp, end = 3.dp)
 
 /** 長押しの読み上げ用の説明。 */
 internal const val HeaderAccountLongClickLabel = "アカウント切り替え"
@@ -44,6 +52,7 @@ internal fun HeaderAccountButton(
     val haptic = LocalHapticFeedback.current
     Box(
         modifier = modifier
+            .padding(HeaderAccountPadding)
             .minimumInteractiveComponentSize()
             .size(HeaderAccountAvatarSize.dp)
             .combinedClickable(
