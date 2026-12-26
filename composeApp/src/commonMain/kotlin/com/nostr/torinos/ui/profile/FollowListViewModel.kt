@@ -40,6 +40,9 @@ data class FollowListState(
     val isCountingInteractions: Boolean = false,
     /** 並びを保っているため、やりとりの順になっていない。「並び順を更新」を出す。 */
     val pendingReorder: Boolean = false,
+    /** まだ取っていないフォロワーがいる可能性がある。「さらに読み込む」を出す。 */
+    val canLoadMore: Boolean = false,
+    val isLoadingMore: Boolean = false,
 )
 
 /**
@@ -62,7 +65,7 @@ class FollowListViewModel(
     private val _state = MutableStateFlow(FollowListState())
     val state: StateFlow<FollowListState> = _state.asStateFlow()
 
-    private val followerSubId = "fl-followers-${ownPubkey.take(8)}"
+    private val followerPager = FollowerPager(ownPubkey)
     private val followingListSubId = "fl-kind3-${ownPubkey.take(16)}"
     private val collectorJobs = mutableListOf<Job>()
     private val queuedProfilePubkeys = linkedSetOf<String>()
@@ -180,12 +183,19 @@ class FollowListViewModel(
     }
 
     private suspend fun loadFollowers() {
-        val relayCompletion = CompletableDeferred<Unit>()
-        val followerEventIds = hashSetOf<String>()
-        collectorJobs += launch(start = CoroutineStart.UNDISPATCHED) {
-            NostrRepository.events(followerSubId).collect { event ->
-                if (event.kind != 3) return@collect
-                followerEventIds.add(event.id)
+        loadFollowerPage()
+    }
+
+    /** フォロワーの続きを取る。1件が大きいので、押されたときだけ取る。 */
+    fun loadMoreFollowers() {
+        if (_state.value.isLoadingMore || !_state.value.canLoadMore) return
+        _state.update { it.copy(isLoadingMore = true) }
+        launch { loadFollowerPage() }
+    }
+
+    private suspend fun loadFollowerPage() {
+        try {
+            followerPager.loadNext(onFirstEnd = { _state.update { it.copy(isLoading = false) } }) { event ->
                 val pubkey = event.pubkey
                 if (event.createdAt > (followedAt[pubkey] ?: Long.MIN_VALUE)) followedAt[pubkey] = event.createdAt
                 if (knownPubkeys.add(pubkey)) {
@@ -194,32 +204,17 @@ class FollowListViewModel(
                     queueProfileRequests(listOf(pubkey))
                 }
             }
-        }
-
-        // 購読開始前から監視し、接続直後の EOSE/CLOSED を取り逃がさない。
-        collectorJobs += launch(start = CoroutineStart.UNDISPATCHED) {
-            NostrRepository.eose(followerSubId).collect {
-                relayCompletion.complete(Unit)
-            }
-        }
-
-        try {
-            NostrRepository.subscribe(
-                followerSubId,
-                NostrFilter(kinds = listOf(3), pTags = listOf(ownPubkey), limit = FOLLOWERS_LIST_LIMIT),
-            )
-            awaitFollowerRelayCompletion(relayCompletion, FOLLOWERS_LIST_TIMEOUT_MS)
             // 画面を閉じて中断したときはここに来ない。数えた結果をプロフィールのフォロワー数にも使う。
             if (shouldRecordFollowerCount(cancelled = false, count = knownPubkeys.size)) {
                 followerCountStore.record(
                     pubkey = ownPubkey,
                     count = knownPubkeys.size,
-                    limited = isFollowerCountLimited(followerEventIds.size, FOLLOWERS_LIST_LIMIT),
+                    limited = followerPager.hasMore,
                     followers = knownPubkeys.toSet(),
                 )
             }
         } finally {
-            _state.update { it.copy(isLoading = false) }
+            _state.update { it.copy(isLoading = false, isLoadingMore = false, canLoadMore = followerPager.hasMore) }
         }
     }
 
@@ -328,7 +323,6 @@ class FollowListViewModel(
         profileBatchJob?.cancel()
         publishJob?.cancel()
         collectorJobs.forEach { it.cancel() }
-        NostrRepository.close(followerSubId)
         NostrRepository.close(followingListSubId)
     }
 
@@ -337,8 +331,6 @@ class FollowListViewModel(
         private const val PROFILE_BATCH_DELAY_MS = 120L
         private const val PUBLISH_DELAY_MS = 180L
         private const val FOLLOWING_LIST_TIMEOUT_MS = 10_000L
-        private const val FOLLOWERS_LIST_TIMEOUT_MS = 10_000L
-        private const val FOLLOWERS_LIST_LIMIT = 1000
         private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
     }
 }

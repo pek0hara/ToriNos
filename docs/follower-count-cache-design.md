@@ -37,7 +37,7 @@
 - `close()`: 購読を閉じる。ViewModel の `onCleared` から呼ぶ
 - limit は自分・他人とも 500 にそろえる（自分も「+」が付く）
 
-`FollowListViewModel` は一覧のための処理なので Loader は使わず、`awaitFollowerRelayCompletion` が終わった後（中断でないとき）に `knownPubkeys.size` と受信イベント数（limit 1000 で `limited`）を store に記録する。
+`FollowListViewModel` は一覧のための処理なので Loader は使わず、`FollowerPager` でリレーごとに500件ずつ取る（続きは「さらに読み込む」を押したときだけ。kind 3 は1件が大きいため）。ページを取り終えた後（中断でないとき）に `knownPubkeys.size` を store に記録し、続きがありうるリレーが残っていれば `limited` にする。
 
 ## 表示
 `followerStatDisplay(stored, load)`（純関数）で状態を決める。

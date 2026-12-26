@@ -182,6 +182,16 @@ fun FollowListScreen(
                         )
                         HorizontalDivider()
                     }
+
+                    // 検索は読み込んだ人の中だけを探すので、検索中も続きを取れるようにする。
+                    if (state.canLoadMore) {
+                        item(key = "load-more", contentType = "load-more") {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                if (state.isLoadingMore) CircularProgressIndicator()
+                                else FilledTonalButton(onClick = viewModel::loadMoreFollowers) { Text("さらに読み込む") }
+                            }
+                        }
+                    }
                 }
                 if (state.pendingReorder && query.isBlank()) {
                     FilledTonalButton(
