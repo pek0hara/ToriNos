@@ -1012,6 +1012,9 @@ class JournalControllerTest {
         assertTrue(relay.requests.all { it.target == RelayTarget.Explicit(setOf("wss://a", "wss://b")) })
         assertEquals(listOf("theirs"), controller.state.value.visibleEntries.map { it.event.id })
 
+        // 画面を作り直したときに、同じ組から始められる。
+        assertEquals(listOf("wss://a", "wss://b"), controller.readRelayUrls)
+
         // 同じ組なら読み直さない。
         val before = relay.requests.size
         controller.setReadRelays(setOf("wss://b", "wss://a"))

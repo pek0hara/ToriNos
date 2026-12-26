@@ -452,6 +452,9 @@ internal class JournalController(
         }
     }
 
+    /** 一緒に読んでいるリレー（読む優先順）。画面を作り直したときに、同じ組を選び続けるために使う。 */
+    val readRelayUrls: List<String> get() = readRelays.orEmpty().toList()
+
     /** [urls] を一緒に読む。空なら有効な全リレー（振り分け）。同じ組なら読み直さない。 */
     fun setReadRelays(urls: Set<String>) {
         val next = urls.takeIf { it.isNotEmpty() }

@@ -442,7 +442,9 @@ internal fun JournalBody(
         journalOutsideRelays(profileRelayUrls, relays + recommendedRelayUrls())
     }
     val probeRelayUrls = remember(profileRelayUrls, outsideRelayUrls) { profileRelayUrls + outsideRelayUrls }
-    var autoRelay by remember(accountKey, targetPubkey) { mutableStateOf<String?>(null) }
+    // 詳細から戻って画面を作り直したときは、前に読んでいた組から始める。選び直して別の組になると、一覧を読み直すため。
+    val restoredReadRelays = remember(viewModel) { if (profileRelays != null) viewModel.readRelayUrls else emptyList() }
+    var autoRelay by remember(viewModel) { mutableStateOf(restoredReadRelays.firstOrNull()) }
     var failedProfileRelays by remember(accountKey, targetPubkey) { mutableStateOf(emptySet<String>()) }
     val unavailableRelays by NostrRepository.unavailableRelayUrls.collectAsState()
     val connectionStates by NostrRepository.relayConnectionStates.collectAsState()
@@ -470,7 +472,10 @@ internal fun JournalBody(
         relayProbeWaitedOut = true
     }
     // 最初の1個は、問い合わせの結果を少し待ってから選ぶ（空のリレーを読んでから移るのを減らす）。
-    val nextAutoRelay = if (autoRelay == null && !isAutoRelayProbeSettled(relayProbe, relayProbeWaitedOut)) {
+    val keepsRestored = keepsRestoredReadRelays(restoredReadRelays, relayProbe)
+    val nextAutoRelay = if (keepsRestored) {
+        autoRelay
+    } else if (autoRelay == null && !isAutoRelayProbeSettled(relayProbe, relayProbeWaitedOut)) {
         null
     } else {
         autoProfileRelay(
@@ -510,8 +515,10 @@ internal fun JournalBody(
     )
     // プロフィールでは、その人のリストから本数の設定どおりに選んだリレーを一緒に読む（docs/relay-selection-outbox-design.md 5.2）。
     val redundancy by DisplayPreferencesStore.feedRelayRedundancy.collectAsState()
-    var readRelays by remember(accountKey, targetPubkey) { mutableStateOf(emptyList<String>()) }
-    val nextReadRelays = if (relayChoice?.isProfileList == true) {
+    var readRelays by remember(viewModel) { mutableStateOf(restoredReadRelays) }
+    val nextReadRelays = if (keepsRestored && relayChoice?.isProfileList != false) {
+        readRelays
+    } else if (relayChoice?.isProfileList == true) {
         profileJournalReadRelays(
             urls = profileRelayUrls,
             current = readRelays,

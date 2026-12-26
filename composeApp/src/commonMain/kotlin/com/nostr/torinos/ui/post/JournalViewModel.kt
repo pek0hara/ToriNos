@@ -23,6 +23,7 @@ class JournalViewModel(
         openLatestActiveMonthWhenEmpty = openLatestActiveMonthWhenEmpty,
     )
     val state: StateFlow<JournalState> = controller.state
+    val readRelayUrls: List<String> get() = controller.readRelayUrls
 
     fun consumeEngagementError() = controller.consumeEngagementError()
     fun setSearchQuery(query: String) = controller.setSearchQuery(query)

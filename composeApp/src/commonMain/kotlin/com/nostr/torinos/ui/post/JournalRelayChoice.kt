@@ -152,6 +152,14 @@ internal fun isAutoRelayProbeSettled(probe: JournalRelayProbeState?, waitedOut: 
         probe.isComplete || probe.results.values.any { it is JournalRelayProbeResult.HasPosts }
     )
 
+/**
+ * 画面を作り直したとき（投稿の詳細から戻ったなど）に、前に読んでいたリレー（[restored]）をそのまま使うか。
+ * 問い合わせの結果がそろうまでは選び直さない。そろう前はリスト外のリレーに投稿があるか分からず、
+ * 別の組になって一覧を読み直してしまうため。
+ */
+internal fun keepsRestoredReadRelays(restored: List<String>, probe: JournalRelayProbeState?): Boolean =
+    restored.isNotEmpty() && probe?.isComplete != true
+
 /** 同じ投稿は書き込み用リレーに同時に送られるため、最新が1日もずれるリレーは取りこぼしている。 */
 private const val STALE_SECONDS = 86_400L
 

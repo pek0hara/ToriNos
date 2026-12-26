@@ -3,7 +3,10 @@ package com.nostr.torinos.ui.post
 import com.nostr.torinos.journal.JournalRelayProbeResult.Empty
 import com.nostr.torinos.journal.JournalRelayProbeResult.HasPosts
 import kotlin.test.Test
+import com.nostr.torinos.journal.JournalRelayProbeState
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** プロフィールのジャーナルで読むリレー（docs/relay-selection-outbox-design.md 5.2）。 */
 class ProfileJournalReadRelaysTest {
@@ -97,5 +100,36 @@ class ProfileJournalReadRelaysTest {
 
         // 投稿が見つからないリスト外（quiet）は読まない。
         assertEquals(listOf("wss://own", "wss://a"), read)
+    }
+
+    @Test
+    fun recreatedScreenKeepsTheRelaysInsteadOfChoosingAgain() {
+        fun read(current: List<String>, probe: Map<String, HasPosts>) = profileJournalReadRelays(
+            urls = listOf("wss://a", "wss://b"),
+            current = current,
+            connected = emptySet(),
+            failed = emptySet(),
+            probe = probe,
+            outside = listOf("wss://own"),
+            count = 2,
+        )
+        // 最初は、先に答えたリスト外と、まだ答えていない a を選ぶ。
+        val first = read(emptyList(), mapOf("wss://own" to HasPosts(1_000)))
+        assertEquals(listOf("wss://own", "wss://a"), first)
+
+        // 全部の答えがそろってから選び直すと別の組になる。前の組を渡せば変わらない。
+        val complete = mapOf("wss://own" to HasPosts(1_000), "wss://a" to HasPosts(900), "wss://b" to HasPosts(1_100))
+        assertEquals(listOf("wss://b", "wss://own"), read(emptyList(), complete))
+        assertEquals(first, read(first, complete))
+    }
+
+    @Test
+    fun restoredRelaysAreHeldUntilTheProbeCompletes() {
+        val restored = listOf("wss://own", "wss://a")
+        assertTrue(keepsRestoredReadRelays(restored, probe = null))
+        assertTrue(keepsRestoredReadRelays(restored, JournalRelayProbeState(emptyMap(), isComplete = false)))
+        assertFalse(keepsRestoredReadRelays(restored, JournalRelayProbeState(emptyMap(), isComplete = true)))
+        // 初めて開いたときは今までどおり選ぶ。
+        assertFalse(keepsRestoredReadRelays(emptyList(), probe = null))
     }
 }
