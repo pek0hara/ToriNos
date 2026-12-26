@@ -29,13 +29,16 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import com.nostr.torinos.ui.components.HeaderDropdownMenu
 import com.nostr.torinos.ui.components.HeaderDropdownMenuItem
+import com.nostr.torinos.ui.components.HeaderDropdownMenuToggleItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.HeaderSelectorButton
@@ -73,17 +76,20 @@ import com.nostr.torinos.account.accountSessionViewModel
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
 import com.nostr.torinos.account.LocalAccountSession
+import com.nostr.torinos.network.DisplayPreferencesStore
 import com.nostr.torinos.network.RelayInformationRepository
 import com.nostr.torinos.network.RelayStore
 import com.nostr.torinos.ui.components.NoteSkeletonList
 import com.nostr.torinos.ui.components.NoteTimeline
 import com.nostr.torinos.ui.components.RelaySelector
 import com.nostr.torinos.ui.profile.AvatarCircle
+import com.nostr.torinos.ui.profile.rememberCachedProfiles
 import com.nostr.torinos.util.StartupTrace
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.withFrameNanos
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,6 +167,76 @@ fun FeedScreen(
     // スワイプ中は遷移元だけを購読し、ページが確定してから遷移先へ切り替える。
     val subscriptionFeedTab = visibleFeedTabs.getOrElse(pagerState.settledPage) { savedVisibleFeedTab }
 
+    // フォローのユーザーの列と絞り込み（docs/feed-user-bar-design.md）。
+    val userBar: FeedUserBarViewModel = accountSessionViewModel(key = "feed-user-bar-${ownPubkey ?: "anonymous"}") {
+        FeedUserBarViewModel()
+    }
+    val userLists = accountSession?.feedUserLists?.lists?.collectAsState()?.value ?: FeedUserLists()
+    val showUserBarSetting by DisplayPreferencesStore.showFeedUserBar.collectAsState()
+    // 列と絞り込みを使えるのは、ログイン中のフォローのフィードだけ（U1）。
+    val canFilterFollowing = authorPubkey == null && ownPubkey != null && accountSession != null &&
+        followingFeedMode == FollowingFeedMode.Following
+    val barEligible = remember(followedPubkeys, mutedPubkeys, ownPubkey) {
+        followedPubkeys - mutedPubkeys - listOfNotNull(ownPubkey).toSet()
+    }
+    val shownFavorites = remember(userLists, barEligible) { userLists.favorites.filter { it in barEligible } }
+    val followingFilter = if (canFilterFollowing) {
+        userBar.filter.normalized(shownFavorites, barEligible)
+    } else {
+        FollowingFilter.All
+    }
+    if (isFollowListLoaded) {
+        LaunchedEffect(followingFilter) { if (userBar.filter != followingFilter) userBar.select(followingFilter) }
+    }
+    val isUserBarEnabled = canFilterFollowing && showUserBarSetting
+    val userBarOrder = remember(userLists.pinned, userBar.latestPostAt, barEligible, followingFilter) {
+        feedUserBarOrder(
+            pinned = userLists.pinned,
+            latestPostAt = userBar.latestPostAt,
+            eligible = barEligible,
+            selected = (followingFilter as? FollowingFilter.Person)?.pubkey,
+        )
+    }
+    val currentFollowingListState = when (followingFilter) {
+        FollowingFilter.All -> followingListState
+        is FollowingFilter.Favorites -> userBar.favoritesListState
+        is FollowingFilter.Person -> userBar.personListState
+    }
+    var showFavoritesSheet by remember { mutableStateOf(false) }
+    var showPinnedSheet by remember { mutableStateOf(false) }
+    val userBarSnackbar = remember { SnackbarHostState() }
+
+    // 投稿したら全員に戻してから、その投稿を見せる（U16）。一覧は作られた時点の要求を扱わないので、
+    // 全員の一覧が出てから要求を渡す。
+    var deliveredShowPostRequest by remember { mutableStateOf(showPostRequest) }
+    LaunchedEffect(showPostRequest) {
+        if (showPostRequest?.sequence == deliveredShowPostRequest?.sequence) return@LaunchedEffect
+        if (visibleFeedTab == FeedTab.Following && userBar.filter != FollowingFilter.All) {
+            userBar.select(FollowingFilter.All)
+            repeat(2) { withFrameNanos { } }
+        }
+        deliveredShowPostRequest = showPostRequest
+    }
+
+    fun hideUserBar(offerUndo: Boolean) {
+        val previous = userBar.filter
+        userBar.select(previous.afterBarHidden())
+        DisplayPreferencesStore.setShowFeedUserBar(false)
+        if (!offerUndo) return
+        coroutineScope.launch {
+            userBarSnackbar.currentSnackbarData?.dismiss()
+            val result = userBarSnackbar.showSnackbar(
+                message = "「フォロー ▾」から戻せます",
+                actionLabel = "元に戻す",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                DisplayPreferencesStore.setShowFeedUserBar(true)
+                userBar.select(previous)
+            }
+        }
+    }
+
     fun setFeedTab(tab: FeedTab) {
         val nextTab = if (isLoggedOutMainFeed && tab == FeedTab.Following) FeedTab.Global else tab
         val page = visibleFeedTabs.indexOf(nextTab)
@@ -206,7 +282,7 @@ fun FeedScreen(
         handledScrollToTopRequest = scrollToTopRequest
         when {
             authorPubkey != null -> Unit
-            scrollToTopTargetTab == FeedTab.Following -> followingListState?.animateScrollToItem(0)
+            scrollToTopTargetTab == FeedTab.Following -> currentFollowingListState?.animateScrollToItem(0)
             scrollToTopTargetTab == FeedTab.Global -> globalListState?.animateScrollToItem(0)
             scrollToTopTargetTab == FeedTab.Reactions -> reactionListState.animateScrollToItem(0)
         }
@@ -233,6 +309,10 @@ fun FeedScreen(
         // ヘッダーには、そのタブで切り替えられるもの（いま見ているもの）を出す。
         // フォローはリレーを絞れないので、リレーではなくフォロー／ミュートフィードを出す。
         visibleFeedTab == FeedTab.Following && followingFeedMode == FollowingFeedMode.Muted -> "ミュートフィード"
+        followingFilter is FollowingFilter.Favorites && visibleFeedTab == FeedTab.Following -> "お気に入り"
+        followingFilter is FollowingFilter.Person && visibleFeedTab == FeedTab.Following ->
+            rememberCachedProfiles(listOf(followingFilter.pubkey))[followingFilter.pubkey]?.bestName
+                ?: followingFilter.pubkey.take(8)
         visibleFeedTab == FeedTab.Following -> "フォロー"
         visibleFeedTab == FeedTab.Reactions -> "反応"
         else -> selectedRelayName ?: selectedFeedRelayUrl?.relayDisplayName() ?: "—"
@@ -241,13 +321,21 @@ fun FeedScreen(
     val feedContentColor = MaterialTheme.colorScheme.onBackground
     val activeListState = when {
         authorPubkey != null -> null
-        visibleFeedTab == FeedTab.Following -> followingListState
+        visibleFeedTab == FeedTab.Following -> currentFollowingListState
         visibleFeedTab == FeedTab.Reactions -> reactionListState
         else -> globalListState
     }
     val density = LocalDensity.current
     // クロームはリストに重ねて描き、translationYで隠す。高さを変えないのでリストの位置は動かない。
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    // ユーザーの列は一部のタブにしか出ないので、列を除いた高さを測る。全体を測って共通の余白にすると、
+    // タブをスワイプするたびに一覧が動く。
+    var baseTopBarHeightPx by remember { mutableIntStateOf(0) }
+    val isUserBarVisible = isUserBarEnabled && visibleFeedTab == FeedTab.Following
+    val topBarHeightPx = if (baseTopBarHeightPx > 0 && isUserBarVisible) {
+        baseTopBarHeightPx + with(density) { FeedUserBarHeight.roundToPx() }
+    } else {
+        baseTopBarHeightPx
+    }
     val chromeVisibility: () -> Float = remember(chromeState) { { chromeState.visibility } }
     val chromeSettleAnimation = remember { Animatable(0f) }
     val chromeSettleJob = remember { mutableStateOf<Job?>(null) }
@@ -372,8 +460,12 @@ fun FeedScreen(
     val matometr = com.nostr.torinos.account.LocalAccountSession.current?.matometrSelection?.state?.collectAsState()?.value
     val selectionActive = matometr?.active == true
     LaunchedEffect(selectionActive) { if (selectionActive) { chromeSettleJob.value?.cancel(); chromeState.collapseFraction = 0f } }
-    val topBarHeight = with(density) { topBarHeightPx.toDp() }
+    val topBarHeight = with(density) { baseTopBarHeightPx.toDp() }
     val timelineContentPadding = PaddingValues(top = topBarHeight, bottom = bottomContentPadding)
+    val followingContentPadding = PaddingValues(
+        top = topBarHeight + if (isUserBarEnabled) FeedUserBarHeight else 0.dp,
+        bottom = bottomContentPadding,
+    )
 
     Box(
         modifier = Modifier
@@ -384,7 +476,6 @@ fun FeedScreen(
                     modifier = Modifier
                         .zIndex(1f)
                         .fillMaxWidth()
-                        .onSizeChanged { topBarHeightPx = it.height }
                         .graphicsLayer {
                             val fraction = if (selectionActive) 0f else chromeState.collapseFraction
                             translationY = -size.height * fraction
@@ -392,6 +483,7 @@ fun FeedScreen(
                         }
                         .background(feedBackgroundColor),
                 ) {
+                Column(modifier = Modifier.onSizeChanged { baseTopBarHeightPx = it.height }) {
                 AppTopBar(
                     title = {
                         if (canSelectAllRelays || (authorPubkey == null && visibleFeedTab == FeedTab.Reactions)) {
@@ -409,11 +501,16 @@ fun FeedScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         // 読み込み用のリレー全部から取るタブ（フォロー・反応）は、その数を添える。
-                                        val showsRelayCount = visibleFeedTab == FeedTab.Reactions ||
-                                            followingFeedMode == FollowingFeedMode.Following
-                                        if (showsRelayCount) {
+                                        val subtitle = when {
+                                            visibleFeedTab == FeedTab.Reactions -> "${relays.size}リレー"
+                                            followingFeedMode != FollowingFeedMode.Following -> null
+                                            followingFilter is FollowingFilter.Favorites -> "${shownFavorites.size}人"
+                                            followingFilter is FollowingFilter.Person -> "この人の投稿"
+                                            else -> "${relays.size}リレー"
+                                        }
+                                        if (subtitle != null) {
                                             Text(
-                                                text = "${relays.size}リレー",
+                                                text = subtitle,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -436,11 +533,26 @@ fun FeedScreen(
                                     if (canSelectAllRelays) {
                                         HeaderDropdownMenuItem(
                                             label = "フォロー",
-                                            selected = followingFeedMode == FollowingFeedMode.Following,
+                                            selected = followingFeedMode == FollowingFeedMode.Following &&
+                                                followingFilter == FollowingFilter.All,
                                             onClick = {
                                                 followingFeedMode = FollowingFeedMode.Following
+                                                userBar.select(FollowingFilter.All)
                                                 RelayStore.setSelectedFollowingRelayUrl(null)
                                                 showRelayMenu = false
+                                            },
+                                        )
+                                        HeaderDropdownMenuItem(
+                                            label = "お気に入り",
+                                            selected = followingFilter is FollowingFilter.Favorites,
+                                            onClick = {
+                                                showRelayMenu = false
+                                                if (shownFavorites.isEmpty()) {
+                                                    showFavoritesSheet = true
+                                                } else {
+                                                    followingFeedMode = FollowingFeedMode.Following
+                                                    userBar.select(FollowingFilter.Favorites(fromMenu = true))
+                                                }
                                             },
                                         )
                                         HeaderDropdownMenuItem(
@@ -448,6 +560,7 @@ fun FeedScreen(
                                             selected = followingFeedMode == FollowingFeedMode.Muted,
                                             onClick = {
                                                 followingFeedMode = FollowingFeedMode.Muted
+                                                userBar.select(FollowingFilter.All)
                                                 RelayStore.setSelectedFollowingRelayUrl(null)
                                                 showRelayMenu = false
                                             },
@@ -455,6 +568,18 @@ fun FeedScreen(
                                         HorizontalDivider(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                             color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
+                                        HeaderDropdownMenuToggleItem(
+                                            label = "ユーザーの列を表示",
+                                            checked = showUserBarSetting,
+                                            onCheckedChange = { show ->
+                                                showRelayMenu = false
+                                                if (show) {
+                                                    DisplayPreferencesStore.setShowFeedUserBar(true)
+                                                } else {
+                                                    hideUserBar(offerUndo = false)
+                                                }
+                                            },
                                         )
                                     }
                                     HeaderDropdownMenuItem(
@@ -534,6 +659,31 @@ fun FeedScreen(
                         onTabSelected = { setFeedTab(it) },
                     )
                 }
+                }
+                if (isUserBarVisible) {
+                    FeedUserBar(
+                        order = userBarOrder,
+                        onRecentReorder = userBar::updateRecent,
+                        shownRecent = userBar.shownRecent,
+                        profiles = rememberFeedUserBarProfiles(userBarOrder),
+                        filter = followingFilter,
+                        favorites = userLists.favorites.toSet(),
+                        onSelectFavorites = {
+                            if (shownFavorites.isEmpty()) {
+                                showFavoritesSheet = true
+                            } else {
+                                userBar.toggle(FollowingFilter.Favorites(fromMenu = false))
+                            }
+                        },
+                        onSelectPerson = { userBar.toggle(FollowingFilter.Person(it)) },
+                        onSetFavorite = { pubkey, favorite -> accountSession.feedUserLists.setFavorite(pubkey, favorite) },
+                        onSetPinned = { pubkey, pinned -> accountSession.feedUserLists.setPinned(pubkey, pinned) },
+                        onOpenProfile = onUserClick,
+                        onEditFavorites = { showFavoritesSheet = true },
+                        onReorderPinned = { showPinnedSheet = true },
+                        onHide = { hideUserBar(offerUndo = true) },
+                    )
+                }
             }
 
         val timelineModifier = Modifier
@@ -577,11 +727,12 @@ fun FeedScreen(
                             LaunchedEffect(Unit) { StartupTrace.mark("Following.waitFollowList") }
                             // 一覧の読み込み中と同じスケルトンにし、一覧へ切り替わっても見た目を変えない。
                             NoteSkeletonList(
-                                contentPadding = timelineContentPadding,
+                                contentPadding = followingContentPadding,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
                             val ownerKey = ownPubkey ?: "anonymous"
+                            // 絞り込み中も全員用の購読は続け、列の並びを新しく保つ。一覧だけを出さない。
                             FeedTimelinePane(
                                 // 著者一覧はキーに含めない。フォロー更新は同じViewModelへ流し込む。
                                 viewModelKey = "global-${FeedTab.Following.name}-${followingFeedMode.name}-all-$ownerKey",
@@ -597,7 +748,7 @@ fun FeedScreen(
                                 ownPubkey = ownPubkey,
                                 onUserClick = onUserClick,
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = timelineContentPadding,
+                                contentPadding = followingContentPadding,
                                 topOverlayVisibility = chromeVisibility,
                                 onReply = onReply,
                                 onOpenReplies = onOpenReplies,
@@ -605,7 +756,9 @@ fun FeedScreen(
                                 onOpenReposts = onOpenReposts,
                                 onHashtagClick = { tag -> onOpenSearch("#$tag") },
                                 listState = followingListState,
-                                showPostRequest = showPostRequest.takeIf { visibleFeedTab == FeedTab.Following },
+                                showTimeline = followingFilter == FollowingFilter.All,
+                                onEventsChanged = if (canFilterFollowing) userBar::onEvents else null,
+                                showPostRequest = deliveredShowPostRequest.takeIf { visibleFeedTab == FeedTab.Following },
                                 onRefresh = {
                                     if (followingFeedMode == FollowingFeedMode.Following) {
                                         accountSession?.followRepository?.refresh()
@@ -614,6 +767,38 @@ fun FeedScreen(
                                 isActive = subscriptionFeedTab == FeedTab.Following,
                                 longBackgroundResetRequest = longBackgroundResetRequest,
                             )
+                            if (followingFilter != FollowingFilter.All) {
+                                // 1人用は人ごとに分けない。見た人の数だけ ViewModel が残るのを防ぐ。
+                                val filterKey = if (followingFilter is FollowingFilter.Person) "person" else "favorites"
+                                androidx.compose.runtime.key(filterKey) {
+                                    FeedTimelinePane(
+                                        viewModelKey = "following-$filterKey-$ownerKey",
+                                        authorPubkey = null,
+                                        authorPubkeys = when (followingFilter) {
+                                            is FollowingFilter.Person -> listOf(followingFilter.pubkey)
+                                            else -> shownFavorites.sorted()
+                                        },
+                                        hideUntilAuthorsApplied = true,
+                                        relayUrl = null,
+                                        includeRepostsInFeed = true,
+                                        hashtag = null,
+                                        outboxRouting = true,
+                                        ownPubkey = ownPubkey,
+                                        onUserClick = onUserClick,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = followingContentPadding,
+                                        topOverlayVisibility = chromeVisibility,
+                                        onReply = onReply,
+                                        onOpenReplies = onOpenReplies,
+                                        onOpenLikes = onOpenLikes,
+                                        onOpenReposts = onOpenReposts,
+                                        onHashtagClick = { tag -> onOpenSearch("#$tag") },
+                                        listState = currentFollowingListState,
+                                        isActive = subscriptionFeedTab == FeedTab.Following,
+                                        longBackgroundResetRequest = longBackgroundResetRequest,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -639,7 +824,7 @@ fun FeedScreen(
                             onOpenReposts = onOpenReposts,
                             onHashtagClick = { tag -> onOpenSearch("#$tag") },
                             listState = globalListState,
-                            showPostRequest = showPostRequest.takeIf { visibleFeedTab == FeedTab.Global },
+                            showPostRequest = deliveredShowPostRequest.takeIf { visibleFeedTab == FeedTab.Global },
                             isActive = subscriptionFeedTab == FeedTab.Global,
                             longBackgroundResetRequest = longBackgroundResetRequest,
                         )
@@ -682,6 +867,37 @@ fun FeedScreen(
                 }
             }
         }
+        SnackbarHost(
+            hostState = userBarSnackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomContentPadding),
+        )
+    }
+
+    if (showFavoritesSheet) {
+        FavoriteUsersSheet(
+            followed = barEligible,
+            favorites = userLists.favorites.toSet(),
+            pinned = userLists.pinned.toSet(),
+            syncFailed = accountSession?.feedUserLists?.syncFailed?.collectAsState()?.value == true,
+            onSetFavorite = { pubkey, favorite -> accountSession?.feedUserLists?.setFavorite(pubkey, favorite) },
+            onSetPinned = { pubkey, pinned -> accountSession?.feedUserLists?.setPinned(pubkey, pinned) },
+            onReorderPinned = if (userBarOrder.pinned.size > 1) {
+                {
+                    showFavoritesSheet = false
+                    showPinnedSheet = true
+                }
+            } else {
+                null
+            },
+            onDismiss = { showFavoritesSheet = false },
+        )
+    }
+    if (showPinnedSheet) {
+        PinnedUsersSheet(
+            pinned = userBarOrder.pinned,
+            onMove = { pubkey, delta -> accountSession?.feedUserLists?.movePinned(pubkey, delta, userBarOrder.pinned) },
+            onDismiss = { showPinnedSheet = false },
+        )
     }
 }
 
@@ -751,6 +967,12 @@ internal fun FeedTimelinePane(
     loadOlderThan: Long? = null,
     /** 最初に見せる投稿（当時のタイムライン。docs/timeline-at-post-design.md T4）。届くまで一覧を出さずに待つ。 */
     initialPostId: String? = null,
+    /** false の間は一覧を出さず、購読だけを続ける（ユーザーの列での絞り込み中の、全員用のフィード）。 */
+    showTimeline: Boolean = true,
+    /** 一覧の投稿が変わるたびに呼ぶ。 */
+    onEventsChanged: ((List<NostrEvent>) -> Unit)? = null,
+    /** 著者を差し替えるまでスケルトンにする。使い回す ViewModel に残る、前の人の投稿を見せない。 */
+    hideUntilAuthorsApplied: Boolean = false,
 ) {
     val viewModel: FeedViewModel = accountSessionViewModel(
         key = viewModelKey,
@@ -808,10 +1030,25 @@ internal fun FeedTimelinePane(
         mutableStateOf(viewModel.state.value.isInitialLoad)
     }
 
+    var areAuthorsApplied by remember(viewModel, authorPubkeys) { mutableStateOf(viewModel.hasAuthors(authorPubkeys)) }
     LaunchedEffect(viewModel, authorPubkeys) {
         if (viewModel.updateAuthors(authorPubkeys)) {
             shouldStageInitialEvents = true
             resetToTopRequest++
+        }
+        areAuthorsApplied = true
+    }
+    if (onEventsChanged != null) {
+        LaunchedEffect(state.events) { onEventsChanged(state.events) }
+    }
+    if (!showTimeline) {
+        LaunchedEffect(viewModel) {
+            // 出し直したときに、最初の読み込みと同じ段階表示で先頭へ動かさない（U15）。
+            shouldStageInitialEvents = viewModel.state.value.isInitialLoad
+            // 一覧を作り直すと、過去に出した「先頭へ戻す」要求がもう一度効いてしまうので捨てる。
+            resetToTopRequest = 0
+            // 隠れている間の新着を「新しい投稿 N件」に数える。出し直すと、一覧が実際の位置を伝え直す。
+            viewModel.setAtTop(false)
         }
     }
 
@@ -832,6 +1069,12 @@ internal fun FeedTimelinePane(
                 viewModel.stopSubscriptions()
             }
         }
+    }
+
+    if (!showTimeline) return
+    if (hideUntilAuthorsApplied && !areAuthorsApplied) {
+        NoteSkeletonList(contentPadding = contentPadding, modifier = Modifier.fillMaxSize())
+        return
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

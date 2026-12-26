@@ -21,7 +21,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -139,5 +141,21 @@ internal fun HeaderDropdownMenuItem(
                 )
             }
         } else null,
+    )
+}
+
+/** オン・オフを切り替える項目。いまの状態を右のスイッチで見せる。 */
+@Composable
+internal fun HeaderDropdownMenuToggleItem(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        },
+        onClick = { onCheckedChange(!checked) },
+        modifier = Modifier.semantics {
+            role = androidx.compose.ui.semantics.Role.Switch
+            toggleableState = androidx.compose.ui.state.ToggleableState(checked)
+        },
+        trailingIcon = { androidx.compose.material3.Switch(checked = checked, onCheckedChange = null) },
     )
 }

@@ -1,0 +1,169 @@
+package com.nostr.torinos.ui.feed
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import com.nostr.torinos.model.NostrEvent
+import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.ui.components.NoteTimeline
+import com.nostr.torinos.ui.theme.NostrTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import platform.Foundation.NSData
+import platform.Foundation.NSProcessInfo
+import platform.Foundation.create
+import platform.Foundation.writeToFile
+
+/** ユーザーの列の操作（docs/feed-user-bar-design.md U5〜U8・U15）。 */
+@OptIn(ExperimentalTestApi::class)
+class FeedUserBarUiTest {
+    private val names = listOf("Aki", "Ben", "Cho", "Dan", "Emi", "Fay", "Gen", "Hal")
+    private val keys = names.indices.map { it.toString().repeat(64) }
+    private val profiles = keys.zip(names).associate { (key, name) -> key to NostrProfile(name = name) }
+
+    private class Calls {
+        val people = mutableListOf<String>()
+        val favorites = mutableListOf<Pair<String, Boolean>>()
+        val pins = mutableListOf<Pair<String, Boolean>>()
+        var star = 0
+        var hidden = 0
+    }
+
+    private fun bar(filter: () -> FollowingFilter, calls: Calls): @androidx.compose.runtime.Composable () -> Unit = {
+        NostrTheme {
+            FeedUserBar(
+                order = FeedUserBarOrder(keys.take(2), keys.drop(2)),
+                onRecentReorder = { _, _ -> },
+                shownRecent = keys.drop(2),
+                profiles = profiles,
+                filter = filter(),
+                favorites = setOf(keys[0], keys[2]),
+                onSelectFavorites = { calls.star++ },
+                onSelectPerson = { calls.people += it },
+                onSetFavorite = { key, value -> calls.favorites += key to value },
+                onSetPinned = { key, value -> calls.pins += key to value },
+                onOpenProfile = {},
+                onEditFavorites = {},
+                onReorderPinned = {},
+                onHide = { calls.hidden++ },
+                modifier = Modifier.size(390.dp, FeedUserBarHeight),
+            )
+        }
+    }
+
+    @Test
+    fun tapSelectsAndLongPressOpensTheMenu() = runComposeUiTest {
+        val calls = Calls()
+        var filter by mutableStateOf<FollowingFilter>(FollowingFilter.All)
+        setContent(bar({ filter }, calls))
+        saveImage("all")
+
+        onNodeWithContentDescription("Choの投稿").performClick()
+        onNodeWithContentDescription("お気に入りユーザーの投稿").performClick()
+        assertEquals(listOf(keys[2]), calls.people)
+        assertEquals(1, calls.star)
+
+        filter = FollowingFilter.Person(keys[2])
+        onNodeWithContentDescription("Choの投稿").assertIsSelected()
+        saveImage("person")
+
+        onNodeWithContentDescription("Danの投稿").performTouchInput { longClick() }
+        onNodeWithText("お気に入りに追加").performClick()
+        onNodeWithContentDescription("Akiの投稿").performTouchInput { longClick() }
+        onNodeWithText("固定を外す").performClick()
+        onNodeWithContentDescription("お気に入りユーザーの投稿").performTouchInput { longClick() }
+        onNodeWithText("列を隠す").performClick()
+
+        assertEquals(listOf(keys[3] to true), calls.favorites)
+        assertEquals(listOf(keys[0] to false), calls.pins)
+        assertEquals(1, calls.hidden)
+        // 長押しで絞り込みは動かない。
+        assertEquals(listOf(keys[2]), calls.people)
+        assertEquals(1, calls.star)
+    }
+
+    @Test
+    fun editorTogglesFavoriteAndPinSeparately() = runComposeUiTest {
+        val calls = Calls()
+        setContent {
+            NostrTheme {
+                FavoriteUserList(
+                    shown = keys.take(4),
+                    profiles = profiles,
+                    favorites = setOf(keys[0]),
+                    pinned = setOf(keys[1]),
+                    emptyText = "",
+                    onSetFavorite = { key, value -> calls.favorites += key to value },
+                    onSetPinned = { key, value -> calls.pins += key to value },
+                )
+            }
+        }
+        saveImage("editor")
+        onNodeWithContentDescription("Akiをお気に入りから外す").performClick()
+        onNodeWithContentDescription("Akiを列に固定").performClick()
+        onNodeWithContentDescription("Benの固定を外す").performClick()
+
+        assertEquals(listOf(keys[0] to false), calls.favorites)
+        assertEquals(listOf(keys[0] to true, keys[1] to false), calls.pins)
+    }
+
+    @Test
+    fun timelineKeepsItsPositionAfterBeingHidden() = runComposeUiTest {
+        val listState = LazyListState()
+        var shown by mutableStateOf(true)
+        val state = FeedViewModel.UiState(
+            events = (0 until 40).map {
+                NostrEvent(it.toString().padStart(64, '0'), "a".repeat(64), 10_000L - it, 1, emptyList(), "note $it", "")
+            },
+            isInitialLoad = false,
+            initialFeedState = FeedViewModel.InitialFeedState.ContentReady,
+        )
+        setContent {
+            if (shown) {
+                NoteTimeline(
+                    state = state, ownPubkey = null, onUserClick = {}, onLoadMore = {},
+                    onLike = { _, _ -> }, onUnlike = {}, onEmojiReact = { _, _, _ -> }, onEmojiUnreact = { _, _ -> },
+                    onDelete = {}, onRepost = {}, onUnrepost = {}, onReport = { _, _, _ -> },
+                    modifier = Modifier.size(390.dp, 700.dp), listState = listState,
+                )
+            }
+        }
+        runOnIdle { kotlinx.coroutines.runBlocking { listState.scrollToItem(20) } }
+        shown = false
+        waitForIdle()
+        shown = true
+        waitForIdle()
+
+        assertEquals(20, listState.firstVisibleItemIndex)
+    }
+
+    /** 見た目の確認用。環境変数 FEED_USER_BAR_SHOTS に置き場所を渡したときだけ書き出す。 */
+    @OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+    private fun androidx.compose.ui.test.ComposeUiTest.saveImage(name: String) {
+        val dir = NSProcessInfo.processInfo.environment["FEED_USER_BAR_SHOTS"] as? String ?: return
+        val bytes = Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap())
+            .encodeToData(EncodedImageFormat.PNG)!!.bytes
+        bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
+            .writeToFile("$dir/$name.png", atomically = true)
+    }
+}

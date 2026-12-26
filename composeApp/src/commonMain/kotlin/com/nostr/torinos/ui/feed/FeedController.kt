@@ -713,6 +713,8 @@ internal class FeedController(
         return true
     }
 
+    fun hasAuthors(authors: List<String>?): Boolean = authors == authorPubkeys
+
     private fun resetFeedState() {
         stopSubscriptions()
         timelineBatchJob?.cancel()

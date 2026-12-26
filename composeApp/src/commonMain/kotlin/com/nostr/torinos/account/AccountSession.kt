@@ -250,6 +250,18 @@ class AccountSession internal constructor(
         storage = com.nostr.torinos.bookmark.LocalBookmarkStorage,
         ensureActive = ::ensureActive,
     )
+    /** フォローフィードのお気に入りユーザーと列への固定（docs/feed-user-bar-design.md）。 */
+    internal val feedUserLists = com.nostr.torinos.ui.feed.FeedUserListStore(
+        pubkey = pubkey,
+        scope = resources.scope,
+        signer = signer,
+        transport = com.nostr.torinos.ui.feed.NostrFeedUserListTransport(
+            sessionId = sessionId,
+            relaysLoaded = { relayStore.isLoaded.first { it } },
+            writableRelayUrls = relayStore::writableRelayUrlsSnapshot,
+        ),
+        ensureActive = ::ensureActive,
+    )
     /** Zap の送信。セッションのスコープで動き、アカウントの切り替えで支払い待ちも捨てる。 */
     val zaps: com.nostr.torinos.zap.ZapSender by lazy { com.nostr.torinos.zap.createZapSender(this, resources.scope) }
     private var repositoriesStarted = false
@@ -261,13 +273,17 @@ class AccountSession internal constructor(
                 var previous = interactive.attention.value
                 interactive.attention.collect { current ->
                     signerTraceLog { "attention ${previous?.let { it::class.simpleName }} -> ${current?.let { it::class.simpleName }}" }
-                    if (previous != null && current == null) privateMuteListStore.refresh()
+                    if (previous != null && current == null) {
+                        privateMuteListStore.refresh()
+                        feedUserLists.requestSync()
+                    }
                     previous = current
                 }
             }
         }
         resources.onClose(followRepository::close)
         resources.onBeforeClose(privateMuteListStore::closeAndFlush)
+        resources.onBeforeClose(feedUserLists::flush)
         resources.onClose { com.nostr.torinos.engagement.EngagementStore.shared.releaseLocalSession(sessionId) }
         resources.onClose(relayListSynchronizer::close)
         resources.onClose(emojiPreferenceSync::close)
@@ -301,6 +317,7 @@ class AccountSession internal constructor(
         recentReactionSync.start()
         pinnedNotes.start()
         bookmarks.start()
+        feedUserLists.start()
         badges.start()
         badgeIssuer.start()
         // 自分の鍵なら、起動時から DM を受信してフッターに未読を出す。外部 signer はチャットタブを開いたとき（§8.4.4）。
@@ -321,6 +338,7 @@ class AccountSession internal constructor(
         recentReactionSync.onAppForeground()
         pinnedNotes.onAppForeground()
         bookmarks.onAppForeground()
+        feedUserLists.onAppForeground()
         zaps.onAppForeground()
         badges.onForeground()
         badgeIssuer.onForeground()

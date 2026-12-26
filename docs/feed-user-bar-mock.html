@@ -1,0 +1,101 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>フォローフィードのユーザーの列 画面イメージ</title>
+<style>
+:root{--p:#2292FF;--pc:#D6EAFF;--opc:#003A80;--on:#1D2024;--sv:#F2F4F7;--osv:#5F6670;--line:#E1E4E8}
+*{box-sizing:border-box}body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--on);margin:0;background:#fafbfc;line-height:1.6}
+main{max-width:1180px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 12px}
+.sub{color:var(--osv);font-size:14px;margin:0}
+.grid{display:flex;flex-wrap:wrap;gap:28px}.live{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
+.how{flex:1;min-width:260px;max-width:460px;font-size:14px}.how li{margin:6px 0}
+.shot{width:340px;max-width:100%}.cap{font-size:13px;margin-top:8px;color:var(--osv)}.cap b{display:block;font-size:14px;color:var(--on)}
+.phone{width:340px;max-width:100%;height:620px;border:8px solid #1d2024;border-radius:36px;background:#fff;overflow:hidden;position:relative;font-size:14px;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+.shot .phone{height:470px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--p);outline-offset:2px}
+.top{height:60px;display:flex;align-items:center;gap:10px;padding:0 14px;flex:none;margin-top:8px}
+.title{flex:1;min-width:0;display:flex;align-items:center;gap:8px;line-height:1.25}.title small{display:block;color:var(--osv);font-size:11px}
+.tabs{display:flex;border-bottom:1px solid var(--line);flex:none}.tabs span{flex:1;text-align:center;padding:9px 0;color:var(--osv)}
+.tabs .sel{color:var(--on);font-weight:700;box-shadow:inset 0 -3px var(--p)}
+.ubar{height:60px;display:flex;align-items:center;gap:12px;padding:0 14px;overflow-x:auto;flex:none;border-bottom:1px solid var(--line);scrollbar-width:none}
+.ubar::-webkit-scrollbar{display:none}
+.av{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;position:relative;font-size:16px}
+.ubar .av{transition:opacity .15s}.ubar.f .av:not(.on){opacity:.4}.av.on{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--p)}
+.star{background:var(--pc);color:var(--opc);font-size:20px}
+.dot{position:absolute;right:0;top:0;width:11px;height:11px;border-radius:50%;background:var(--p);border:2px solid #fff}
+.fv{position:absolute;left:-3px;bottom:-3px;width:17px;height:17px;border-radius:50%;background:#fff;color:var(--p);display:flex;align-items:center;justify-content:center;font-size:12px;line-height:1;box-shadow:0 0 0 1px var(--line)}
+.sep{width:1px;height:30px;background:var(--line);flex:none}
+.list{flex:1;overflow-y:auto}.note{display:flex;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.note .b{flex:1;min-width:0}.note .h{display:flex;font-weight:700}.note .h time{margin-left:auto;font-weight:400;color:var(--osv);font-size:12px}
+.menu{position:absolute;background:#fff;border-radius:12px;box-shadow:0 4px 20px #0003;padding:6px 0;width:230px;z-index:3}
+.menu button{display:flex;width:100%;min-height:42px;align-items:center;padding:0 14px;gap:8px}.menu button:hover{background:var(--sv)}
+.menu .ck{width:16px;color:var(--p)}.menu hr{border:0;border-top:1px solid var(--line);margin:4px 12px}
+.sw{margin-left:auto;width:38px;height:22px;border-radius:11px;background:#b9c0c8;position:relative;flex:none}.sw:after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;left:3px;top:3px}
+.sw.on{background:var(--p)}.sw.on:after{left:19px}
+.veil{position:absolute;inset:0;z-index:2}
+.snack{position:absolute;left:12px;right:12px;bottom:14px;background:#1d2024;color:#fff;border-radius:8px;padding:10px 14px;display:flex;gap:10px;font-size:13px;align-items:center;z-index:4}.snack button{color:#80BFFF;font-weight:700;margin-left:auto;white-space:nowrap}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:20px 20px 0 0;box-shadow:0 -4px 24px #0003;padding:14px;z-index:4;max-height:75%;overflow:auto}
+.sheet .hd{display:flex;font-weight:700;margin-bottom:6px}.sheet .hd button{margin-left:auto;color:var(--p)}
+.row{display:flex;align-items:center;gap:10px;width:100%;padding:5px 0}.row .av{width:36px;height:36px;font-size:14px}.row button{width:36px;text-align:center;color:#8d949e}.row button.on{color:var(--p)}.pinb{margin-left:auto}.pinb svg{width:19px;fill:currentColor;vertical-align:middle}.favb{font-size:22px}
+</style></head><body><main>
+<h1>フォローフィードのユーザーの列</h1>
+<p class="sub">設計: feed-user-bar-design.md。人物と投稿は架空のものです。</p>
+<h2>操作できるモック</h2>
+<div class="live"><div class="phone" id="live"></div>
+<div class="how"><ul>
+<li><b>人を押す</b>: その人の投稿だけになります。もう一度押すと全員に戻ります。</li>
+<li><b>★を押す</b>: お気に入り全員の投稿だけになります。</li>
+<li><b>人を長押し（右クリック）</b>: お気に入りと列への固定を変えられます。</li>
+<li><b>★を長押し（右クリック）</b>: お気に入りの編集と、列を隠す操作が出ます。</li>
+<li><b>「フォロー ▾」を押す</b>: 列の表示を切り替えられます。列を隠していても「お気に入り」を選べます。</li>
+</ul><p class="sub">固定の並べ替え、タブの切り替え、スクロールでヘッダーが隠れる動きは、モックには入れていません。</p></div></div>
+<h2>主な状態</h2><div class="grid" id="shots"></div>
+</main><script>
+const P={a:["みずき","#E0705A"],b:["ハル","#3F9C78"],c:["そら豆","#7A67C7"],d:["きなこ","#C28A2B"],e:["ロク","#4B7FB5"],f:["つむぎ","#C45C8E"],g:["ノア","#5D6B78"]};
+const N=[["c","11:30","朝の散歩で霜柱を踏んできた"],["d","11:29","パンが焼けた。今日はうまくふくらんだ"],["a","11:27","新しい絵を描きはじめました"],["e","11:24","リレーの設定を見直し中"],["c","11:20","帰ったらコーヒーいれる"],["b","11:15","今夜は鍋にしよう"],["f","11:08","編み物、あと少しで完成"],["g","10:58","積んでいた本を読み終えた"],["a","10:41","おはようございます"]];
+const base=()=>({filter:null,fromMenu:false,show:true,fav:["a","c","f"],pin:["a","b"],unread:["c","d"],menu:null,snack:false,edit:false});
+const av=(k,x="",c="")=>`<span class="av ${c}" style="background:${P[k][1]}">${P[k][0][0]}${x}</span>`;
+function html(s){
+ const rec=[...new Set(N.map(n=>n[0]))].filter(k=>!s.pin.includes(k));
+ const u=k=>`<button data-u="${k}" aria-pressed="${s.filter==k}" aria-label="${P[k][0]}${s.fav.includes(k)?"、お気に入り":""}${s.pin.includes(k)?"、固定":""}${s.unread.includes(k)?"、未読あり":""}">${av(k,(s.unread.includes(k)?'<span class="dot"></span>':"")+(s.fav.includes(k)?'<span class="fv">★</span>':""),s.filter==k?"on":"")}</button>`;
+ const t=s.filter=="fav"?["お気に入り",s.fav.length+"人"]:s.filter?[P[s.filter][0],"この人の投稿"]:["フォロー","6リレー"];
+ const notes=N.filter(n=>!s.filter||(s.filter=="fav"?s.fav.includes(n[0]):n[0]==s.filter));
+ const m=(a,l,ck)=>`<button data-a="${a}">${ck===undefined?"":`<span class="ck">${ck?"✓":""}</span>`}${l}</button>`;
+ let o="";
+ if(s.menu=="head")o=`<div class="menu" style="left:54px;top:62px">${m("all","フォロー",!s.filter)}${m("fav","お気に入り",s.filter=="fav")}${m("none","ミュートフィード",false)}<hr><button data-a="toggle" role="switch" aria-checked="${s.show}">ユーザーの列を表示<span class="sw ${s.show?"on":""}"></span></button>${m("none","リレー設定")}</div>`;
+ else if(s.menu=="star")o=`<div class="menu" style="left:12px;top:168px">${m("edit","お気に入りと固定を編集")}${m("none","固定の並べ替え")}<hr>${m("hide","列を隠す")}</div>`;
+ else if(s.menu){const k=s.menu;o=`<div class="menu" style="left:70px;top:168px">${m("tf",s.fav.includes(k)?"お気に入りから外す":"お気に入りに追加")}${m("tp",s.pin.includes(k)?"固定を外す":"列に固定")}${m("none","プロフィールを開く")}</div>`}
+ if(o)o='<div class="veil" data-a="none"></div>'+o;
+ if(s.edit)o+=`<div class="veil" data-a="done" style="background:#0004"></div><div class="sheet"><div class="hd">お気に入りと固定<button data-a="done">完了</button></div>${Object.keys(P).map(k=>`<div class="row">${av(k)}${P[k][0]}<button class="pinb ${s.pin.includes(k)?"on":""}" data-p="${k}" aria-pressed="${s.pin.includes(k)}" aria-label="${P[k][0]}を列に固定"><svg viewBox="0 0 24 24"><path d="M16 9V4h1V2H7v2h1v5c0 1.7-1.3 3-3 3v2h6v7l1 1 1-1v-7h6v-2c-1.7 0-3-1.3-3-3z"/></svg></button><button class="favb ${s.fav.includes(k)?"on":""}" data-e="${k}" aria-pressed="${s.fav.includes(k)}" aria-label="${P[k][0]}をお気に入り">${s.fav.includes(k)?"★":"☆"}</button></div>`).join("")}</div>`;
+ if(s.snack)o+=`<div class="snack">「フォロー ▾」から戻せます<button data-a="undo">元に戻す</button></div>`;
+ return `<div class="top"><span class="av" style="background:#5F6670;width:40px;height:40px">自</span><button class="title" data-a="head"><span>${t[0]}<small>${t[1]}</small></span>▾</button><svg width="22" viewBox="0 0 24 24" fill="none" stroke="#1D2024" stroke-width="2.4"><circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/></svg><svg width="22" viewBox="0 0 24 24" fill="#1D2024"><path d="M12 22a2 2 0 002-2h-4a2 2 0 002 2zm6-6v-5c0-3-1.6-5.600-4.500-6.300V4a1.500 1.500 0 00-3 0v.7C7.600 5.400 6 7.900 6 11v5l-2 2v1h16v-1z"/></svg></div>
+ <div class="tabs"><span class="sel">フォロー</span><span>グローバル</span><span>反応</span></div>
+ ${s.show?`<div class="ubar ${s.filter?"f":""}"><button data-u="fav" aria-pressed="${s.filter=="fav"}" aria-label="お気に入り"><span class="av star ${s.filter=="fav"?"on":""}">★</span></button>${s.pin.map(u).join("")}${s.pin.length?'<span class="sep"></span>':""}${rec.map(u).join("")}</div>`:""}
+ <div class="list">${notes.map(n=>`<div class="note">${av(n[0])}<div class="b"><div class="h">${P[n[0]][0]}<time>${n[1]}</time></div>${n[2]}</div></div>`).join("")}</div>${o}`}
+const el=document.getElementById("live");let s=base(),prev=null,timer,long=false;
+function draw(){const x=el.querySelector(".ubar")?.scrollLeft||0,y=el.querySelector(".sheet")?.scrollTop||0;el.innerHTML=html(s);const b=el.querySelector(".ubar");if(b)b.scrollLeft=x;const h=el.querySelector(".sheet");if(h)h.scrollTop=y}
+const flip=(l,k)=>l.includes(k)?l.filter(v=>v!=k):[...l,k];
+function hide(){prev={filter:s.filter,fromMenu:s.fromMenu};s.show=false;if(!s.fromMenu)s.filter=null}
+function openLong(k){long=true;s.menu=k=="fav"?"star":k;draw()}
+el.addEventListener("pointerdown",e=>{long=false;const b=e.target.closest("[data-u]");clearTimeout(timer);if(b&&e.button==0)timer=setTimeout(()=>openLong(b.dataset.u),500)});
+["pointerup","pointercancel","pointerleave"].forEach(t=>el.addEventListener(t,()=>clearTimeout(timer)));
+el.addEventListener("scroll",()=>clearTimeout(timer),true);
+el.addEventListener("contextmenu",e=>{const b=e.target.closest("[data-u]");if(b){e.preventDefault();clearTimeout(timer);openLong(b.dataset.u);long=false}});
+el.addEventListener("click",e=>{if(long){long=false;return}const b=e.target.closest("[data-u],[data-a],[data-e],[data-p]");if(!b)return;const{u,a,e:ed,p:pn}=b.dataset,k=s.menu;
+ if(ed)s.fav=flip(s.fav,ed);
+ else if(pn)s.pin=flip(s.pin,pn);
+ else if(u){s.snack=false;if(u=="fav"&&!s.fav.length)s.edit=true;else{s.filter=s.filter==u?null:u;s.fromMenu=false;s.unread=s.unread.filter(v=>v!=u)}}
+ else{s.menu=null;
+  if(a=="head"){s.menu="head";s.snack=false}
+  if(a=="all"){s.filter=null;s.fromMenu=false}
+  if(a=="fav"){if(s.fav.length){s.filter="fav";s.fromMenu=true}else s.edit=true}
+  if(a=="toggle"){if(s.show)hide();else s.show=true}
+  if(a=="hide"){hide();s.snack=true}
+  if(a=="undo"){s.show=true;Object.assign(s,prev);s.snack=false}
+  if(a=="edit")s.edit=true;if(a=="done")s.edit=false;
+  if(a=="tf")s.fav=flip(s.fav,k);if(a=="tp")s.pin=flip(s.pin,k)}
+ if(s.filter=="fav"&&!s.fav.length)s.filter=null;
+ draw()});
+draw();
+[["ふだんの表示","★、固定した人、投稿順の人の順に並びます。固定した人は区切り線の左です。左下の星はお気に入り、右上の点は未読です。",{}],["お気に入りに絞り込み","★に輪が付き、タイトルに人数が出ます。",{filter:"fav"}],["1人に絞り込み","もう一度押すと全員に戻ります。",{filter:"d",unread:["c"]}],["人を長押し","お気に入りと列への固定を変えられます。",{menu:"c"}],["「フォロー ▾」メニュー","ここで列の表示を切り替えます。",{menu:"head"}],["列を隠した直後","★の長押しから隠すと、戻し方を案内します。",{show:false,snack:true}]].forEach(([t,c,x])=>{const d=document.createElement("div");d.className="shot";d.innerHTML=`<div class="phone" inert>${html({...base(),...x})}</div><div class="cap"><b>${t}</b>${c}</div>`;document.getElementById("shots").append(d)});
+</script></body></html>

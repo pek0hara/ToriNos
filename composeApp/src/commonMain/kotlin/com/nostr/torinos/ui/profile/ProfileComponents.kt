@@ -313,6 +313,7 @@ internal fun ProfileHeader(
                     )
                 } else {
                     FollowActionRow(
+                        pubkey = pubkey,
                         isOwnProfile = isOwnProfile,
                         canFollow = canFollow,
                         isMuted = isMuted,
@@ -383,6 +384,7 @@ internal fun ProfileHeader(
                         AccountSwitcherButton(onClick = onOpenAccountSwitcher)
                     } else {
                         FollowActionRow(
+                            pubkey = pubkey,
                             isOwnProfile = isOwnProfile,
                             canFollow = canFollow,
                             isMuted = isMuted,
@@ -852,9 +854,10 @@ private fun FollowButton(
     }
 }
 
-/** ブックマーク・Yo・ミュートのアイコン。 */
+/** お気に入り・ブックマーク・Yo・ミュートのアイコン。 */
 @Composable
 private fun FollowActionRow(
+    pubkey: String,
     isOwnProfile: Boolean,
     canFollow: Boolean,
     isMuted: Boolean,
@@ -868,9 +871,11 @@ private fun FollowActionRow(
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // 4つ並べても、狭い画面でアイコンに重ならない間隔にする。
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        com.nostr.torinos.ui.feed.FavoriteUserButton(pubkey)
         if (onOpenBookmarks != null) {
             IconButton(onClick = onOpenBookmarks) {
                 Icon(

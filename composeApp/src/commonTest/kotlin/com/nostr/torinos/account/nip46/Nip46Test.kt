@@ -147,7 +147,7 @@ class Nip46Test {
 
     @Test
     fun permissionsCoverEveryKindToriNosSigns() {
-        listOf(0, 1, 3, 5, 6, 7, 1111, 10000, 10002, 22242, 27235, 30023, 31234).forEach { kind ->
+        listOf(0, 1, 3, 5, 6, 7, 1111, 10000, 10002, 22242, 27235, 30000, 30023, 31234).forEach { kind ->
             assertTrue("sign_event:$kind," in "$NIP46_PERMISSIONS,", "kind $kind")
         }
         assertTrue("nip44_encrypt" in NIP46_PERMISSIONS && "nip44_decrypt" in NIP46_PERMISSIONS)

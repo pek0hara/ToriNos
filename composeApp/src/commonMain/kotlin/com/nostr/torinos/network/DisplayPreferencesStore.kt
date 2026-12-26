@@ -28,6 +28,7 @@ object DisplayPreferencesStore {
     private const val TimelineReplyKindKey = "display_pref_timeline_reply_kind_v1"
     private const val BookmarkFoldersCollapsedKey = "display_pref_bookmark_folders_collapsed_v1"
     private const val FeedRelayRedundancyKey = "display_pref_feed_relay_redundancy_v1"
+    private const val FeedUserBarVisibleKey = "display_pref_feed_user_bar_visible_v1"
     private const val ArticleAuthorFilterKey = "display_pref_article_author_filter_v1"
 
     /** フッター投稿を一度も切り替えていないときの既定。全プラットフォームで投稿シートを使う。 */
@@ -81,6 +82,10 @@ object DisplayPreferencesStore {
     private val _feedRelayRedundancy = MutableStateFlow(FeedRelayRedundancy.Default)
     internal val feedRelayRedundancy: StateFlow<FeedRelayRedundancy> = _feedRelayRedundancy.asStateFlow()
 
+    /** フォロータブにユーザーの列を出すか（docs/feed-user-bar-design.md U11）。 */
+    private val _showFeedUserBar = MutableStateFlow(true)
+    internal val showFeedUserBar: StateFlow<Boolean> = _showFeedUserBar.asStateFlow()
+
     /** 保存した値を読み終えたか。読む前の既定値で動き始めてはいけない設定は、これを待つ。 */
     private val _loaded = MutableStateFlow(false)
 
@@ -119,6 +124,7 @@ object DisplayPreferencesStore {
             _timelineReplyKind.value = TimelineReplyKind.fromStorage(LocalSettingsStorage.getString(TimelineReplyKindKey))
             _bookmarkFoldersCollapsed.value = LocalSettingsStorage.getString(BookmarkFoldersCollapsedKey)?.toBooleanStrictOrNull() ?: false
             _feedRelayRedundancy.value = FeedRelayRedundancy.fromStorage(LocalSettingsStorage.getString(FeedRelayRedundancyKey))
+            _showFeedUserBar.value = LocalSettingsStorage.getString(FeedUserBarVisibleKey)?.toBooleanStrictOrNull() ?: true
             LocalSettingsStorage.getString(ArticleAuthorFilterKey)
                 ?.let { stored -> ArticleAuthorFilter.entries.firstOrNull { it.name == stored } }
                 ?.let { _articleAuthorFilter.value = it }
@@ -169,6 +175,12 @@ object DisplayPreferencesStore {
     internal fun setFeedRelayRedundancy(value: FeedRelayRedundancy) {
         _feedRelayRedundancy.value = value
         scope.launch { LocalSettingsStorage.putString(FeedRelayRedundancyKey, value.storageValue) }
+    }
+
+    internal fun setShowFeedUserBar(value: Boolean) {
+        _showFeedUserBar.value = value
+        // 保存は並行して走るので、その時点の最新を書く（隠してすぐ元に戻しても古い値で上書きしない）。
+        scope.launch { LocalSettingsStorage.putString(FeedUserBarVisibleKey, _showFeedUserBar.value.toString()) }
     }
 
     fun setTimelineReplyKind(value: TimelineReplyKind) {

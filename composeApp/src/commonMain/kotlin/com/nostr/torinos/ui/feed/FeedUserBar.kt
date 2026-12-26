@@ -1,0 +1,593 @@
+package com.nostr.torinos.ui.feed
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.network.ProfileFetchPolicy
+import com.nostr.torinos.network.ProfileRepository
+import com.nostr.torinos.ui.components.ActionDropdownMenu
+import com.nostr.torinos.ui.components.ActionDropdownMenuDivider
+import com.nostr.torinos.ui.components.ActionDropdownMenuItem
+import com.nostr.torinos.ui.components.ProfileNameText
+import com.nostr.torinos.ui.components.perform
+import com.nostr.torinos.ui.components.toggleCue
+import com.nostr.torinos.ui.profile.AvatarCircle
+import com.nostr.torinos.ui.profile.filterFollowedUsers
+import com.nostr.torinos.ui.profile.rememberCachedProfiles
+import com.nostr.torinos.ui.profile.rememberOwnInteractionRank
+import com.nostr.torinos.ui.profile.sortFollowedUsers
+
+/** 列の高さ。文字を置かないので、文字サイズの設定では変わらない。 */
+internal val FeedUserBarHeight = 60.dp
+
+/** 投稿カードのアイコンと同じ大きさ。すぐ下に並ぶので、左端もカードの余白（16dp）にそろえる。 */
+private const val BAR_AVATAR_SIZE = 42
+
+/** 押せる範囲。選択中の輪もこの大きさで描く。 */
+private val BarItemSize = 52.dp
+private val BarHorizontalPadding = 16.dp - (BarItemSize - BAR_AVATAR_SIZE.dp) / 2
+private const val PROFILE_MAX_AGE_MS = 15 * 60 * 1_000L
+
+/** 列に出す人のプロフィール。端末にないものは取りに行く。 */
+@Composable
+internal fun rememberFeedUserBarProfiles(order: FeedUserBarOrder): Map<String, NostrProfile> {
+    val people = remember(order) { (order.pinned + order.recent).toSet() }
+    LaunchedEffect(people) {
+        if (people.isNotEmpty()) {
+            ProfileRepository.ensureProfiles(people, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS))
+        }
+    }
+    return rememberCachedProfiles(people)
+}
+
+/** フォロータブのタブ行の下に出す、★と人のアイコンの横並び（docs/feed-user-bar-design.md）。 */
+@Composable
+internal fun FeedUserBar(
+    order: FeedUserBarOrder,
+    onRecentReorder: (desired: List<String>, allowReorder: Boolean) -> Unit,
+    /** 表示中の投稿順の並び（U4 で保留していると [order] と違う）。 */
+    shownRecent: List<String>,
+    profiles: Map<String, NostrProfile>,
+    filter: FollowingFilter,
+    favorites: Set<String>,
+    onSelectFavorites: () -> Unit,
+    onSelectPerson: (String) -> Unit,
+    onSetFavorite: (pubkey: String, favorite: Boolean) -> Unit,
+    onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onEditFavorites: () -> Unit,
+    onReorderPinned: () -> Unit,
+    onHide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rowState = rememberLazyListState()
+    var isTouched by remember { mutableStateOf(false) }
+    var openMenuKey by remember { mutableStateOf<String?>(null) }
+    val isAtStart = !rowState.canScrollBackward
+    val allowReorder = isAtStart && !isTouched && !rowState.isScrollInProgress && openMenuKey == null
+    LaunchedEffect(order.recent, allowReorder) { onRecentReorder(order.recent, allowReorder) }
+
+    // 保留中の並びには、固定したばかりの人が残っていることがある。同じ人を二重に出さない。
+    val recent = shownRecent.filter { it !in order.pinned }
+
+    Column(modifier.fillMaxWidth().height(FeedUserBarHeight)) {
+        LazyRow(
+            state = rowState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        isTouched = true
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Final)
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            isTouched = false
+                        }
+                    }
+                },
+            contentPadding = PaddingValues(horizontal = BarHorizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item(key = FAVORITES_KEY, contentType = "favorites") {
+                FavoritesItem(
+                    selected = filter is FollowingFilter.Favorites,
+                    dimmed = filter is FollowingFilter.Person,
+                    menuOpen = openMenuKey == FAVORITES_KEY,
+                    onMenuOpenChange = { openMenuKey = if (it) FAVORITES_KEY else null },
+                    canReorderPinned = order.pinned.size > 1,
+                    onClick = onSelectFavorites,
+                    onEditFavorites = onEditFavorites,
+                    onReorderPinned = onReorderPinned,
+                    onHide = onHide,
+                )
+            }
+            val person: @Composable (String, Modifier) -> Unit = { pubkey, itemModifier ->
+                PersonItem(
+                    pubkey = pubkey,
+                    profile = profiles[pubkey],
+                    selected = filter == FollowingFilter.Person(pubkey),
+                    dimmed = filter != FollowingFilter.All && filter != FollowingFilter.Person(pubkey),
+                    isFavorite = pubkey in favorites,
+                    isPinned = pubkey in order.pinned,
+                    menuOpen = openMenuKey == pubkey,
+                    onMenuOpenChange = { openMenuKey = if (it) pubkey else null },
+                    onClick = { onSelectPerson(pubkey) },
+                    onSetFavorite = { onSetFavorite(pubkey, it) },
+                    onSetPinned = { onSetPinned(pubkey, it) },
+                    onOpenProfile = { onOpenProfile(pubkey) },
+                    modifier = itemModifier,
+                )
+            }
+            items(order.pinned, key = { it }, contentType = { "person" }) { person(it, Modifier.animateItem()) }
+            if (order.pinned.isNotEmpty() && recent.isNotEmpty()) {
+                item(key = SEPARATOR_KEY, contentType = "separator") {
+                    Box(
+                        Modifier
+                            .padding(horizontal = 3.dp)
+                            .width(1.dp)
+                            .height(30.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+            }
+            items(recent, key = { it }, contentType = { "person" }) { person(it, Modifier.animateItem()) }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+private const val FAVORITES_KEY = "favorites"
+private const val SEPARATOR_KEY = "separator"
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BarItem(
+    description: String,
+    state: String?,
+    selected: Boolean,
+    dimmed: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(BarItemSize)
+            .clip(CircleShape)
+            .combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = "メニューを開く",
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = description
+                this.selected = selected
+                if (state != null) stateDescription = state
+            }
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier)
+            .alpha(if (dimmed) 0.4f else 1f),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun FavoritesItem(
+    selected: Boolean,
+    dimmed: Boolean,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    canReorderPinned: Boolean,
+    onClick: () -> Unit,
+    onEditFavorites: () -> Unit,
+    onReorderPinned: () -> Unit,
+    onHide: () -> Unit,
+) {
+    Box {
+        BarItem(
+            description = "お気に入りユーザーの投稿",
+            state = null,
+            selected = selected,
+            dimmed = dimmed,
+            onClick = onClick,
+            onLongClick = { onMenuOpenChange(true) },
+        ) {
+            Box(
+                Modifier.size(BAR_AVATAR_SIZE.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        ActionDropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
+            ActionDropdownMenuItem("お気に入りと固定を編集", Icons.Outlined.Edit, onClick = {
+                onMenuOpenChange(false)
+                onEditFavorites()
+            })
+            ActionDropdownMenuItem("固定の並べ替え", Icons.Outlined.SwapVert, enabled = canReorderPinned, onClick = {
+                onMenuOpenChange(false)
+                onReorderPinned()
+            })
+            ActionDropdownMenuDivider()
+            ActionDropdownMenuItem("列を隠す", Icons.Outlined.VisibilityOff, onClick = {
+                onMenuOpenChange(false)
+                onHide()
+            })
+        }
+    }
+}
+
+@Composable
+private fun PersonItem(
+    pubkey: String,
+    profile: NostrProfile?,
+    selected: Boolean,
+    dimmed: Boolean,
+    isFavorite: Boolean,
+    isPinned: Boolean,
+    menuOpen: Boolean,
+    onMenuOpenChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    onSetFavorite: (Boolean) -> Unit,
+    onSetPinned: (Boolean) -> Unit,
+    onOpenProfile: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    Box(modifier) {
+        BarItem(
+            description = "${profile?.bestName ?: pubkey.take(8)}の投稿",
+            state = listOfNotNull("お気に入り".takeIf { isFavorite }, "列に固定中".takeIf { isPinned })
+                .joinToString("、").takeIf { it.isNotEmpty() },
+            selected = selected,
+            dimmed = dimmed,
+            onClick = onClick,
+            onLongClick = { onMenuOpenChange(true) },
+        ) {
+            AvatarCircle(pubkey = pubkey, name = profile?.bestName, pictureUrl = profile?.picture, size = BAR_AVATAR_SIZE)
+        }
+        if (isFavorite) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .alpha(if (dimmed) 0.4f else 1f)
+                    .size(17.dp)
+                    .background(MaterialTheme.colorScheme.background, CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+        ActionDropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
+            ActionDropdownMenuItem(
+                if (isFavorite) "お気に入りから外す" else "お気に入りに追加",
+                if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                onClick = {
+                    onMenuOpenChange(false)
+                    haptic.perform(toggleCue(turningOn = !isFavorite))
+                    onSetFavorite(!isFavorite)
+                },
+            )
+            ActionDropdownMenuItem(if (isPinned) "固定を外す" else "列に固定", Icons.Outlined.PushPin, onClick = {
+                onMenuOpenChange(false)
+                haptic.perform(toggleCue(turningOn = !isPinned))
+                onSetPinned(!isPinned)
+            })
+            ActionDropdownMenuItem("プロフィールを開く", Icons.Outlined.Person, onClick = {
+                onMenuOpenChange(false)
+                onOpenProfile()
+            })
+        }
+    }
+}
+
+/** フォロー中の人から、お気に入り（星）と列に固定する人（ピン）を選ぶシート。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FavoriteUsersSheet(
+    followed: Set<String>,
+    favorites: Set<String>,
+    pinned: Set<String>,
+    syncFailed: Boolean,
+    onSetFavorite: (pubkey: String, favorite: Boolean) -> Unit,
+    onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
+    /** 固定が2人以上いるときだけ渡す。 */
+    onReorderPinned: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val users = remember(followed) { followed.toList() }
+    val profiles = rememberCachedProfiles(users)
+    LaunchedEffect(followed) {
+        if (followed.isNotEmpty()) {
+            ProfileRepository.ensureProfiles(followed, ProfileFetchPolicy.CacheFirst(PROFILE_MAX_AGE_MS))
+        }
+    }
+    val rank = rememberOwnInteractionRank()
+    // 開いたときのお気に入りと固定を先頭に出す。押すたびに並べ替えると、行が指の下から動いてしまう。
+    val initialSelection = remember { favorites + pinned }
+    var query by remember { mutableStateOf("") }
+    val shown = remember(users, profiles, query, rank) {
+        filterFollowedUsers(sortFollowedUsers(users, profiles, rank), profiles, query)
+            .sortedByDescending { it in initialSelection }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 640.dp).imePadding().navigationBarsPadding(),
+        ) {
+            SheetTitle("お気に入りと固定", onDismiss)
+            Text(
+                "★はまとめて読む人、ピンは列の左側に固定する人です。ほかの端末にも同期され、ほかの人には見えません。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (syncFailed) {
+                Text(
+                    "同期できませんでした。この端末には保存してあり、次にアプリを開いたときにやり直します。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                )
+            }
+            if (onReorderPinned != null) {
+                TextButton(onClick = onReorderPinned, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Icon(Icons.Outlined.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("固定の並べ替え", modifier = Modifier.padding(start = 6.dp))
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                placeholder = { Text("名前で絞り込み") },
+            )
+            FavoriteUserList(
+                shown = shown,
+                profiles = profiles,
+                favorites = favorites,
+                pinned = pinned,
+                emptyText = if (followed.isEmpty()) "フォローしている人がいません" else "一致する人はいません",
+                onSetFavorite = onSetFavorite,
+                onSetPinned = onSetPinned,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun FavoriteUserList(
+    shown: List<String>,
+    profiles: Map<String, NostrProfile>,
+    favorites: Set<String>,
+    pinned: Set<String>,
+    emptyText: String,
+    onSetFavorite: (pubkey: String, favorite: Boolean) -> Unit,
+    onSetPinned: (pubkey: String, pinned: Boolean) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    LazyColumn(Modifier.fillMaxWidth()) {
+        items(shown, key = { it }) { pubkey ->
+            val isFavorite = pubkey in favorites
+            val isPinned = pubkey in pinned
+            val name = profiles[pubkey]?.bestName ?: pubkey.take(8)
+            UserRow(pubkey = pubkey, profile = profiles[pubkey]) {
+                IconButton(onClick = {
+                    haptic.perform(toggleCue(turningOn = !isPinned))
+                    onSetPinned(pubkey, !isPinned)
+                }) {
+                    Icon(
+                        if (isPinned) Icons.Default.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (isPinned) "${name}の固定を外す" else "${name}を列に固定",
+                        tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    )
+                }
+                IconButton(onClick = {
+                    haptic.perform(toggleCue(turningOn = !isFavorite))
+                    onSetFavorite(pubkey, !isFavorite)
+                }) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                        contentDescription = if (isFavorite) "${name}をお気に入りから外す" else "${name}をお気に入りに追加",
+                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+        if (shown.isEmpty()) {
+            item {
+                Text(
+                    emptyText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 列に固定した人の順番を変えるシート。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PinnedUsersSheet(
+    pinned: List<String>,
+    onMove: (pubkey: String, delta: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val profiles = rememberCachedProfiles(pinned)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).navigationBarsPadding()) {
+            SheetTitle("固定の並べ替え", onDismiss)
+            LazyColumn(Modifier.fillMaxWidth()) {
+                items(pinned, key = { it }) { pubkey ->
+                    val name = profiles[pubkey]?.bestName ?: pubkey.take(8)
+                    UserRow(pubkey, profiles[pubkey], Modifier.animateItem()) {
+                        IconButton(onClick = { onMove(pubkey, -1) }, enabled = pubkey != pinned.first()) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "${name}を前へ")
+                        }
+                        IconButton(onClick = { onMove(pubkey, 1) }, enabled = pubkey != pinned.last()) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "${name}を後ろへ")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(title: String, onDone: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = onDone) { Text("完了") }
+    }
+}
+
+@Composable
+private fun UserRow(
+    pubkey: String,
+    profile: NostrProfile?,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AvatarCircle(pubkey = pubkey, name = profile?.bestName, pictureUrl = profile?.picture, size = 40)
+        Box(Modifier.weight(1f)) {
+            ProfileNameText(
+                profile = profile,
+                fallback = pubkey.take(8) + "…" + pubkey.takeLast(8),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        trailing()
+    }
+}
+
+/** プロフィールの「お気に入り」ボタン。フォロー中の人だけに出す（U10）。 */
+@Composable
+internal fun FavoriteUserButton(pubkey: String) {
+    val session = com.nostr.torinos.account.LocalAccountSession.current ?: return
+    val followed by session.followRepository.followedPubkeys.collectAsState()
+    if (pubkey !in followed) return
+    val lists by session.feedUserLists.lists.collectAsState()
+    val isFavorite = pubkey in lists.favorites
+    val haptic = LocalHapticFeedback.current
+    IconButton(onClick = {
+        haptic.perform(toggleCue(turningOn = !isFavorite))
+        session.feedUserLists.setFavorite(pubkey, !isFavorite)
+    }) {
+        Icon(
+            if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+            contentDescription = if (isFavorite) "お気に入りユーザーから外す" else "お気に入りユーザーに追加",
+            tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 投稿の「⋯」の項目。フォロー中の人の投稿だけに出す。 */
+@Composable
+internal fun FavoriteUserMenuItem(
+    pubkey: String,
+    session: com.nostr.torinos.account.AccountSession,
+    closeMenu: () -> Unit,
+) {
+    val followed by session.followRepository.followedPubkeys.collectAsState()
+    if (pubkey !in followed) return
+    val lists by session.feedUserLists.lists.collectAsState()
+    val isFavorite = pubkey in lists.favorites
+    val haptic = LocalHapticFeedback.current
+    ActionDropdownMenuItem(
+        label = if (isFavorite) "お気に入りユーザーから外す" else "お気に入りユーザーに追加",
+        icon = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+        compact = true,
+        onClick = {
+            closeMenu()
+            haptic.perform(toggleCue(turningOn = !isFavorite))
+            session.feedUserLists.setFavorite(pubkey, !isFavorite)
+        },
+    )
+}

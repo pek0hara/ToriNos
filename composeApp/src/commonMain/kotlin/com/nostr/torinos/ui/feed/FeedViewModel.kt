@@ -147,6 +147,7 @@ class FeedViewModel(
     fun refreshReactions(eventId: String) = controller.refreshReactions(eventId)
     fun resetToLatest(request: Int): Boolean = controller.resetToLatest(request)
     fun updateAuthors(authors: List<String>?): Boolean = controller.updateAuthors(authors)
+    fun hasAuthors(authors: List<String>?): Boolean = controller.hasAuthors(authors)
     fun setAtTop(value: Boolean) = controller.setAtTop(value)
     fun startSubscriptions() = controller.startSubscriptions()
     fun stopSubscriptions(clearRefreshing: Boolean = true) = controller.stopSubscriptions(clearRefreshing)
