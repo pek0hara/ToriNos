@@ -135,6 +135,33 @@ class RelayListFetcherTest {
         assertNull(store.absent["a"])
     }
 
+    @Test
+    fun cancelledFetchReleasesTheBatchesNotStartedYet() = runTest {
+        val store = MemoryStore()
+        var blocks = true
+        val fetcher = RelayListFetcher(store, fetchBatch = { pubkeys ->
+            if (blocks) CompletableDeferred<Unit>().await()
+            RelayListBatch(pubkeys.map { relayList(it, 1) }, true)
+        }, now = { clock }, batchSize = 1)
+
+        // 1人目の取得中にやめる（アカウントの切り替えなど）。2人目はまだ始めていない。
+        val first = launch { fetcher.fetchMissing(listOf("a", "b")) }
+        runCurrent()
+        val waiting = launch { fetcher.fetchMissing(listOf("b")) }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+        assertTrue(waiting.isCompleted, "待っていた取得を残さない")
+
+        blocks = false
+        val retry = launch { fetcher.fetchMissing(listOf("a", "b")) }
+        runCurrent()
+        assertTrue(retry.isCompleted)
+        assertEquals(setOf("a", "b"), store.events.keys)
+        waiting.cancel()
+        retry.cancel()
+    }
+
     private class MemoryStore : RelayListStore {
         val events = mutableMapOf<String, NostrEvent>()
         val absent = mutableMapOf<String, Long>()

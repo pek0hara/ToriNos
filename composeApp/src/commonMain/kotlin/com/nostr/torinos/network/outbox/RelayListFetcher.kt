@@ -13,8 +13,10 @@ import com.nostr.torinos.network.normalizeRelayUrl
 import com.nostr.torinos.util.appLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -85,16 +87,22 @@ internal class RelayListFetcher(
             }
             targets.forEach { inFlight[it] = CompletableDeferred() }
         }
-        targets.chunked(batchSize).forEach { chunk ->
-            try {
-                fetchChunk(chunk)
-            } catch (cancelled: CancellationException) {
+        val unreleased = targets.toMutableSet()
+        try {
+            targets.chunked(batchSize).forEach { chunk ->
+                try {
+                    fetchChunk(chunk)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    appLog("[RelayListFetcher] fetch failed (${chunk.size}): ${error.message}")
+                }
                 release(chunk)
-                throw cancelled
-            } catch (error: Throwable) {
-                appLog("[RelayListFetcher] fetch failed (${chunk.size}): ${error.message}")
+                unreleased -= chunk.toSet()
             }
-            release(chunk)
+        } finally {
+            // 途中でやめたら、まだ始めていない分も「取得中」から外す。残すと、この起動の間は取り直せない。
+            if (unreleased.isNotEmpty()) withContext(NonCancellable) { release(unreleased) }
         }
         waits.forEach { it.await() }
     }
@@ -126,8 +134,8 @@ internal class RelayListFetcher(
         mutex.withLock { checked.forEach { checkedAt[it] = at } }
     }
 
-    private suspend fun release(chunk: List<String>) {
-        mutex.withLock { chunk.forEach { inFlight.remove(it)?.complete(Unit) } }
+    private suspend fun release(pubkeys: Collection<String>) {
+        mutex.withLock { pubkeys.forEach { inFlight.remove(it)?.complete(Unit) } }
     }
 
     private fun isFresh(at: Long?): Boolean = at != null && now() - at < ttlSeconds
