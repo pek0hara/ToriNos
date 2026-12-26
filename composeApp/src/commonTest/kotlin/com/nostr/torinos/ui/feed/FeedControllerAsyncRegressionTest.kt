@@ -1023,6 +1023,41 @@ class FeedControllerAsyncRegressionTest {
     }
 
     @Test
+    fun countsPostsArrivingAtTopUntilTheScreenConfirmsTheyAreVisible() = runTest {
+        val gateway = FakeGateway()
+        val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope, subscriptions = gateway)
+        runCurrent()
+        gateway.completeInitialFeedHistory()
+        runCurrent()
+        val live = gateway.liveSessions.single()
+        live.event(event("old", 10))
+        advanceTimeBy(151)
+        runCurrent()
+
+        // 位置を伝えない画面では、消せないので数えない。
+        live.event(event("first", 11, pubkey = "a"))
+        advanceTimeBy(151)
+        runCurrent()
+        assertEquals(0, controller.state.value.newPostCount)
+
+        // 先頭で届いた投稿は、一覧が位置を保つので上に隠れる。
+        controller.setAtTop(true)
+        live.event(event("second", 12, pubkey = "b"))
+        live.event(event("third", 13, pubkey = "c"))
+        advanceTimeBy(301)
+        runCurrent()
+        assertEquals(2, controller.state.value.newPostCount)
+        assertEquals(listOf("c", "b"), controller.state.value.newPostPubkeys)
+
+        controller.setAtTop(true)
+        advanceTimeBy(151)
+        runCurrent()
+        assertEquals(0, controller.state.value.newPostCount)
+        assertEquals(emptyList(), controller.state.value.newPostPubkeys)
+        controller.close()
+    }
+
+    @Test
     fun newPostCountResetsWhenReturningToTop() = runTest {
         val gateway = FakeGateway()
         val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope, subscriptions = gateway)

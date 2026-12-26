@@ -2,6 +2,8 @@ package com.nostr.torinos.ui.components
 
 import com.nostr.torinos.model.*
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.clickable
@@ -145,6 +147,17 @@ fun NoteTimeline(
         }
             .distinctUntilChanged()
             .collect { atTop -> currentOnAtTopChanged.value(atTop) }
+    }
+    // 先頭で届いた新着も数えられている。一覧が動かず、その投稿が見えているなら数を消す。
+    val currentNewPostCount = rememberUpdatedState(state.newPostCount)
+    LaunchedEffect(timelineListState, atTopReportKey) {
+        snapshotFlow { currentNewPostCount.value > 0 && timelineListState.isShowingTop() }
+            .collectLatest { seen ->
+                if (!seen) return@collectLatest
+                // 投稿が並び、位置が決まるのを待つ。上に隠れたのなら、この間に取り消される。
+                delay(NewPostsSeenDelayMillis)
+                currentOnAtTopChanged.value(true)
+            }
     }
     var handledScrollToTopRequest by rememberSaveable {
         mutableStateOf(scrollToTopRequest)
@@ -575,9 +588,12 @@ fun NoteTimeline(
             TimelineList(Modifier.fillMaxSize())
         }
 
-        if (state.newPostCount > 0 && isTopOverlayVisible) {
+        val isShowingTop by remember(timelineListState) { derivedStateOf { timelineListState.isShowingTop() } }
+        if (state.newPostCount > 0 && isTopOverlayVisible && !isShowingTop) {
             NewPostsButton(
                 count = state.newPostCount,
+                pubkeys = state.newPostPubkeys,
+                profiles = state.profiles,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset { IntOffset(0, visibleTopInsetPx(extra = 8.dp)) }
@@ -590,9 +606,16 @@ fun NoteTimeline(
     }
 }
 
+private fun LazyListState.isShowingTop(): Boolean =
+    firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0
+
+private const val NewPostsSeenDelayMillis = 300L
+
 @Composable
 private fun NewPostsButton(
     count: Int,
+    pubkeys: List<String>,
+    profiles: Map<String, com.nostr.torinos.model.NostrProfile>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -614,6 +637,22 @@ private fun NewPostsButton(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(4.dp))
+            // だれの投稿かが、押す前にわかるようにする。
+            if (pubkeys.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                    pubkeys.forEach { pubkey ->
+                        val profile = profiles[pubkey]
+                        com.nostr.torinos.ui.profile.AvatarCircle(
+                            pubkey = pubkey,
+                            name = profile?.bestName,
+                            pictureUrl = profile?.picture,
+                            size = 22,
+                            modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 text = "新しい投稿 ${count.coerceAtMost(99)}${if (count > 99) "+" else ""}件",
                 style = MaterialTheme.typography.labelMedium,

@@ -113,6 +113,8 @@ internal fun FeedUserBar(
     profiles: Map<String, NostrProfile>,
     filter: FollowingFilter,
     favorites: Set<String>,
+    /** まだ見ていない投稿がある人。 */
+    unread: Set<String>,
     onSelectFavorites: () -> Unit,
     onSelectPerson: (String) -> Unit,
     onSetFavorite: (pubkey: String, favorite: Boolean) -> Unit,
@@ -177,6 +179,7 @@ internal fun FeedUserBar(
                     dimmed = filter != FollowingFilter.All && filter != FollowingFilter.Person(pubkey),
                     isFavorite = pubkey in favorites,
                     isPinned = pubkey in order.pinned,
+                    isUnread = pubkey in unread,
                     menuOpen = openMenuKey == pubkey,
                     onMenuOpenChange = { openMenuKey = if (it) pubkey else null },
                     onClick = { onSelectPerson(pubkey) },
@@ -294,6 +297,7 @@ private fun PersonItem(
     dimmed: Boolean,
     isFavorite: Boolean,
     isPinned: Boolean,
+    isUnread: Boolean,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -306,7 +310,11 @@ private fun PersonItem(
     Box(modifier) {
         BarItem(
             description = "${profile?.bestName ?: pubkey.take(8)}の投稿",
-            state = listOfNotNull("お気に入り".takeIf { isFavorite }, "列に固定中".takeIf { isPinned })
+            state = listOfNotNull(
+                "未読あり".takeIf { isUnread },
+                "お気に入り".takeIf { isFavorite },
+                "列に固定中".takeIf { isPinned },
+            )
                 .joinToString("、").takeIf { it.isNotEmpty() },
             selected = selected,
             dimmed = dimmed,
@@ -314,6 +322,18 @@ private fun PersonItem(
             onLongClick = { onMenuOpenChange(true) },
         ) {
             AvatarCircle(pubkey = pubkey, name = profile?.bestName, pictureUrl = profile?.picture, size = BAR_AVATAR_SIZE)
+        }
+        if (isUnread) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .alpha(if (dimmed) 0.4f else 1f)
+                    .size(12.dp)
+                    .background(MaterialTheme.colorScheme.background, CircleShape)
+                    .padding(2.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+            )
         }
         if (isFavorite) {
             Box(

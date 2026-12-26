@@ -112,3 +112,26 @@ internal class FeedUserBarViewModel : ViewModel() {
         shownRecent = reconcileFollowOrder(shownRecent, desired, allowReorder).order
     }
 }
+
+/**
+ * 絞り込んだフィードが届くまでの間、全員用のフィードが持っている投稿で作る仮の表示。該当する投稿がなければ null。
+ * リポストは、元の作者ではなくリポストした人の投稿として扱う（絞り込んだフィードと同じ）。
+ */
+internal fun FeedViewModel.UiState.seedFor(authors: Set<String>): FeedViewModel.UiState? {
+    val matching = events.filter { (repostedByPubkeys[it.id] ?: it.pubkey) in authors }
+    if (matching.isEmpty()) return null
+    return copy(
+        events = matching,
+        isInitialLoad = false,
+        initialFeedState = FeedViewModel.InitialFeedState.ContentReady,
+        // 続きは絞り込んだフィードが読む。読み込み中の表示だけを出す。
+        canLoadMore = false,
+        isLoadingMore = true,
+        requiresExplicitLoadMore = false,
+        hasOlderStoredEvents = false,
+        hasNewerStoredEvents = false,
+        isRefreshing = false,
+        newPostCount = 0,
+        newPostPubkeys = emptyList(),
+    )
+}

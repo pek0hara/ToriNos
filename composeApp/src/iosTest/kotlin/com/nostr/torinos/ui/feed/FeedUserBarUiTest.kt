@@ -58,6 +58,7 @@ class FeedUserBarUiTest {
                 profiles = profiles,
                 filter = filter(),
                 favorites = setOf(keys[0], keys[2]),
+                unread = setOf(keys[1], keys[2]),
                 onSelectFavorites = { calls.star++ },
                 onSelectPerson = { calls.people += it },
                 onSetFavorite = { key, value -> calls.favorites += key to value },
@@ -155,6 +156,58 @@ class FeedUserBarUiTest {
         waitForIdle()
 
         assertEquals(20, listState.firstVisibleItemIndex)
+    }
+
+    /** 先頭で届いた新着は上に隠れるので、ボタンで知らせる。隠れていなければ数を消してもらう。 */
+    @Test
+    fun postArrivingAtTopShowsTheButton() = runComposeUiTest {
+        fun post(i: Int) = NostrEvent(i.toString().padStart(64, '0'), keys[i % 4], 10_000L + i, 1, emptyList(), "note $i", "")
+        val listState = LazyListState()
+        val reports = mutableListOf<Boolean>()
+        var state by mutableStateOf(
+            FeedViewModel.UiState(
+                events = (20 downTo 1).map(::post), profiles = profiles, isInitialLoad = false,
+                initialFeedState = FeedViewModel.InitialFeedState.ContentReady,
+            ),
+        )
+        setContent {
+            NostrTheme {
+                NoteTimeline(
+                    state = state, ownPubkey = null, onUserClick = {}, onLoadMore = {},
+                    onLike = { _, _ -> }, onUnlike = {}, onEmojiReact = { _, _, _ -> }, onEmojiUnreact = { _, _ -> },
+                    onDelete = {}, onRepost = {}, onUnrepost = {}, onReport = { _, _, _ -> },
+                    modifier = Modifier.size(390.dp, 700.dp), listState = listState,
+                    onAtTopChanged = {
+                        reports += it
+                        if (it) state = state.copy(newPostCount = 0, newPostPubkeys = emptyList())
+                    },
+                )
+            }
+        }
+        waitForIdle()
+        state = state.copy(
+            events = listOf(post(22), post(21)) + state.events,
+            newPostCount = 2, newPostPubkeys = listOf(keys[2], keys[1]),
+        )
+        waitForIdle()
+        mainClock.advanceTimeBy(1_000)
+
+        assertEquals(2, listState.firstVisibleItemIndex)
+        onNodeWithText("新しい投稿 2件").assertExists()
+        saveImage("newposts")
+        onNodeWithText("新しい投稿 2件").performClick()
+        waitForIdle()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, state.newPostCount)
+
+        // 一覧が動かず、先頭が見えたままなら、もう一度知らせて数を消す。
+        reports.clear()
+        state = state.copy(newPostCount = 1)
+        waitForIdle()
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(listOf(true), reports)
+        assertEquals(0, state.newPostCount)
     }
 
     /** 見た目の確認用。環境変数 FEED_USER_BAR_SHOTS に置き場所を渡したときだけ書き出す。 */

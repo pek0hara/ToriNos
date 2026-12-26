@@ -115,6 +115,60 @@ class FeedUserBarTest {
     }
 
     @Test
+    fun seedKeepsOnlyPostsAndRepostsByTheSelectedPeople() {
+        val state = FeedViewModel.UiState(
+            events = listOf(note("1", "a", 30), note("2", "b", 20), note("3", "a", 10)),
+            // 2 は a が、3 は c がリポストした。
+            repostedByPubkeys = mapOf("2" to "a", "3" to "c"),
+            newPostCount = 4,
+            canLoadMore = true,
+        )
+
+        val seed = state.seedFor(setOf("a"))!!
+        assertEquals(listOf("1", "2"), seed.events.map { it.id })
+        assertEquals(0, seed.newPostCount)
+        assertFalse(seed.canLoadMore)
+        assertNull(state.seedFor(setOf("nobody")))
+    }
+
+    @Test
+    fun unreadStartsFromFirstUseAndClearsWhenSeen() {
+        val seen = FeedUserSeen(since = 100)
+        assertFalse(seen.isUnread("a", 100))
+        assertEquals(true, seen.isUnread("a", 101))
+
+        val after = seen.withSeen(listOf(note("1", "a", 101), note("0", "b", 50)))
+        assertFalse(after.isUnread("a", 101))
+        assertEquals(true, after.isUnread("a", 102))
+        assertEquals(setOf("a"), after.seenAt.keys)
+        assertSame(after, after.withSeen(listOf(note("1", "a", 101))))
+        assertEquals(setOf("z"), seen.withSeen(listOf(note("1", "y", 101), note("2", "z", 102)), limit = 1).seenAt.keys)
+    }
+
+    @Test
+    fun seenIsRestoredIncludingPostsSeenBeforeLoading() = runTest {
+        val storage = object : FeedUserSeenStorage {
+            var saved: FeedUserSeen? = null
+            var saves = 0
+            override suspend fun load(ownPubkey: String) = saved
+            override suspend fun save(ownPubkey: String, seen: FeedUserSeen) { saved = seen; saves++ }
+        }
+        val store = FeedUserSeenStore("me", this, storage, now = { 100 })
+        store.markSeen(listOf(note("1", "a", 101)))
+        assertNull(store.seen.value)
+        store.start()
+        advanceUntilIdle()
+        store.markSeen(listOf(note("2", "b", 102)))
+        store.markSeen(listOf(note("3", "c", 103)))
+        advanceUntilIdle()
+        assertEquals(2, storage.saves, "続けて見た分は1回で保存する")
+
+        val reloaded = FeedUserSeenStore("me", this, storage, now = { 999 }).also { it.start() }
+        advanceUntilIdle()
+        assertEquals(FeedUserSeen(100, mapOf("a" to 101L, "b" to 102L, "c" to 103L)), reloaded.seen.value)
+    }
+
+    @Test
     fun savesPerAccountAndReloads() = runTest {
         val storage = FakeStorage()
         val store = FeedUserListStore("me", this, storage).also { it.start() }

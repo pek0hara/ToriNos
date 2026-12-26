@@ -262,6 +262,8 @@ class AccountSession internal constructor(
         ),
         ensureActive = ::ensureActive,
     )
+    /** ユーザーの列の未読の印。端末内だけに保存する。 */
+    internal val feedUserSeen = com.nostr.torinos.ui.feed.FeedUserSeenStore(pubkey, resources.scope)
     /** Zap の送信。セッションのスコープで動き、アカウントの切り替えで支払い待ちも捨てる。 */
     val zaps: com.nostr.torinos.zap.ZapSender by lazy { com.nostr.torinos.zap.createZapSender(this, resources.scope) }
     private var repositoriesStarted = false
@@ -284,6 +286,7 @@ class AccountSession internal constructor(
         resources.onClose(followRepository::close)
         resources.onBeforeClose(privateMuteListStore::closeAndFlush)
         resources.onBeforeClose(feedUserLists::flush)
+        resources.onBeforeClose(feedUserSeen::flush)
         resources.onClose { com.nostr.torinos.engagement.EngagementStore.shared.releaseLocalSession(sessionId) }
         resources.onClose(relayListSynchronizer::close)
         resources.onClose(emojiPreferenceSync::close)
@@ -318,6 +321,7 @@ class AccountSession internal constructor(
         pinnedNotes.start()
         bookmarks.start()
         feedUserLists.start()
+        feedUserSeen.start()
         badges.start()
         badgeIssuer.start()
         // 自分の鍵なら、起動時から DM を受信してフッターに未読を出す。外部 signer はチャットタブを開いたとき（§8.4.4）。

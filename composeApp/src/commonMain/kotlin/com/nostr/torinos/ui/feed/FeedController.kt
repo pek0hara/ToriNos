@@ -202,11 +202,14 @@ internal class FeedController(
     /** UI から「先頭にいるか」の境界値だけを受け取る。高頻度なスクロール位置そのものは渡さない。 */
     private var isAtTop = true
 
+    /** 一覧の位置を伝える画面か。伝えない画面（プロフィールなど）では、消せないので新着を数えない。 */
+    private var reportsPosition = false
+
     fun setAtTop(value: Boolean) {
-        if (isAtTop == value) return
+        reportsPosition = true
         isAtTop = value
         if (value && currentFeedState().newPostCount != 0) {
-            setFeedState(currentFeedState().copy(newPostCount = 0), immediate = false)
+            setFeedState(currentFeedState().copy(newPostCount = 0, newPostPubkeys = emptyList()), immediate = false)
         }
     }
     private fun launch(
@@ -1923,15 +1926,22 @@ internal class FeedController(
         val additions = pendingTimelineEvents.values.toList()
         pendingTimelineEvents.clear()
         // 当時のタイムラインで上に足す分は新着ではない（T4 第2版）。
-        if (!isAtTop && historyUntil == null) {
+        // 先頭にいるときも数える。一覧は読んでいた投稿の位置を保つので、先頭で届いた投稿も上に隠れる。
+        // 実際に先頭が見えたままなら、画面が setAtTop(true) を送り直して消す。
+        if ((reportsPosition || !isAtTop) && historyUntil == null) {
             val cur = currentFeedState()
             // 過去ページ(loadMore)も同じ経路で流れ込むため、現在の最上部より新しいものだけを新着として数える。
             val newestSortTime = cur.events.firstOrNull()?.let { eventSortTimes[it.id] ?: it.createdAt }
-            val newCount = if (newestSortTime == null) 0 else additions.count {
+            val newPosts = if (newestSortTime == null) emptyList() else additions.filter {
                 (eventSortTimes[it.id] ?: it.createdAt) > newestSortTime
             }
-            if (newCount > 0) {
-                setFeedState(cur.copy(newPostCount = cur.newPostCount + newCount), immediate = false)
+            if (newPosts.isNotEmpty()) {
+                // リポストは、投稿した人ではなくリポストした人を出す。
+                val pubkeys = sortTimelineEvents(newPosts).map { cur.repostedByPubkeys[it.id] ?: it.pubkey }
+                setFeedState(cur.copy(
+                    newPostCount = cur.newPostCount + newPosts.size,
+                    newPostPubkeys = (pubkeys + cur.newPostPubkeys).distinct().take(MAX_NEW_POST_PUBKEYS),
+                ), immediate = false)
             }
         }
         updateEvents(immediate = true) { sortTimelineEvents(rawEvents.values.filter { !isFiltered(it) }) }
@@ -2222,6 +2232,9 @@ internal class FeedController(
     companion object {
         private val DISPLAY_EVENT_KINDS = linkedSetOf(1, COMMENT_EVENT_KIND)
         private const val FEED_PAGE_SIZE = 30
+
+        /** 「新しい投稿 N件」に出すアイコンの数。 */
+        private const val MAX_NEW_POST_PUBKEYS = 3
         /** 差分取得でこれを超えて新着が増えたら打ち切る。表示上限 (800 件) より十分小さく取る。 */
         private const val MAX_FEED_SYNC_EVENTS = 500
         private const val ALL_RELAYS_SYNC_KEY = ""

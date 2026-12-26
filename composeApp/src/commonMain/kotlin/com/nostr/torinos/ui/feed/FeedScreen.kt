@@ -202,6 +202,14 @@ fun FeedScreen(
         is FollowingFilter.Favorites -> userBar.favoritesListState
         is FollowingFilter.Person -> userBar.personListState
     }
+    val userSeen = accountSession?.feedUserSeen?.seen?.collectAsState()?.value
+    val unreadUsers = remember(userSeen, userBar.latestPostAt, userBarOrder) {
+        (userBarOrder.pinned + userBarOrder.recent).filterTo(mutableSetOf()) { pubkey ->
+            userSeen != null && userBar.latestPostAt[pubkey]?.let { userSeen.isUnread(pubkey, it) } == true
+        }
+    }
+    // 絞り込んだ直後に、取得済みの投稿を先に出すために使う。
+    var everyoneViewModel by remember { mutableStateOf<FeedViewModel?>(null) }
     var showFavoritesSheet by remember { mutableStateOf(false) }
     var showPinnedSheet by remember { mutableStateOf(false) }
     val userBarSnackbar = remember { SnackbarHostState() }
@@ -668,6 +676,7 @@ fun FeedScreen(
                         profiles = rememberFeedUserBarProfiles(userBarOrder),
                         filter = followingFilter,
                         favorites = userLists.favorites.toSet(),
+                        unread = unreadUsers,
                         onSelectFavorites = {
                             if (shownFavorites.isEmpty()) {
                                 showFavoritesSheet = true
@@ -758,6 +767,8 @@ fun FeedScreen(
                                 listState = followingListState,
                                 showTimeline = followingFilter == FollowingFilter.All,
                                 onEventsChanged = if (canFilterFollowing) userBar::onEvents else null,
+                                onPostsSeen = accountSession?.feedUserSeen?.let { it::markSeen },
+                                onViewModel = { everyoneViewModel = it },
                                 showPostRequest = deliveredShowPostRequest.takeIf { visibleFeedTab == FeedTab.Following },
                                 onRefresh = {
                                     if (followingFeedMode == FollowingFeedMode.Following) {
@@ -779,6 +790,8 @@ fun FeedScreen(
                                             else -> shownFavorites.sorted()
                                         },
                                         hideUntilAuthorsApplied = true,
+                                        seedViewModel = everyoneViewModel,
+                                        onPostsSeen = accountSession?.feedUserSeen?.let { it::markSeen },
                                         relayUrl = null,
                                         includeRepostsInFeed = true,
                                         hashtag = null,
@@ -973,6 +986,11 @@ internal fun FeedTimelinePane(
     onEventsChanged: ((List<NostrEvent>) -> Unit)? = null,
     /** 著者を差し替えるまでスケルトンにする。使い回す ViewModel に残る、前の人の投稿を見せない。 */
     hideUntilAuthorsApplied: Boolean = false,
+    /** 最初の投稿が届くまで、このフィードが持つ該当者の投稿を出す。その間の操作もこちらへ渡す。 */
+    seedViewModel: FeedViewModel? = null,
+    /** 画面に出た投稿。[listState] を渡したときだけ呼ぶ。 */
+    onPostsSeen: ((List<NostrEvent>) -> Unit)? = null,
+    onViewModel: ((FeedViewModel) -> Unit)? = null,
 ) {
     val viewModel: FeedViewModel = accountSessionViewModel(
         key = viewModelKey,
@@ -1023,6 +1041,7 @@ internal fun FeedTimelinePane(
                 }
         }
     }
+    if (onViewModel != null) androidx.compose.runtime.SideEffect { onViewModel(viewModel) }
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var resetToTopRequest by remember(viewModel) { mutableIntStateOf(0) }
@@ -1072,14 +1091,54 @@ internal fun FeedTimelinePane(
     }
 
     if (!showTimeline) return
-    if (hideUntilAuthorsApplied && !areAuthorsApplied) {
+    val waitsForFirstPosts = !areAuthorsApplied || (state.events.isEmpty() && state.isInitialLoad)
+    val seed = if (seedViewModel != null && waitsForFirstPosts) {
+        val everyone by seedViewModel.state.collectAsState()
+        remember(everyone, authorPubkeys) { everyone.seedFor(authorPubkeys.orEmpty().toSet()) }
+    } else {
+        null
+    }
+    if (hideUntilAuthorsApplied && !areAuthorsApplied && seed == null) {
         NoteSkeletonList(contentPadding = contentPadding, modifier = Modifier.fillMaxSize())
         return
+    }
+    val shownState = seed ?: state
+    val shownViewModel = if (seed != null && seedViewModel != null) seedViewModel else viewModel
+    // 先に出したら、本来の投稿に替わるときは段階表示をしない。出ている一覧が一度消えるため。
+    var wasSeeded by remember(viewModel, authorPubkeys) { mutableStateOf(false) }
+    if (seed != null) wasSeeded = true
+    if (seedViewModel != null && listState != null) {
+        // 本来の投稿に替わるとき、先頭にいたら先頭のままにする。何もしないと、増えた新しい投稿が上に隠れる。
+        val seededLastTime = remember(viewModel) { booleanArrayOf(false) }
+        androidx.compose.runtime.SideEffect {
+            if (seededLastTime[0] && seed == null && listState.isAtAbsoluteTop()) listState.requestScrollToItem(0)
+            seededLastTime[0] = seed != null
+        }
+    }
+    if (onPostsSeen != null && listState != null && isActive) {
+        val currentEvents = rememberUpdatedState(shownState.events)
+        val currentOnPostsSeen = rememberUpdatedState(onPostsSeen)
+        val density = LocalDensity.current
+        val bottomPaddingPx = with(density) { contentPadding.calculateBottomPadding().roundToPx() }
+        val minVisiblePx = with(density) { SeenMinVisibleHeight.roundToPx() }
+        LaunchedEffect(listState, bottomPaddingPx) {
+            snapshotFlow {
+                val info = listState.layoutInfo
+                // ヘッダーの下に隠れている分は、見たことにしない（offset はヘッダーの下端が0）。
+                info.visibleItemsInfo.filter { item ->
+                    val top = item.offset.coerceAtLeast(0)
+                    val bottom = (item.offset + item.size).coerceAtMost(info.viewportEndOffset - bottomPaddingPx)
+                    bottom - top >= minOf(minVisiblePx, item.size)
+                }.mapNotNullTo(mutableSetOf()) { it.key as? String }
+            }
+                .distinctUntilChanged()
+                .collect { ids -> currentOnPostsSeen.value(currentEvents.value.filter { it.id in ids }) }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NoteTimeline(
-            state = state,
+            state = shownState,
             ownPubkey = ownPubkey,
             onUserClick = onUserClick,
             onLoadMore = viewModel::loadMore,
@@ -1091,11 +1150,11 @@ internal fun FeedTimelinePane(
                 shouldStageInitialEvents = true
                 resetToTopRequest++
             },
-            onLike = viewModel::react,
-            onUnlike = viewModel::unreact,
-            onEmojiReact = viewModel::reactWithEmoji,
-            onEmojiUnreact = viewModel::unreactWithEmoji,
-            onDelete = viewModel::deleteEvent,
+            onLike = shownViewModel::react,
+            onUnlike = shownViewModel::unreact,
+            onEmojiReact = shownViewModel::reactWithEmoji,
+            onEmojiUnreact = shownViewModel::unreactWithEmoji,
+            onDelete = shownViewModel::deleteEvent,
             modifier = modifier,
             contentPadding = contentPadding,
             topOverlayVisibility = topOverlayVisibility,
@@ -1103,10 +1162,10 @@ internal fun FeedTimelinePane(
             onOpenReplies = onOpenReplies,
             onOpenLikes = onOpenLikes,
             onOpenReposts = onOpenReposts,
-            onRefreshReactions = viewModel::refreshReactions,
-            onRepost = viewModel::repost,
-            onUnrepost = viewModel::unrepost,
-            onReport = viewModel::reportEvent,
+            onRefreshReactions = shownViewModel::refreshReactions,
+            onRepost = shownViewModel::repost,
+            onUnrepost = shownViewModel::unrepost,
+            onReport = shownViewModel::reportEvent,
             onHashtagClick = onHashtagClick,
             scrollToTopRequest = scrollToTopRequest,
             resetToTopRequest = resetToTopRequest,
@@ -1114,10 +1173,10 @@ internal fun FeedTimelinePane(
             initialPostId = initialPostId,
             initialPostSearchDone = isAutoLoadOlderDone,
             listState = listState,
-            isRefreshing = state.isRefreshing,
+            isRefreshing = shownState.isRefreshing,
             emptyStateDelayMillis = 500L,
             eventEnterFadeMillis = 150,
-            stageInitialEvents = shouldStageInitialEvents,
+            stageInitialEvents = shouldStageInitialEvents && !wasSeeded,
             onAtTopChanged = viewModel::setAtTop,
             atTopReportKey = viewModel,
             startupTraceName = startupTraceName,
@@ -1143,6 +1202,9 @@ private data class AutoLoadOlderState(
 )
 
 private const val AUTO_LOAD_OLDER_MAX_PAGES = 10
+
+/** 投稿がこの高さだけ見えたら、見たことにする。 */
+private val SeenMinVisibleHeight = 40.dp
 
 /** 投稿したばかりの投稿を一覧で見せる要求。[sequence] は要求ごとに増やす。 */
 data class ShowPostRequest(val sequence: Int, val eventId: String)
