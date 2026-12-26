@@ -94,8 +94,6 @@ class FeedViewModel(
         val isRefreshing: Boolean = false,
         val historyRequestGeneration: Int = 0,
         val newPostCount: Int = 0,
-        /** 新着を投稿（リポスト）した人。新しい順に数人だけ。 */
-        val newPostPubkeys: List<String> = emptyList(),
     ) {
         fun isLiked(eventId: String): Boolean = likedReactions.containsKey(eventId) ||
             pendingEngagementOperations[eventId]?.get(EngagementSlot.Reaction)?.request is EngagementRequest.AddLike

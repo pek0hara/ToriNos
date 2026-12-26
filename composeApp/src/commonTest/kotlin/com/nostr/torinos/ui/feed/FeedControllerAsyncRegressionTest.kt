@@ -1047,13 +1047,11 @@ class FeedControllerAsyncRegressionTest {
         advanceTimeBy(301)
         runCurrent()
         assertEquals(2, controller.state.value.newPostCount)
-        assertEquals(listOf("c", "b"), controller.state.value.newPostPubkeys)
 
         controller.setAtTop(true)
         advanceTimeBy(151)
         runCurrent()
         assertEquals(0, controller.state.value.newPostCount)
-        assertEquals(emptyList(), controller.state.value.newPostPubkeys)
         controller.close()
     }
 

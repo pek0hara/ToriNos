@@ -179,7 +179,7 @@ class FeedUserBarUiTest {
                     modifier = Modifier.size(390.dp, 700.dp), listState = listState,
                     onAtTopChanged = {
                         reports += it
-                        if (it) state = state.copy(newPostCount = 0, newPostPubkeys = emptyList())
+                        if (it) state = state.copy(newPostCount = 0)
                     },
                 )
             }
@@ -187,7 +187,7 @@ class FeedUserBarUiTest {
         waitForIdle()
         state = state.copy(
             events = listOf(post(22), post(21)) + state.events,
-            newPostCount = 2, newPostPubkeys = listOf(keys[2], keys[1]),
+            newPostCount = 2,
         )
         waitForIdle()
         mainClock.advanceTimeBy(1_000)

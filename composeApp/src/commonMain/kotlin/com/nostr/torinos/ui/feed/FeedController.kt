@@ -209,7 +209,7 @@ internal class FeedController(
         reportsPosition = true
         isAtTop = value
         if (value && currentFeedState().newPostCount != 0) {
-            setFeedState(currentFeedState().copy(newPostCount = 0, newPostPubkeys = emptyList()), immediate = false)
+            setFeedState(currentFeedState().copy(newPostCount = 0), immediate = false)
         }
     }
     private fun launch(
@@ -1932,16 +1932,11 @@ internal class FeedController(
             val cur = currentFeedState()
             // 過去ページ(loadMore)も同じ経路で流れ込むため、現在の最上部より新しいものだけを新着として数える。
             val newestSortTime = cur.events.firstOrNull()?.let { eventSortTimes[it.id] ?: it.createdAt }
-            val newPosts = if (newestSortTime == null) emptyList() else additions.filter {
+            val newCount = if (newestSortTime == null) 0 else additions.count {
                 (eventSortTimes[it.id] ?: it.createdAt) > newestSortTime
             }
-            if (newPosts.isNotEmpty()) {
-                // リポストは、投稿した人ではなくリポストした人を出す。
-                val pubkeys = sortTimelineEvents(newPosts).map { cur.repostedByPubkeys[it.id] ?: it.pubkey }
-                setFeedState(cur.copy(
-                    newPostCount = cur.newPostCount + newPosts.size,
-                    newPostPubkeys = (pubkeys + cur.newPostPubkeys).distinct().take(MAX_NEW_POST_PUBKEYS),
-                ), immediate = false)
+            if (newCount > 0) {
+                setFeedState(cur.copy(newPostCount = cur.newPostCount + newCount), immediate = false)
             }
         }
         updateEvents(immediate = true) { sortTimelineEvents(rawEvents.values.filter { !isFiltered(it) }) }
@@ -2232,9 +2227,6 @@ internal class FeedController(
     companion object {
         private val DISPLAY_EVENT_KINDS = linkedSetOf(1, COMMENT_EVENT_KIND)
         private const val FEED_PAGE_SIZE = 30
-
-        /** 「新しい投稿 N件」に出すアイコンの数。 */
-        private const val MAX_NEW_POST_PUBKEYS = 3
         /** 差分取得でこれを超えて新着が増えたら打ち切る。表示上限 (800 件) より十分小さく取る。 */
         private const val MAX_FEED_SYNC_EVENTS = 500
         private const val ALL_RELAYS_SYNC_KEY = ""

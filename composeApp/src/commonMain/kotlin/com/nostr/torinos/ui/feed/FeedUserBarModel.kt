@@ -132,6 +132,5 @@ internal fun FeedViewModel.UiState.seedFor(authors: Set<String>): FeedViewModel.
         hasNewerStoredEvents = false,
         isRefreshing = false,
         newPostCount = 0,
-        newPostPubkeys = emptyList(),
     )
 }

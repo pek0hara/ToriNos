@@ -2,8 +2,6 @@ package com.nostr.torinos.ui.components
 
 import com.nostr.torinos.model.*
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.clickable
@@ -592,8 +590,6 @@ fun NoteTimeline(
         if (state.newPostCount > 0 && isTopOverlayVisible && !isShowingTop) {
             NewPostsButton(
                 count = state.newPostCount,
-                pubkeys = state.newPostPubkeys,
-                profiles = state.profiles,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset { IntOffset(0, visibleTopInsetPx(extra = 8.dp)) }
@@ -614,8 +610,6 @@ private const val NewPostsSeenDelayMillis = 300L
 @Composable
 private fun NewPostsButton(
     count: Int,
-    pubkeys: List<String>,
-    profiles: Map<String, com.nostr.torinos.model.NostrProfile>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -637,22 +631,6 @@ private fun NewPostsButton(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(4.dp))
-            // だれの投稿かが、押す前にわかるようにする。
-            if (pubkeys.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-                    pubkeys.forEach { pubkey ->
-                        val profile = profiles[pubkey]
-                        com.nostr.torinos.ui.profile.AvatarCircle(
-                            pubkey = pubkey,
-                            name = profile?.bestName,
-                            pictureUrl = profile?.picture,
-                            size = 22,
-                            modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.primary, CircleShape),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(6.dp))
-            }
             Text(
                 text = "新しい投稿 ${count.coerceAtMost(99)}${if (count > 99) "+" else ""}件",
                 style = MaterialTheme.typography.labelMedium,

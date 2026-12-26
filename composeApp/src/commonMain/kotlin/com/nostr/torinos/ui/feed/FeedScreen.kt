@@ -767,7 +767,9 @@ fun FeedScreen(
                                 listState = followingListState,
                                 showTimeline = followingFilter == FollowingFilter.All,
                                 onEventsChanged = if (canFilterFollowing) userBar::onEvents else null,
-                                onPostsSeen = accountSession?.feedUserSeen?.let { it::markSeen },
+                                onPostsSeen = accountSession?.feedUserSeen?.takeIf { canFilterFollowing }?.let { store ->
+                                    { posts -> store.markSeen(posts, people = null) }
+                                },
                                 onViewModel = { everyoneViewModel = it },
                                 showPostRequest = deliveredShowPostRequest.takeIf { visibleFeedTab == FeedTab.Following },
                                 onRefresh = {
@@ -791,7 +793,15 @@ fun FeedScreen(
                                         },
                                         hideUntilAuthorsApplied = true,
                                         seedViewModel = everyoneViewModel,
-                                        onPostsSeen = accountSession?.feedUserSeen?.let { it::markSeen },
+                                        onPostsSeen = accountSession?.feedUserSeen?.let { store ->
+                                            { posts ->
+                                                val people = when (followingFilter) {
+                                                    is FollowingFilter.Person -> setOf(followingFilter.pubkey)
+                                                    else -> shownFavorites.toSet()
+                                                }
+                                                store.markSeen(posts, people)
+                                            }
+                                        },
                                         relayUrl = null,
                                         includeRepostsInFeed = true,
                                         hashtag = null,

@@ -20,21 +20,31 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * ユーザーの列の未読の印に使う、人ごとの「見た投稿のうち最新の時刻」（docs/feed-user-bar-design.md「未読の印」）。
- * [since] は使い始めた時刻。それより前の投稿は見たことにし、初めて使うときに全員へ印が付くのを防ぐ。
+ * ユーザーの列の未読の印に使う、「どこまで見たか」（docs/feed-user-bar-design.md「未読の印」）。
+ *
+ * [since] は、全員のフィードで見た投稿のうち最新の時刻。それより前の投稿は、だれのものも見たことにする。
+ * 1件ずつ消すと、列の印が歯抜けになるため。初めて使うときは、使い始めた時刻にする。
+ * [seenAt] は、絞り込んで見たときの人ごとの時刻。
  */
 @Serializable
 internal data class FeedUserSeen(val since: Long, val seenAt: Map<String, Long> = emptyMap()) {
     fun isUnread(pubkey: String, latestPostAt: Long): Boolean = latestPostAt > maxOf(since, seenAt[pubkey] ?: 0L)
 
-    /** 変わらなければ同じ値を返す。[limit] を超えたら、古いものから捨てる。 */
-    fun withSeen(events: List<NostrEvent>, limit: Int = MAX_PEOPLE): FeedUserSeen {
-        val newer = mergeLatestPostAt(seenAt, events.filter { it.createdAt > since })
-        if (newer === seenAt) return this
-        val kept = if (newer.size <= limit) newer else {
-            newer.entries.sortedByDescending { it.value }.take(limit).associate { it.key to it.value }
+    /**
+     * [events] が見えた。[people] は絞り込んでいる人で、null なら全員のフィード。変わらなければ同じ値を返す。
+     * 時計のずれた未来の投稿で、ほかの人のこれからの投稿まで見たことにしないよう、[now] までに抑える。
+     */
+    fun withSeen(events: List<NostrEvent>, people: Set<String>?, now: Long, limit: Int = MAX_PEOPLE): FeedUserSeen {
+        val seenUntil = minOf(events.maxOfOrNull { it.createdAt } ?: return this, now)
+        val nextSince = if (people == null) maxOf(since, seenUntil) else since
+        // 投稿した本人の分は、未来の時刻でもそのまま覚える。そうしないと印がいつまでも消えない。
+        var nextSeenAt = mergeLatestPostAt(seenAt, events.filter { it.createdAt > nextSince })
+        people?.forEach { person ->
+            if (seenUntil > maxOf(nextSince, nextSeenAt[person] ?: 0L)) nextSeenAt = nextSeenAt + (person to seenUntil)
         }
-        return copy(seenAt = kept)
+        if (nextSince == since && nextSeenAt == seenAt) return this
+        val kept = nextSeenAt.entries.filter { it.value > nextSince }.sortedByDescending { it.value }.take(limit)
+        return FeedUserSeen(nextSince, kept.associate { it.key to it.value })
     }
 
     companion object {
@@ -68,7 +78,7 @@ internal class FeedUserSeenStore(
 ) {
     private val stateLock = SynchronousLock()
     private val saveMutex = Mutex()
-    private val seenBeforeLoad = mutableListOf<NostrEvent>()
+    private val seenBeforeLoad = mutableListOf<Pair<List<NostrEvent>, Set<String>?>>()
     private var saved: FeedUserSeen? = null
     private var saveJob: Job? = null
     private var started = false
@@ -85,22 +95,25 @@ internal class FeedUserSeenStore(
             val stored = attempt("load") { storage.load(pubkey) }
             stateLock.withStateLock {
                 saved = stored
-                _seen.value = (stored ?: FeedUserSeen(since = now())).withSeen(seenBeforeLoad)
+                _seen.value = seenBeforeLoad.fold(stored ?: FeedUserSeen(since = now())) { value, (events, people) ->
+                    value.withSeen(events, people, now())
+                }
                 seenBeforeLoad.clear()
             }
             flush()
         }
     }
 
-    fun markSeen(events: List<NostrEvent>) {
+    /** [people] は絞り込んでいる人。全員のフィードなら null。 */
+    fun markSeen(events: List<NostrEvent>, people: Set<String>?) {
         if (events.isEmpty()) return
         stateLock.withStateLock {
             val current = _seen.value
             if (current == null) {
-                seenBeforeLoad += events
+                seenBeforeLoad += events to people
                 return
             }
-            val next = current.withSeen(events)
+            val next = current.withSeen(events, people, now())
             if (next === current) return
             _seen.value = next
             if (saveJob?.isActive == true) return

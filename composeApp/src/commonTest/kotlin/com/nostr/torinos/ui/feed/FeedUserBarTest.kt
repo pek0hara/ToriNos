@@ -132,17 +132,36 @@ class FeedUserBarTest {
     }
 
     @Test
-    fun unreadStartsFromFirstUseAndClearsWhenSeen() {
+    fun seeingAPostInTheFullFeedClearsEveryoneUpToIt() {
         val seen = FeedUserSeen(since = 100)
         assertFalse(seen.isUnread("a", 100))
         assertEquals(true, seen.isUnread("a", 101))
 
-        val after = seen.withSeen(listOf(note("1", "a", 101), note("0", "b", 50)))
-        assertFalse(after.isUnread("a", 101))
-        assertEquals(true, after.isUnread("a", 102))
-        assertEquals(setOf("a"), after.seenAt.keys)
-        assertSame(after, after.withSeen(listOf(note("1", "a", 101))))
-        assertEquals(setOf("z"), seen.withSeen(listOf(note("1", "y", 101), note("2", "z", 102)), limit = 1).seenAt.keys)
+        // 列は新しい順なので、印は必ず左から連続する。
+        val latest = listOf("a" to 150L, "b" to 140L, "c" to 130L, "d" to 120L)
+        val after = seen.withSeen(listOf(note("1", "b", 140)), people = null, now = 1_000)
+        assertEquals(listOf(true, false, false, false), latest.map { (who, at) -> after.isUnread(who, at) })
+        assertSame(after, after.withSeen(listOf(note("2", "d", 120)), people = null, now = 1_000))
+    }
+
+    @Test
+    fun seeingANarrowedFeedClearsOnlyThosePeople() {
+        val after = FeedUserSeen(since = 100).withSeen(listOf(note("1", "a", 150)), people = setOf("a", "b"), now = 1_000)
+        assertFalse(after.isUnread("a", 150))
+        assertFalse(after.isUnread("b", 140))
+        assertEquals(true, after.isUnread("b", 151))
+        assertEquals(true, after.isUnread("c", 110))
+
+        // 全員のフィードで追い越したら、人ごとの記録は要らない。
+        assertEquals(FeedUserSeen(200), after.withSeen(listOf(note("2", "z", 200)), people = null, now = 1_000))
+    }
+
+    @Test
+    fun postFromTheFutureDoesNotHideLaterPostsByOthers() {
+        val after = FeedUserSeen(since = 100).withSeen(listOf(note("1", "a", 9_999)), people = null, now = 200)
+        assertFalse(after.isUnread("a", 9_999))
+        assertFalse(after.isUnread("b", 200))
+        assertEquals(true, after.isUnread("b", 201))
     }
 
     @Test
@@ -153,13 +172,15 @@ class FeedUserBarTest {
             override suspend fun load(ownPubkey: String) = saved
             override suspend fun save(ownPubkey: String, seen: FeedUserSeen) { saved = seen; saves++ }
         }
-        val store = FeedUserSeenStore("me", this, storage, now = { 100 })
-        store.markSeen(listOf(note("1", "a", 101)))
+        var clock = 100L
+        val store = FeedUserSeenStore("me", this, storage, now = { clock })
+        store.markSeen(listOf(note("1", "a", 101)), setOf("a"))
         assertNull(store.seen.value)
         store.start()
         advanceUntilIdle()
-        store.markSeen(listOf(note("2", "b", 102)))
-        store.markSeen(listOf(note("3", "c", 103)))
+        clock = 200
+        store.markSeen(listOf(note("2", "b", 102)), setOf("b"))
+        store.markSeen(listOf(note("3", "c", 103)), setOf("c"))
         advanceUntilIdle()
         assertEquals(2, storage.saves, "続けて見た分は1回で保存する")
 
