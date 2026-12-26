@@ -94,8 +94,6 @@ class FeedViewModel(
         val initialFeedState: InitialFeedState = InitialFeedState.Loading,
         val isRefreshing: Boolean = false,
         val historyRequestGeneration: Int = 0,
-        /** 過去への取得で、一覧に出せるところまでそろった時刻。まだそろっていなければ null。 */
-        val historyRevealedThrough: Long? = null,
         val newPostCount: Int = 0,
     ) {
         fun isLiked(eventId: String): Boolean = likedReactions.containsKey(eventId) ||
@@ -134,6 +132,7 @@ class FeedViewModel(
         state = controller.state,
         rank = controller::rankByReactorsSince,
         isIncomplete = controller::isRankingIncomplete,
+        progress = controller::windowProgress,
         loadThrough = controller::loadThrough,
         nowSeconds = { Clock.System.now().epochSeconds },
     )

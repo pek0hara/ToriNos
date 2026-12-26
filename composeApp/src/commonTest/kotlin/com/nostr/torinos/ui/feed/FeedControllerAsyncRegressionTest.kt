@@ -3279,7 +3279,6 @@ class FeedControllerAsyncRegressionTest {
         runCurrent()
         gateway.completeInitialFeedHistory()
         runCurrent()
-        assertTrue(controller.state.value.historyRevealedThrough != null)
         val live = gateway.liveSessions.first()
         live.event(reactionTo("r1", TARGET_1, 100, pubkey = FOLLOW_A))
         live.event(reactionTo("r2", TARGET_1, 110, pubkey = FOLLOW_B))

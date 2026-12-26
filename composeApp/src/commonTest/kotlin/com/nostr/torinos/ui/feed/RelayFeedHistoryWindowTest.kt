@@ -56,12 +56,14 @@ class RelayFeedHistoryWindowTest {
             visible = 0
             val before = revealed!!
             assertTrue(before > 700L)
+            assertEquals(WindowProgress(idle = 2), coordinator.windowProgress(700L))
 
             coordinator.loadMore(HistoryWindow(through = 700L, pageSize = 500))
 
             assertEquals(listOf("wss://a", "wss://b"), gateway.requests.map { it.first }.sorted())
             assertTrue(gateway.requests.all { it.second == 500 })
             assertTrue(revealed!! <= 700L)
+            assertTrue(coordinator.windowProgress(700L).isLoaded)
 
             // 届いていれば、もう問い合わせない。
             gateway.requests.clear()

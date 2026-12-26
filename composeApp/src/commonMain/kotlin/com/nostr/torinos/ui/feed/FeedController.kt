@@ -617,6 +617,9 @@ internal class FeedController(
         relayHistoryCoordinator?.loadMore(HistoryWindow(through, WINDOW_PAGE_SIZE))
     }
 
+    /** [loadThrough] の進み。 */
+    fun windowProgress(through: Long): WindowProgress = relayHistoryCoordinator?.windowProgress(through) ?: WindowProgress()
+
     fun loadNewerStored() { shiftStoredWindow(older = false) }
 
     fun resetHistory() {
@@ -2148,7 +2151,6 @@ internal class FeedController(
     private fun revealHistoryThrough(createdAt: Long?) {
         if (createdAt == null) return
         historyRevealOldestAt = historyRevealOldestAt?.let { minOf(it, createdAt) } ?: createdAt
-        updateFeedState(immediate = false) { it.copy(historyRevealedThrough = historyRevealOldestAt) }
         rebuildFilteredEvents()
     }
 

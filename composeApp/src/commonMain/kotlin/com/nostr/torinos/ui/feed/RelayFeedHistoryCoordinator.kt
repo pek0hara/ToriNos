@@ -191,6 +191,28 @@ internal class RelayFeedHistoryCoordinator(
     }
 
     /**
+     * [through] の時刻まで届いたかを、リレーごとに数える。つながらない・失敗が続くリレーは数えない。
+     * 表示境界は遅いリレーを待たずに進むので、「そろったか」の判断には使えない。
+     */
+    fun windowProgress(through: Long): WindowProgress {
+        if (!active || paused || !started) return WindowProgress()
+        var idle = 0
+        var fetching = 0
+        var reached = 0
+        relays.values.forEach { relay ->
+            val isFetching = relay.session != null || relay.opening
+            when {
+                relay.hasCompletedInitialPage && (!relay.hasMore() || relay.coverage() <= through) -> reached++
+                relay.suppressed || relay.retryJob != null || relay.failureCount > 0 ||
+                    subscriptions.isRelayConnectionFailing(relay.lane.relayUrl) -> Unit
+                isFetching -> fetching++
+                relay.hasMore() -> idle++
+            }
+        }
+        return WindowProgress(idle, fetching, reached)
+    }
+
+    /**
      * タブを離れる間は通信だけ止め、リレーごとのカーソルは保持する。
      * 取得途中だったページは破棄し、[resume] で同じカーソルから取り直す。
      */
@@ -525,7 +547,8 @@ internal class RelayFeedHistoryCoordinator(
         // 差分取得は最後まで、遅れて応答したリレーは既に表示した範囲を埋め終わるまで続けて取得する。
         val floor = revealedThrough
         // 追いつきは数ページまでにし、残りは「もっと読む」に合わせて進める。
-        val behindRevealed = floor != null && relay.coverage() > floor &&
+        // 時刻を決めて読むページの続きは、頼んだ側が大きなページで頼み直す。
+        val behindRevealed = page?.windowed != true && floor != null && relay.coverage() > floor &&
             relay.catchUpPages < MAX_CATCH_UP_PAGES
         // 時刻を決めて読むページは、続きを頼んだ側が決める。
         val nothingVisible = succeeded && page?.windowed != true && revealsHistory && page?.visibleAdded == 0 && relay.hasMore()
@@ -833,6 +856,11 @@ private fun String.shortRelay(): String = removePrefix("wss://").removePrefix("w
 
 /** [through] の時刻まで、1回 [pageSize] 件で読む。 */
 internal data class HistoryWindow(val through: Long, val pageSize: Int)
+
+/** ある時刻までの取得の進み。まだ届いていないリレーを、続きを頼める [idle] と応答待ちの [fetching] に分ける。 */
+internal data class WindowProgress(val idle: Int = 0, val fetching: Int = 0, val reached: Int = 0) {
+    val isLoaded: Boolean get() = reached > 0 && idle == 0 && fetching == 0
+}
 
 internal data class RelayHistoryUiState(
     val isLoading: Boolean,

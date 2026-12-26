@@ -18,21 +18,20 @@ import kotlinx.coroutines.test.runTest
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReactionPopularRankerTest {
     private var now = 100_000L
-    private val since get() = now - ReactionPopularRanker.WINDOW_SECONDS
     private val state = MutableStateFlow(UiState())
     private var loads = 0
     private var incomplete = false
+    private var progress = WindowProgress(reached = 1)
     private var onLoad: () -> Unit = {}
 
     private fun note(id: String) =
         NostrEvent(id = id, pubkey = "p", createdAt = 1, kind = 1, tags = emptyList(), content = id, sig = "s")
 
-    private fun ready(vararg ids: String, through: Long? = since) = UiState(
+    private fun ready(vararg ids: String) = UiState(
         events = ids.map(::note),
         isInitialLoad = false,
         initialFeedState = InitialFeedState.ContentReady,
         canLoadMore = true,
-        historyRevealedThrough = through,
     )
 
     /** 並びは ID の順に決まるものとして、いつ決めるかだけを見る。 */
@@ -41,12 +40,13 @@ class ReactionPopularRankerTest {
         state = state,
         rank = { s, _ -> s.events.map { it.id }.sorted() },
         isIncomplete = { incomplete },
+        progress = { progress },
         loadThrough = { loads++; onLoad() },
         nowSeconds = { now },
     )
 
     private fun TestScope.quiet() {
-        advanceTimeBy(ReactionPopularRanker.FIRST_FRAME_MILLIS + ReactionPopularRanker.QUIET_MILLIS + 1)
+        advanceTimeBy(ReactionPopularRanker.FIRST_WAIT_MILLIS + ReactionPopularRanker.FIRST_FRAME_MILLIS + ReactionPopularRanker.QUIET_MILLIS + 1)
         runCurrent()
     }
 
@@ -58,48 +58,67 @@ class ReactionPopularRankerTest {
         assertNull(ranker.ranking.value)
 
         // 最初に届いた分はすぐ出し、落ち着いたら一度だけ並べ直す。
-        state.value = ready("b")
+        state.value = ready("b", "c", "d", "e", "f")
         runCurrent()
-        assertEquals(listOf("b"), ranker.ranking.value?.eventIds)
+        assertEquals(5, ranker.ranking.value?.eventIds?.size)
         advanceTimeBy(300)
-        state.value = ready("b", "a")
+        state.value = ready("b", "c", "d", "e", "f", "a")
         advanceTimeBy(300)
-        assertEquals(listOf("b"), ranker.ranking.value?.eventIds)
+        assertEquals(5, ranker.ranking.value?.eventIds?.size)
         quiet()
-        assertEquals(listOf("a", "b"), ranker.ranking.value?.eventIds)
+        assertEquals("a", ranker.ranking.value?.eventIds?.first())
         assertEquals(0, loads)
     }
 
     @Test
-    fun loadsOlderPagesUntilTheWindowIsCovered() = runTest {
-        state.value = ready("a", through = since + 200)
-        onLoad = {
-            val s = state.value
-            state.value = s.copy(
-                historyRevealedThrough = s.historyRevealedThrough!! - 100,
-                historyRequestGeneration = s.historyRequestGeneration + 1,
-            )
-        }
+    fun loadsUntilEveryReachableRelayCoversTheWindow() = runTest {
+        state.value = ready("a", "b", "c", "d", "e")
+        progress = WindowProgress(idle = 2, reached = 1)
+        onLoad = { progress = if (loads == 1) WindowProgress(idle = 1, reached = 2) else WindowProgress(reached = 3) }
         val ranker = ranker()
         ranker.start()
         runCurrent()
-        quiet()
+        // 仮の並びはすぐ出し、読み込み中とする。
+        assertEquals(RankingStatus.Loading, ranker.ranking.value?.status)
+        advanceTimeBy(2_000)
         assertEquals(2, loads)
-        assertEquals(listOf("a"), ranker.ranking.value?.eventIds)
+        assertEquals(RankingStatus.Complete, ranker.ranking.value?.status)
     }
 
     @Test
-    fun ranksWhatArrivedWhenARelayNeverAnswers() = runTest {
-        state.value = ready("a", through = since + 200).copy(isLoadingMore = true)
+    fun keepsLoadingWhenOnlyAFewArrivedInTime() = runTest {
+        // 1件だけで、ほかのリレーは応答待ち。
+        state.value = ready("b")
+        progress = WindowProgress(fetching = 3, reached = 1)
         val ranker = ranker()
         ranker.start()
-        runCurrent()
-        state.value = ready("a", "b", through = since + 200).copy(isLoadingMore = true)
-        advanceTimeBy(ReactionPopularRanker.FIRST_FRAME_MILLIS + ReactionPopularRanker.MAX_SETTLE_MILLIS - 1)
-        assertEquals(listOf("a"), ranker.ranking.value?.eventIds)
-        advanceTimeBy(2)
+        advanceTimeBy(20_000)
+        assertEquals(listOf("b"), ranker.ranking.value?.eventIds)
+        assertEquals(RankingStatus.Loading, ranker.ranking.value?.status)
+
+        // 遅れて届いたら、更新しなくても並びに入る。
+        state.value = ready("b", "a")
+        progress = WindowProgress(reached = 4)
+        advanceTimeBy(ReactionPopularRanker.ROUND_MILLIS)
         runCurrent()
         assertEquals(listOf("a", "b"), ranker.ranking.value?.eventIds)
+        assertEquals(RankingStatus.Complete, ranker.ranking.value?.status)
+    }
+
+    @Test
+    fun givesUpAsPartialAndTriesAgainWhenReopened() = runTest {
+        state.value = ready("a")
+        progress = WindowProgress(fetching = 1)
+        val ranker = ranker()
+        ranker.start()
+        advanceTimeBy(ReactionPopularRanker.ROUND_MILLIS * (ReactionPopularRanker.MAX_ROUNDS + 1))
+        assertEquals(RankingStatus.Partial, ranker.ranking.value?.status)
+        ranker.stop()
+
+        progress = WindowProgress(reached = 1)
+        ranker.start()
+        quiet()
+        assertEquals(RankingStatus.Complete, ranker.ranking.value?.status)
     }
 
     @Test
@@ -131,11 +150,10 @@ class ReactionPopularRankerTest {
         incomplete = true
         val ranker = ranker()
         ranker.start()
-        quiet()
-        advanceTimeBy(700)
-        // 0.7秒以上あいて届いた投稿も入れる。
+        advanceTimeBy(ReactionPopularRanker.FIRST_WAIT_MILLIS + ReactionPopularRanker.FIRST_FRAME_MILLIS + 1_000)
+        // 1秒あいて届いた投稿も入れる。
         state.value = ready("b", "a")
-        advanceTimeBy(700)
+        advanceTimeBy(1_000)
         assertEquals(listOf("b"), ranker.ranking.value?.eventIds)
         advanceTimeBy(ReactionPopularRanker.INCOMPLETE_QUIET_MILLIS)
         runCurrent()
@@ -147,7 +165,7 @@ class ReactionPopularRankerTest {
         state.value = ready("b")
         val ranker = ranker()
         ranker.start()
-        runCurrent()
+        advanceTimeBy(ReactionPopularRanker.FIRST_WAIT_MILLIS + 1)
         ranker.setAtTop(false)
         state.value = ready("b", "a")
         advanceTimeBy(20_000)
@@ -205,5 +223,17 @@ class ReactionPopularRankerTest {
         assertTrue(!ranked.canLoadMore)
 
         assertEquals(InitialFeedState.Empty, source.rankedBy(ReactionRanking(1, emptyList())).initialFeedState)
+    }
+
+    @Test
+    fun historyNoticeShowsOnlyWhenTheWindowIsNotCovered() {
+        val source = ready("a").copy(stalledRelayCount = 1, pendingGapCount = 1)
+        fun shown(status: RankingStatus) = source.rankedBy(ReactionRanking(1, listOf("a"), status))
+        // つながらないリレーがあっても、ほかでそろっていれば出さない。
+        assertEquals(0, shown(RankingStatus.Complete).run { stalledRelayCount + pendingGapCount })
+        // 読んでいる間は「読み込み中」なので、一覧の側で案内を出さない。
+        assertTrue(shown(RankingStatus.Loading).isLoadingMore && source.rankedBy(null).isLoadingMore)
+        assertEquals(1, shown(RankingStatus.Partial).stalledRelayCount)
+        assertTrue(!shown(RankingStatus.Partial).isLoadingMore)
     }
 }
