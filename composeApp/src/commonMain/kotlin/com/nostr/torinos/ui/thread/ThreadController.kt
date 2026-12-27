@@ -836,6 +836,7 @@ internal fun ThreadViewModel.UiState.withProjectedEngagement(
             reactionPubkeys = reactions.reversed().map { it.pubkey }.distinct().withOwn(display.hasOwnReaction),
             repostPubkeys = scoped.reposts.values.sortedByDescending { it.createdAt }.map { it.pubkey }.distinct()
                 .withOwn(display.isRepostedByMe),
+            repostEvents = ReactionEventReducer.latestByPubkey(scoped.reposts.values.toList()),
             quoteReposts = scoped.quotes.values.sortedByDescending { it.createdAt },
         )
     }

@@ -44,6 +44,7 @@ class CrossScreenEngagementTest {
         assertEquals(feed.repostCount, thread.repostCount)
         assertEquals(listOf("c", "b", "a"), thread.reactionPubkeys)
         assertEquals(listOf("d"), thread.repostPubkeys)
+        assertEquals("rp", thread.repostEvents["d"]?.id)
         assertEquals(listOf("q"), thread.quoteReposts.map { it.id })
     }
 

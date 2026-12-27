@@ -5,7 +5,7 @@ import com.nostr.torinos.ui.components.*
 import com.nostr.torinos.model.*
 
 import com.nostr.torinos.ui.channel.ChannelHiddenMessageStore
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -105,6 +105,7 @@ fun ThreadScreen(
     val listState = rememberSaveable(eventId, saver = LazyListState.Saver) { LazyListState() }
     var didApplyInitialBottomScroll by remember(eventId) { mutableStateOf(false) }
     var previousRepliesBottomIndex by remember(eventId) { mutableStateOf<Int?>(null) }
+    var dataEvent by remember(eventId) { mutableStateOf<NostrEvent?>(null) }
     var deleteTargetId by rememberSaveable(eventId) { mutableStateOf<String?>(null) }
     DisposableEffect(viewModel) {
         viewModel.startSubscriptions()
@@ -459,6 +460,7 @@ fun ThreadScreen(
                                             reaction = reactionsByPubkey[pubkey],
                                             showReaction = true,
                                             onClick = { onUserClick(pubkey) },
+                                            onLongClick = reactionsByPubkey[pubkey]?.let { event -> { dataEvent = event } },
                                         )
                                         HorizontalDivider()
                                     }
@@ -473,6 +475,7 @@ fun ThreadScreen(
                                             pubkey = pubkey,
                                             profile = state.profiles[pubkey],
                                             onClick = { onUserClick(pubkey) },
+                                            onLongClick = state.repostEvents[pubkey]?.let { event -> { dataEvent = event } },
                                         )
                                         HorizontalDivider()
                                     }
@@ -557,6 +560,18 @@ fun ThreadScreen(
         }
     }
 
+
+    dataEvent?.let { event ->
+        EventDataDialog(
+            event = event,
+            title = when (event.kind) {
+                7 -> "リアクションのデータ"
+                6, 16 -> "リポストのデータ"
+                else -> "イベントのデータ"
+            },
+            onDismiss = { dataEvent = null },
+        )
+    }
 
     deleteTargetId?.let { targetId ->
         DeleteNoteDialog(
@@ -646,11 +661,17 @@ private fun ReactionUserRow(
     reaction: com.nostr.torinos.model.NostrEvent? = null,
     showReaction: Boolean = false,
     onClick: () -> Unit,
+    /** 長押しでイベントのデータを出す。送信中などでイベントがまだないときは null。 */
+    onLongClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onLongClickLabel = "データを表示",
+                onLongClick = onLongClick,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

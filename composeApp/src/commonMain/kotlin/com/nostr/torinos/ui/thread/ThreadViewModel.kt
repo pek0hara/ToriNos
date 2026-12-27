@@ -35,6 +35,8 @@ class ThreadViewModel(
         val reactionPubkeys: List<String> = emptyList(),
         val reactionEvents: Map<String, List<NostrEvent>> = emptyMap(),
         val repostPubkeys: List<String> = emptyList(),
+        /** 表示中の投稿のリポスト（kind 6 / 16）。人ごとに最新の1件。 */
+        val repostEvents: Map<String, NostrEvent> = emptyMap(),
         val quoteReposts: List<NostrEvent> = emptyList(),
         val repostCount: Int = 0,
         val repostCounts: Map<String, Int> = emptyMap(),
