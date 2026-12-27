@@ -89,6 +89,8 @@ class ThreadViewModel(
     fun unrepost(eventId: String) = controller.unrepost(eventId)
     fun deleteRoot() = controller.deleteRoot()
     fun deleteReply(eventId: String) = controller.deleteReply(eventId)
+    /** 一覧に出す人のプロフィールを求める（Zap を送った人など、イベントの作者でない人）。 */
+    fun requestProfiles(pubkeys: Collection<String>) = controller.requestProfiles(pubkeys)
     fun startSubscriptions() = controller.startSubscriptions()
     fun stopSubscriptions() = controller.stopSubscriptions()
 

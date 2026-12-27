@@ -63,6 +63,11 @@ import com.nostr.torinos.ui.components.QuotedEvent
 import com.nostr.torinos.ui.components.rememberSyncedTextFieldValue
 import com.nostr.torinos.model.stripImageUrls
 import com.nostr.torinos.ui.profile.AvatarCircle
+import com.nostr.torinos.ui.zap.formatSats
+import com.nostr.torinos.zap.ZapReceipt
+import com.nostr.torinos.zap.ZapSettingsStore
+import com.nostr.torinos.zap.ZapTally
+import kotlinx.coroutines.flow.flowOf
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,6 +110,14 @@ fun ThreadScreen(
     val listState = rememberSaveable(eventId, saver = LazyListState.Saver) { LazyListState() }
     var didApplyInitialBottomScroll by remember(eventId) { mutableStateOf(false) }
     var previousRepliesBottomIndex by remember(eventId) { mutableStateOf<Int?>(null) }
+    // チャンネルでは Zap を取っていない。設定で⚡を隠しているときも出さない。
+    val zapEnabled by ZapSettingsStore.enabled.collectAsState()
+    val showZapTab = zapEnabled && noteContext == NoteContext.Timeline
+    val rootAuthor = state.root?.pubkey
+    val zaps by remember(eventId, rootAuthor, showZapTab) {
+        if (rootAuthor == null || !showZapTab) flowOf(emptyList()) else ZapTally.shared.observeReceipts(eventId, rootAuthor)
+    }.collectAsState(emptyList())
+    LaunchedEffect(zaps) { viewModel.requestProfiles(zaps.map { it.senderPubkey }) }
     var dataEvent by remember(eventId) { mutableStateOf<NostrEvent?>(null) }
     var deleteTargetId by rememberSaveable(eventId) { mutableStateOf<String?>(null) }
     DisposableEffect(viewModel) {
@@ -338,7 +351,7 @@ fun ThreadScreen(
                         }
                         item {
                             PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
-                                ThreadTab.entries.forEach { tab ->
+                                ThreadTab.entries.filter { it != ThreadTab.Zaps || showZapTab }.forEach { tab ->
                                     AppTab(
                                         selected = selectedTab == tab,
                                         onClick = {
@@ -466,6 +479,22 @@ fun ThreadScreen(
                                     }
                                 }
                             }
+                            ThreadTab.Zaps -> {
+                                if (zaps.isEmpty()) {
+                                    emptyTabItem("確認できた Zap はまだありません")
+                                } else {
+                                    items(zaps, key = { it.receiptId }) { zap ->
+                                        ReactionUserRow(
+                                            pubkey = zap.senderPubkey,
+                                            profile = state.profiles[zap.senderPubkey],
+                                            zap = zap,
+                                            onClick = { onUserClick(zap.senderPubkey) },
+                                            onLongClick = { dataEvent = ZapTally.shared.receiptEvent(eventId, zap.receiptId) },
+                                        )
+                                        HorizontalDivider()
+                                    }
+                                }
+                            }
                             ThreadTab.Reposts -> {
                                 if (state.repostPubkeys.isEmpty() && state.quoteReposts.isEmpty()) {
                                     emptyTabItem("リポストはまだありません")
@@ -567,6 +596,7 @@ fun ThreadScreen(
             title = when (event.kind) {
                 7 -> "リアクションのデータ"
                 6, 16 -> "リポストのデータ"
+                9735 -> "Zapのデータ"
                 else -> "イベントのデータ"
             },
             onDismiss = { dataEvent = null },
@@ -590,7 +620,8 @@ fun ThreadScreen(
 private enum class ThreadTab(val routeValue: String, val label: String) {
     Replies("replies", "返信"),
     Reposts("reposts", "リポスト"),
-    Likes("likes", "いいね");
+    Likes("likes", "いいね"),
+    Zaps("zaps", "Zap");
 
     companion object {
         fun fromRouteValue(value: String): ThreadTab =
@@ -660,6 +691,7 @@ private fun ReactionUserRow(
     profile: com.nostr.torinos.model.NostrProfile?,
     reaction: com.nostr.torinos.model.NostrEvent? = null,
     showReaction: Boolean = false,
+    zap: ZapReceipt? = null,
     onClick: () -> Unit,
     /** 長押しでイベントのデータを出す。送信中などでイベントがまだないときは null。 */
     onLongClick: (() -> Unit)? = null,
@@ -692,18 +724,27 @@ private fun ReactionUserRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
             )
-            val subText = profile?.nip05?.takeIf { it.isNotBlank() }
+            // Zap はコメントがあれば、プロフィールの代わりにそれを出す。
+            val zapComment = zap?.comment?.trim()?.takeIf { it.isNotEmpty() }
+            val subText = zapComment
+                ?: profile?.nip05?.takeIf { it.isNotBlank() }
                 ?: profile?.about?.takeIf { it.isNotBlank() }
             if (subText != null) {
                 Text(
                     text = subText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (zapComment != null) 4 else 1,
                 )
             }
         }
-        if (reaction != null) {
+        if (zap != null) {
+            Text(
+                text = "⚡ ${formatSats(zap.amountMsats / 1_000)} sats",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        } else if (reaction != null) {
             ReactionValue(
                 reaction = reaction,
             )

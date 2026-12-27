@@ -623,6 +623,10 @@ internal class ThreadController(
         profileHydrator.request(setOf(pubkey))
     }
 
+    fun requestProfiles(pubkeys: Collection<String>) {
+        pubkeys.filter(requestedEngagementPubkeys::add).forEach(::ensureProfileAvailable)
+    }
+
     private fun ensureProfileAvailable(pubkey: String) {
         ProfileRepository.getCached(pubkey)?.let { profile ->
             _state.value = _state.value.copy(profiles = _state.value.profiles + (pubkey to profile))

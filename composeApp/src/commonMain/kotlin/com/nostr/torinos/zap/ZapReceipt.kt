@@ -80,20 +80,32 @@ data class ZapTotal(
 }
 
 /**
- * [eventId]（作者 [authorPubkey]）へのレシートを集計する。
+ * [eventId]（作者 [authorPubkey]）への、数えてよいレシート。額の大きい順、同じ額なら新しい順。
  * [zapperPubkey] は作者の受け取り先の `nostrPubkey`。分からなければ何も数えない。
  * 同じ支払いのレシートが複数届くことがあるので、Zap リクエストの ID で重複を除く。
  */
+fun countedZaps(
+    receipts: Collection<ZapReceipt>,
+    eventId: String,
+    authorPubkey: String,
+    zapperPubkey: String?,
+): List<ZapReceipt> {
+    if (zapperPubkey == null) return emptyList()
+    return receipts
+        .filter { it.targetEventId == eventId && it.recipientPubkey == authorPubkey && it.zapperPubkey == zapperPubkey }
+        .distinctBy { it.requestId }
+        .sortedWith(compareByDescending<ZapReceipt> { it.amountMsats }.thenByDescending { it.createdAt }.thenBy { it.receiptId })
+}
+
+/** [countedZaps] の合計。 */
 fun summarizeZaps(
     receipts: Collection<ZapReceipt>,
     eventId: String,
     authorPubkey: String,
     zapperPubkey: String?,
-): ZapTotal {
-    if (zapperPubkey == null) return ZapTotal.Empty
-    val counted = receipts
-        .filter { it.targetEventId == eventId && it.recipientPubkey == authorPubkey && it.zapperPubkey == zapperPubkey }
-        .distinctBy { it.requestId }
+): ZapTotal = totalOf(countedZaps(receipts, eventId, authorPubkey, zapperPubkey))
+
+internal fun totalOf(counted: List<ZapReceipt>): ZapTotal {
     if (counted.isEmpty()) return ZapTotal.Empty
     return ZapTotal(
         totalMsats = counted.sumOf { it.amountMsats },

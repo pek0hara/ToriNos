@@ -53,6 +53,10 @@ class ZapTallyTest {
         val expected = ZapTotal(totalMsats = 21_000, count = 1, senders = setOf(pubkeyOf(senderKey)))
         assertEquals(expected, tally.current(noteId, authorPubkey))
         assertEquals(expected, totals.last())
+        val receipt = tally.currentReceipts(noteId, authorPubkey).single()
+        assertEquals(pubkeyOf(senderKey), receipt.senderPubkey)
+        assertEquals(21_000, receipt.amountMsats)
+        assertEquals(receipt.receiptId, tally.receiptEvent(noteId, receipt.receiptId)?.id)
         assertEquals(1, fetches)
     }
 }

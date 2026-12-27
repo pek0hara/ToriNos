@@ -97,24 +97,34 @@ internal class ZapTally(
         return result.getOrNull()
     }
 
-    fun current(eventId: String, authorPubkey: String): ZapTotal {
+    fun current(eventId: String, authorPubkey: String): ZapTotal = totalOf(currentReceipts(eventId, authorPubkey))
+
+    /** 合計に数えた Zap の内訳。並びは [countedZaps]。 */
+    fun currentReceipts(eventId: String, authorPubkey: String): List<ZapReceipt> {
         val receipts = store.snapshot(eventId)?.zaps?.values.orEmpty()
-        if (receipts.isEmpty()) return ZapTotal.Empty
+        if (receipts.isEmpty()) return emptyList()
         val candidates = receipts.mapNotNull(::read)
             .filter { it.targetEventId == eventId && it.recipientPubkey == authorPubkey }
-        if (candidates.isEmpty()) return ZapTotal.Empty
+        if (candidates.isEmpty()) return emptyList()
         val zapper = directory.zapperFor(authorPubkey, profileOf(authorPubkey)?.zapRecipientAddress())
-        return summarizeZaps(candidates, eventId, authorPubkey, zapper)
+        return countedZaps(candidates, eventId, authorPubkey, zapper)
     }
 
+    /** 投稿 [eventId] へのレシートの元のイベント（kind 9735）。 */
+    fun receiptEvent(eventId: String, receiptId: String): NostrEvent? = store.snapshot(eventId)?.zaps?.get(receiptId)
+
     /** レシートの到着・作者のプロフィールの更新・受け取り先の鍵の判明のたびに数え直す。 */
-    fun observe(eventId: String, authorPubkey: String): Flow<ZapTotal> = channelFlow {
+    fun observe(eventId: String, authorPubkey: String): Flow<ZapTotal> =
+        observeReceipts(eventId, authorPubkey).map(::totalOf).distinctUntilChanged()
+
+    /** [observe] の内訳。 */
+    fun observeReceipts(eventId: String, authorPubkey: String): Flow<List<ZapReceipt>> = channelFlow {
         val recount = Channel<Unit>(Channel.CONFLATED)
         recount.trySend(Unit)
         launch { store.changes.collect { if (eventId in it) recount.trySend(Unit) } }
         launch { profileChanges(authorPubkey).collect { recount.trySend(Unit) } }
         launch { directory.observe(authorPubkey).collect { recount.trySend(Unit) } }
-        for (unit in recount) send(current(eventId, authorPubkey))
+        for (unit in recount) send(currentReceipts(eventId, authorPubkey))
     }.distinctUntilChanged().flowOn(dispatcher)
 
     companion object {
