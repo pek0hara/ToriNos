@@ -42,7 +42,8 @@ class FollowerCountLoaderTest {
         advanceUntilIdle()
 
         assertEquals(10, store.counts.value.getValue("me").count)
-        assertEquals(4_000, currentTime)
+        // 1つ答えた後は、残りを少しだけ待つ。
+        assertEquals(1_500, currentTime)
         assertEquals(0, fetches)
     }
 

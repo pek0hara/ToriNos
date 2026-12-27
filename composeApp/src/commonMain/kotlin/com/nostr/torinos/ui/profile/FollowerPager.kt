@@ -30,6 +30,8 @@ internal class FollowerPager(
     private val open: suspend (SubscriptionSpec) -> SubscriptionSession = NostrRepository::openSubscription,
     private val maxLimit: (String) -> Int? = RelayLimits::maxLimit,
     private val pageSize: Int = PAGE_SIZE,
+    /** 最初に取れるまでの1ページの件数。取って数えるときだけ多くする。 */
+    firstPageSize: Int = pageSize,
 ) {
     private class Cursor(val relay: String, val until: Long)
     private class Page(val received: Int, val answered: Boolean, val nextUntil: Long?)
@@ -37,6 +39,7 @@ internal class FollowerPager(
     /** まだ聞いていないリレー。最初に取るまでは null。 */
     private var waiting: ArrayDeque<String>? = null
     private var cursor: Cursor? = null
+    private var limit = firstPageSize
     /** いま取っているリレーから届いたイベント。 */
     private val seenIds = hashSetOf<String>()
 
@@ -61,7 +64,10 @@ internal class FollowerPager(
             // 途中で取り消されたときは進めず、次に同じところから取り直す。
             if (current == null) queue.removeFirst()
             cursor = page.nextUntil?.let { Cursor(relay, it) }
-            if (page.received > 0) return true
+            if (page.received > 0) {
+                limit = pageSize
+                return true
+            }
             answered = answered || page.answered
         }
     }
@@ -74,7 +80,7 @@ internal class FollowerPager(
         val session = open(
             SubscriptionSpec(
                 id = "followers-${Random.nextLong().toULong().toString(16)}",
-                filters = listOf(NostrFilter(kinds = listOf(3), pTags = listOf(pubkey), until = until, limit = pageSize)),
+                filters = listOf(NostrFilter(kinds = listOf(3), pTags = listOf(pubkey), until = until, limit = limit)),
                 target = RelayTarget.Explicit(setOf(relay)),
                 behavior = SubscriptionBehavior.Fetch(TIMEOUT_MS),
                 deduplicateEvents = false,
@@ -114,13 +120,16 @@ internal class FollowerPager(
 
     /** この件数以上なら続きがありうる。リレーの上限が分からなければ、求めた件数より小さい上限で切られたと疑う。 */
     private fun fullPageThreshold(relay: String): Int =
-        minOf(pageSize, maxLimit(relay) ?: UNKNOWN_LIMIT_THRESHOLD)
+        minOf(limit, maxLimit(relay) ?: UNKNOWN_LIMIT_THRESHOLD)
 
-    private companion object {
-        const val PAGE_SIZE = 500
-        const val UNKNOWN_LIMIT_THRESHOLD = 100
+    companion object {
+        /** 多くすると、受け取っている間（500件で3秒ほど）同じリレーへのほかの取得が待たされる。 */
+        private const val PAGE_SIZE = 100
+        /** 人数を出すために取って数えるときの件数。 */
+        const val COUNTING_PAGE_SIZE = 500
+        private const val UNKNOWN_LIMIT_THRESHOLD = 100
         /** 1件が大きく、途中で打ち切ってもリレーは送り続けるので、長めに待つ。 */
-        const val TIMEOUT_MS = 30_000L
-        const val SILENCE_MS = 5_000L
+        private const val TIMEOUT_MS = 30_000L
+        private const val SILENCE_MS = 5_000L
     }
 }

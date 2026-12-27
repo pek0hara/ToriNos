@@ -69,6 +69,17 @@ class FollowerPagerTest {
     }
 
     @Test
+    fun onlyTheFirstPageUsesTheCountingSize() = runTest {
+        val pager = pager(page(event("1", 30), event("2", 20), event("3", 10)), page(event("4", 5)), firstPageSize = 3)
+
+        pager.loadNext {}
+        assertTrue(pager.isTruncated)
+        pager.loadNext {}
+
+        assertEquals(listOf(3, 2), specs.map { it.filters.single().limit })
+    }
+
+    @Test
     fun reportsWhenNoRelayAnswers() = runTest {
         assertFalse(pager(emptyList(), emptyList()).loadNext {})
         assertEquals(2, closed)
@@ -90,7 +101,11 @@ class FollowerPagerTest {
     @Test
     fun recentResultIsReusedUntilItExpiresOrIsRenewed() {
         var now = 0L
-        val collections = FollowerCollections(create = { FollowerCollection(it, pager()) }, now = { now })
+        val collections = FollowerCollections(
+            create = { FollowerCollection(it, pager()) },
+            createForCounting = { FollowerCollection(it, pager()) },
+            now = { now },
+        )
         val first = collections.renew("me")
         assertSame(first, collections.recent("me"))
         now = 10 * 60 * 1_000L
@@ -100,7 +115,7 @@ class FollowerPagerTest {
     }
 
     /** 空のページは、何も返さないリレー。 */
-    private fun pager(vararg pages: List<SubscriptionSignal.Event>): FollowerPager {
+    private fun pager(vararg pages: List<SubscriptionSignal.Event>, firstPageSize: Int = 2): FollowerPager {
         val remaining = ArrayDeque(pages.toList())
         return FollowerPager(
             pubkey = "me",
@@ -108,6 +123,7 @@ class FollowerPagerTest {
             open = { spec -> specs += spec; FakeSession(spec, remaining.removeFirst()) },
             maxLimit = { null },
             pageSize = 2,
+            firstPageSize = firstPageSize,
         )
     }
 

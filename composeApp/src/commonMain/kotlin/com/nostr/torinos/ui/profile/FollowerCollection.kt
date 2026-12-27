@@ -69,6 +69,9 @@ internal class FollowerCollection(
 /** 最近取ったフォロワーを、しばらくメモリーに持つ。 */
 internal class FollowerCollections(
     private val create: (String) -> FollowerCollection = { FollowerCollection(it) },
+    private val createForCounting: (String) -> FollowerCollection = {
+        FollowerCollection(it, FollowerPager(it, firstPageSize = FollowerPager.COUNTING_PAGE_SIZE))
+    },
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private class Entry(val collection: FollowerCollection, val createdAt: Long)
@@ -78,16 +81,17 @@ internal class FollowerCollections(
 
     /** 期限内のものがあれば使い回す。 */
     fun recent(pubkey: String): FollowerCollection = lock.withLock {
-        entries[pubkey]?.takeIf { now() - it.createdAt < MAX_AGE_MS }?.collection ?: renewLocked(pubkey)
+        entries[pubkey]?.takeIf { now() - it.createdAt < MAX_AGE_MS }?.collection ?: putLocked(pubkey, create(pubkey))
     }
 
-    /** 数え直し。前のものは使わない。 */
-    fun renew(pubkey: String): FollowerCollection = lock.withLock { renewLocked(pubkey) }
+    /** 取って数え直す。前のものは使わない。 */
+    fun renew(pubkey: String): FollowerCollection = lock.withLock { putLocked(pubkey, createForCounting(pubkey)) }
 
-    private fun renewLocked(pubkey: String): FollowerCollection {
+    private fun putLocked(pubkey: String, collection: FollowerCollection): FollowerCollection {
         entries.remove(pubkey)
         while (entries.size >= MAX_ENTRIES) entries.remove(entries.keys.first())
-        return create(pubkey).also { entries[pubkey] = Entry(it, now()) }
+        entries[pubkey] = Entry(collection, now())
+        return collection
     }
 
     private companion object {
