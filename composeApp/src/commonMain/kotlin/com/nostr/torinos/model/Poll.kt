@@ -61,3 +61,7 @@ fun tallyPoll(pollId: String, poll: PollDetails, responses: Collection<NostrEven
         }.filterValues { it.isNotEmpty() },
     )
 }
+
+/** 投票のイベントのタグ。[optionIds] は選んだ順。 */
+fun pollVoteTags(pollId: String, optionIds: List<String>): List<List<String>> =
+    listOf(listOf("e", pollId)) + optionIds.map { listOf("response", it) } + listOf(listOf("client", "ToriNos"))
