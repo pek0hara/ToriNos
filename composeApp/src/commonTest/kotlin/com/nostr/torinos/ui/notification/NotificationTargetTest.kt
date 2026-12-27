@@ -2,6 +2,7 @@ package com.nostr.torinos.ui.notification
 
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.network.TargetLoadState
 import com.nostr.torinos.network.TargetFetchFailure
 import kotlinx.serialization.encodeToString
@@ -87,6 +88,31 @@ class NotificationTargetTest {
         assertFalse(targetStatusText(reference, TargetLoadState.NotFoundInQueriedRelays).contains("読み込み中"))
         assertFalse(targetStatusText(reference, TargetLoadState.Unavailable(TargetFetchFailure.Incomplete)).contains("読み込み中"))
         assertEquals("この参照形式は未対応", targetStatusText(TargetReference.AddressOnly, null))
+    }
+
+    @Test fun reactionAndRepostTargetsPointToTheirOriginalNote() {
+        listOf(6, 7, 16).forEach { kind ->
+            assertEquals(TargetReference.EventId(parent), nestedTargetReference(event(kind, listOf(listOf("e", parent)))))
+        }
+        assertEquals(TargetReference.AddressOnly, nestedTargetReference(event(7, listOf(listOf("a", "30023:author:article")))))
+        assertNull(nestedTargetReference(event(1, listOf(listOf("e", parent)))))
+        // プロフィールへのリアクション（Yo など）に元の投稿はない。
+        assertNull(nestedTargetReference(event(7, listOf(listOf("e", parent), listOf("k", "0")))))
+    }
+
+    @Test fun nestedTargetsAreFollowedOnlyOneLevelFromResolvedTargets() {
+        val deeper = "e".repeat(64)
+        val states = mapOf(
+            id to TargetLoadState.Resolved(event(7, listOf(listOf("e", parent)))),
+            parent to TargetLoadState.Resolved(event(7, listOf(listOf("e", deeper))).copy(id = parent)),
+        )
+        assertEquals(setOf(parent), nestedTargetIds(setOf(id), states))
+        assertEquals(emptySet(), nestedTargetIds(setOf(id), mapOf(id to TargetLoadState.Loading)))
+    }
+
+    @Test fun pollTargetsOpenAsThreads() {
+        assertEquals(NotificationTargetDestination.Thread(id), notificationTargetDestination(event(POLL_EVENT_KIND, emptyList())))
+        assertEquals("body", notificationTargetBody(event(POLL_EVENT_KIND)))
     }
 
     @Test fun savedNotificationsRemainCompatibleAndReferenceIsRebuilt() {

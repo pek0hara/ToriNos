@@ -3,12 +3,15 @@ package com.nostr.torinos.ui.notification
 import com.nostr.torinos.crypto.isValidEvent
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.model.channelRootId
 import com.nostr.torinos.model.extractNostrAddressReferences
 import com.nostr.torinos.model.extractNostrEventReferences
 import com.nostr.torinos.model.replyTargetId
 import com.nostr.torinos.model.toArticleMeta
+import com.nostr.torinos.network.TargetLoadState
 import com.nostr.torinos.network.isFullEventId
+import com.nostr.torinos.yo.claimsProfileReaction
 import kotlinx.serialization.json.Json
 
 sealed interface TargetReference {
@@ -56,6 +59,22 @@ fun resolveNotificationTarget(
 }
 
 /**
+ * 通知の対象がリアクションやリポストのとき、それが指す元の投稿。ほかの kind とプロフィールへのリアクションは null。
+ * 埋め込みの投稿は読まず、タグだけで決める。
+ */
+fun nestedTargetReference(target: NostrEvent): TargetReference? {
+    if (target.kind !in NESTED_TARGET_KINDS || target.claimsProfileReaction()) return null
+    return resolveNotificationTarget(target.copy(content = "")).reference
+}
+
+/** [targetIds] のうち取得済みのリアクション・リポストが指す元の投稿。辿るのは1段だけ。 */
+internal fun nestedTargetIds(targetIds: Set<String>, states: Map<String, TargetLoadState>): Set<String> =
+    targetIds.mapNotNullTo(linkedSetOf()) { id ->
+        (states[id] as? TargetLoadState.Resolved)?.event
+            ?.let { nestedTargetReference(it) as? TargetReference.EventId }?.id
+    }
+
+/**
  * 返信先（`mention` の印のない `e` タグ）がなく、投稿や記事を引用している kind 1。
  * 返信しながら引用しているものは返信として扱う。
  */
@@ -86,7 +105,7 @@ sealed interface NotificationTargetDestination {
 }
 
 fun notificationTargetDestination(event: NostrEvent): NotificationTargetDestination? = when (event.kind) {
-    1, COMMENT_EVENT_KIND -> NotificationTargetDestination.Thread(event.id)
+    1, COMMENT_EVENT_KIND, POLL_EVENT_KIND -> NotificationTargetDestination.Thread(event.id)
     42 -> event.channelRootId()?.takeIf(::isFullEventId)?.let {
         NotificationTargetDestination.ChannelThread(event.id, it)
     }
@@ -96,7 +115,11 @@ fun notificationTargetDestination(event: NostrEvent): NotificationTargetDestinat
 
 /** Unknown kinds deliberately never render content (it may be JSON or ciphertext). */
 fun notificationTargetBody(event: NostrEvent): String = when (event.kind) {
-    1, 42, COMMENT_EVENT_KIND -> event.content
+    1, 42, COMMENT_EVENT_KIND, POLL_EVENT_KIND -> event.content
+    6, 16 -> "リポスト"
+    7 -> if (event.claimsProfileReaction()) "プロフィールへのリアクション" else "リアクション"
     30023 -> event.toArticleMeta()?.let { it.title ?: it.summary ?: "長文記事" } ?: "Kind 30023"
     else -> "Kind ${event.kind} のイベント（専用画面は未対応）"
 }
+
+private val NESTED_TARGET_KINDS = setOf(6, 7, 16)

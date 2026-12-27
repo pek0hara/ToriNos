@@ -171,6 +171,7 @@ class NotificationsViewModel(
                         scheduleProfileFetch(state.event.pubkey)
                     }
                 }
+                currentNestedTargetIds().forEach { if (it !in targets) scheduleTargetFetch(it) }
                 settlePendingRelevance(targets)
             }
         }
@@ -487,16 +488,21 @@ class NotificationsViewModel(
     }
 
     fun retryTarget(eventId: String) {
-        if (liveSubscriptionsStarted && _state.value.items.any { it.targetEventId == eventId }) {
+        if (liveSubscriptionsStarted && eventId in itemTargetIds() + currentNestedTargetIds()) {
             targetLoader.request(eventId, retry = true)
         }
     }
 
     private fun retainTargets() {
         targetLoader.retain(
-            _state.value.items.mapNotNull { it.targetEventId }.toSet() + pendingRelevance.targetIds,
+            itemTargetIds() + currentNestedTargetIds() + pendingRelevance.targetIds,
         )
     }
+
+    private fun itemTargetIds(): Set<String> = _state.value.items.mapNotNullTo(linkedSetOf()) { it.targetEventId }
+
+    /** 対象がリアクションやリポストだったときに、その元の投稿として一緒に取るもの。 */
+    private fun currentNestedTargetIds(): Set<String> = nestedTargetIds(itemTargetIds(), _state.value.targetStates)
 
     private fun rememberSeenId(eventId: String): Boolean {
         if (!seenItemIds.add(eventId)) return false
@@ -575,6 +581,10 @@ class NotificationsViewModel(
     private fun scheduleMissingDetails() {
         _state.value.items.forEach { item ->
             scheduleDetailsForItem(item)
+        }
+        currentNestedTargetIds().forEach { id ->
+            scheduleTargetFetch(id)
+            _state.value.targetEvents[id]?.let { scheduleProfileFetch(it.pubkey) }
         }
         pendingRelevance.targetIds.forEach(::scheduleTargetFetch)
     }

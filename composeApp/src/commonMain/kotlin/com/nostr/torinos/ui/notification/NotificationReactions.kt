@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.notification
 
+import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.model.toCustomReaction
 import com.nostr.torinos.yo.isYo
@@ -22,13 +23,18 @@ internal fun actorReactions(items: List<NotificationItem>): Map<String, ActorRea
     items.forEach { item ->
         val event = item.event?.takeIf { it.kind == 7 } ?: return@forEach
         if (item.actorPubkey in result) return@forEach
-        val custom = event.toCustomReaction()
-        result[item.actorPubkey] = when {
-            item.type == NotificationType.Yo && event.isYo() -> ActorReaction.Yo
-            event.isLikeReaction() -> ActorReaction.Like
-            custom != null -> ActorReaction.Custom(custom.shortcode, custom.imageUrl)
-            else -> ActorReaction.Text(event.content.trim().let { if (it == "-") "👎" else it })
-        }
+        result[item.actorPubkey] = event.toActorReaction(toProfile = item.type == NotificationType.Yo)
     }
     return result
+}
+
+/** kind 7 の中身。[toProfile] はプロフィールへのリアクションで、そのときだけ Yo とみなす。 */
+internal fun NostrEvent.toActorReaction(toProfile: Boolean): ActorReaction {
+    val custom = toCustomReaction()
+    return when {
+        toProfile && isYo() -> ActorReaction.Yo
+        isLikeReaction() -> ActorReaction.Like
+        custom != null -> ActorReaction.Custom(custom.shortcode, custom.imageUrl)
+        else -> ActorReaction.Text(content.trim().let { if (it == "-") "👎" else it })
+    }
 }

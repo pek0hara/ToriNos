@@ -15,6 +15,7 @@ import com.nostr.torinos.ui.components.ReactorBadgeEmoji
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.nostr.torinos.model.COMMENT_EVENT_KIND
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.ui.components.QuotedEvent
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.WavingHand
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.FilledTonalButton
+import com.nostr.torinos.yo.claimsProfileReaction
 import com.nostr.torinos.yo.isYo
 import com.nostr.torinos.yo.YoSendState
 import com.nostr.torinos.yo.defaultYoSender
@@ -352,48 +354,99 @@ private fun EngagementNotification(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        if (target != null && target.kind in NOTE_CARD_KINDS) {
-            val openThread: (String) -> Unit = { onOpenTarget(NotificationTargetDestination.Thread(it)) }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(TargetCardShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, TargetCardShape),
-            ) {
-                NoteCardHost(
-                    model = NoteCardModel(
-                        event = target,
-                        profiles = state.profiles,
-                        author = NoteAuthorPresentation(
-                            profile = state.profiles[target.pubkey],
-                        ),
-                        engagement = NoteEngagementPresentation(
-                            replyCount = 0,
-                            reactionCount = 0,
-                        ),
-                        references = NoteReferencePresentation(
-                        ),
-                        policy = NoteCardPolicy(
-                            showEngagement = false,
-                        ),
-                    ),
-                    actions = NoteCardActions(
-                        onUserClick = onUserClick,
-                        onNoteClick = { notificationTargetDestination(target)?.let(onOpenTarget) },
-                        onQuotedNoteClick = openThread,
-                        onReplyParentClick = openThread,
-                    ),
-                )
+        val nestedReference = remember(target) { target?.let(::nestedTargetReference) }
+        when {
+            target != null && nestedReference != null -> {
+                // 対象がリアクションやリポストなら、それが何かと、その元の投稿を出す。
+                NestedTargetLabel(target, state.profiles[target.pubkey], onUserClick)
+                Spacer(modifier = Modifier.height(6.dp))
+                EngagementTarget(nestedReference, state, onUserClick, onOpenTarget, onRetryTarget)
             }
-        } else {
-            NotificationTargetPreview(
-                reference = group.latest.targetReference,
-                state = targetState,
-                profile = target?.let { state.profiles[it.pubkey] },
-                onRetry = onRetryTarget,
-                onOpenTarget = onOpenTarget,
-            )
+            target != null && target.claimsProfileReaction() ->
+                NestedTargetLabel(target, state.profiles[target.pubkey], onUserClick)
+            else -> EngagementTarget(group.latest.targetReference, state, onUserClick, onOpenTarget, onRetryTarget)
         }
+    }
+}
+
+/** 「〇〇のリアクション」とその絵文字、または「〇〇のリポスト」。 */
+@Composable
+private fun NestedTargetLabel(target: NostrEvent, profile: NostrProfile?, onUserClick: (String) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ProfileNameText(
+            profile = profile,
+            fallback = shortPubkey(target.pubkey),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false).clickable { onUserClick(target.pubkey) },
+        )
+        Text(
+            text = "の" + notificationTargetBody(target),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (target.kind == 7) {
+            ActorReactionBadge(remember(target) { target.toActorReaction(toProfile = target.claimsProfileReaction()) })
+        }
+    }
+}
+
+/** 反応された投稿。NoteCard で出せない kind や、まだ取れていないものは要約や状態を出す。 */
+@Composable
+private fun EngagementTarget(
+    reference: TargetReference,
+    state: NotificationsState,
+    onUserClick: (String) -> Unit,
+    onOpenTarget: (NotificationTargetDestination) -> Unit,
+    onRetryTarget: (String) -> Unit,
+) {
+    val targetState = (reference as? TargetReference.EventId)?.let { state.targetStates[it.id] }
+    val target = (targetState as? TargetLoadState.Resolved)?.event
+    if (target == null || target.kind !in NOTE_CARD_KINDS) {
+        NotificationTargetPreview(
+            reference = reference,
+            state = targetState,
+            profile = target?.let { state.profiles[it.pubkey] },
+            onRetry = onRetryTarget,
+            onOpenTarget = onOpenTarget,
+        )
+        return
+    }
+    val openThread: (String) -> Unit = { onOpenTarget(NotificationTargetDestination.Thread(it)) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(TargetCardShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, TargetCardShape),
+    ) {
+        NoteCardHost(
+            model = NoteCardModel(
+                event = target,
+                profiles = state.profiles,
+                author = NoteAuthorPresentation(
+                    profile = state.profiles[target.pubkey],
+                ),
+                engagement = NoteEngagementPresentation(
+                    replyCount = 0,
+                    reactionCount = 0,
+                ),
+                references = NoteReferencePresentation(
+                ),
+                policy = NoteCardPolicy(
+                    showEngagement = false,
+                ),
+            ),
+            actions = NoteCardActions(
+                onUserClick = onUserClick,
+                onNoteClick = { notificationTargetDestination(target)?.let(onOpenTarget) },
+                onQuotedNoteClick = openThread,
+                onReplyParentClick = openThread,
+            ),
+        )
     }
 }
 
@@ -651,7 +704,7 @@ private fun notificationDateLabel(
 }
 
 // 対象の投稿を NoteCard で出せる kind。記事などは従来の要約表示にする。
-private val NOTE_CARD_KINDS = setOf(1, 42, COMMENT_EVENT_KIND)
+private val NOTE_CARD_KINDS = setOf(1, 42, COMMENT_EVENT_KIND, POLL_EVENT_KIND)
 private const val MAX_HEADER_AVATARS = 5
 // いいね・リポストのまとまりで行を並べる順。
 private val ENGAGEMENT_ROW_ORDER = listOf(NotificationType.Like, NotificationType.Repost)
