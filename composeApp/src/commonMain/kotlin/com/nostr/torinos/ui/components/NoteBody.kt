@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.components
 
+import com.nostr.torinos.model.pollDetails
+import com.nostr.torinos.model.PollDetails
 import com.nostr.torinos.model.*
 
 
@@ -69,6 +71,10 @@ internal fun QuotePreview(
     /** 同じ引用が複数のカードに出ても再生状態を共有しないよう、引用元カードのIDを渡す。 */
     hostEventId: String = "",
 ) {
+    val poll = remember(event) { event.pollDetails() }
+    // 投票のポスト詳細は開けないので、カードを押しても移動しない。
+    @Suppress("NAME_SHADOWING")
+    val onNoteClick = onNoteClick.takeIf { poll == null }
     var sensitiveContentRevealed by remember(event.id) { mutableStateOf(false) }
     var imagePreviewRevealed by remember(event.id) { mutableStateOf(false) }
     val parsedContent = remember(event.content, event.tags, event.kind) {
@@ -159,6 +165,7 @@ internal fun QuotePreview(
                 singleImageMaxHeight = 180.dp,
                 fillWidthWhenHeightCapped = true,
             )
+            poll?.let { PollOptions(it) }
             parsedContent.playableMedia.forEach { media ->
                 InlineMediaPlayer(
                     media = media,
@@ -168,6 +175,32 @@ internal fun QuotePreview(
                 )
             }
         }
+    }
+}
+
+/** 投票の選択肢（見るだけ）。 */
+@Composable
+private fun PollOptions(poll: PollDetails) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        poll.options.forEach { option ->
+            Text(
+                text = option,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        Text(
+            text = listOfNotNull(
+                "投票",
+                "複数選択可".takeIf { poll.allowsMultiple },
+                poll.endsAt?.let { "${formatTimestamp(it)} まで" },
+            ).joinToString("・"),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.thread
 
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.crypto.isWriteSupported
@@ -547,7 +548,7 @@ internal class ThreadController(
             try {
                 val resolution = quoteResolver.resolve(
                     eventIds = missingIds.toSet(),
-                    kinds = noteContext.readableEventKinds,
+                    kinds = noteContext.readableEventKinds + POLL_EVENT_KIND,
                     onEvent = { event ->
                         val cur = _state.value
                         if (!cur.quotedEvents.containsKey(event.id)) {

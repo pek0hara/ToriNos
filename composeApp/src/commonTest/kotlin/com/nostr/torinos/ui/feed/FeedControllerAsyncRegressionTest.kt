@@ -667,7 +667,8 @@ class FeedControllerAsyncRegressionTest {
         val replyParentRequest = gateway.subscribedFilters.single {
             it.ids?.contains(PARENT_COMMENT) == true
         }
-        assertEquals(listOf(1, COMMENT_EVENT_KIND), replyParentRequest.kinds)
+        // 引用元と同じ問い合わせで取るので、引用で出せる投票（1068）も入る。
+        assertEquals(listOf(1, COMMENT_EVENT_KIND, 1068), replyParentRequest.kinds)
         controller.close()
     }
 
@@ -3469,6 +3470,8 @@ class FeedControllerAsyncRegressionTest {
         val requests = gateway.subscribedFilters.filter { it.ids?.contains(quoted) == true }
         assertTrue(requests.isNotEmpty())
         assertTrue(requests.all { filter -> filter.ids!!.all(::isFullEventId) })
+        // 引用された投票（kind 1068）も取る。取らないと、引用だけの投稿が空白になる（実機、2026-12-27）。
+        assertTrue(requests.all { filter -> 1068 in filter.kinds.orEmpty() })
         controller.close()
     }
 
