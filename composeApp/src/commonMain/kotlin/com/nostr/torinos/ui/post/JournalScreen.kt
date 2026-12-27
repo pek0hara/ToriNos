@@ -26,7 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -754,11 +754,18 @@ internal fun JournalBody(
                         state = journalListState,
                         modifier = Modifier.fillMaxSize().dismissKeyboardOnListTouch(),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = visibleEntries,
-                            key = { entry -> JournalNoteKeyPrefix + entry.event.id },
-                            contentType = { "note" },
-                        ) { entry ->
+                            key = { _, entry -> JournalNoteKeyPrefix + entry.event.id },
+                            contentType = { _, _ -> "note" },
+                        ) { index, entry ->
+                            // 見出しを別の項目にすると、行の番号で決めているスクロール位置がずれるので、行に含める。
+                            // 1日だけの一覧は、上の見出しに日付が出ている。
+                            if ((!state.isDateSelected || state.isSearching) &&
+                                visibleEntries.getOrNull(index - 1)?.date != entry.date
+                            ) {
+                                JournalDayHeader(entry.date)
+                            }
                             JournalEntryRow(
                                 entry = entry,
                                 state = state,
@@ -910,9 +917,10 @@ private fun JournalEntryRow(
                 val target = event.activityTargetId()?.let { state.referencedEvents[it] }
                 JournalActivityRow(
                     event = event,
-                    profile = state.profiles[event.pubkey],
                     targetEvent = target ?: event.embeddedRepostTarget(),
-                    targetProfile = target?.let { state.profiles[it.pubkey] },
+                    profiles = state.profiles,
+                    // 1人のジャーナルでは、その人自身の反応は対象の作者を主役にする。もらった反応と複数人のときは反応した人。
+                    style = if (state.fetchMembers.singleOrNull() == event.pubkey) JournalActivityStyle.Author else JournalActivityStyle.Actor,
                     onUserClick = onUserClick,
                     onOpenThread = onOpenThread,
                 )

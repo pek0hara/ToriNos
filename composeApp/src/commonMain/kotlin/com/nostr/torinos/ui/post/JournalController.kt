@@ -6,6 +6,7 @@ import com.nostr.torinos.engagement.EngagementRequest
 import com.nostr.torinos.engagement.NoteEngagementCommand
 import com.nostr.torinos.engagement.NoteEngagementState
 import com.nostr.torinos.engagement.NoteTarget
+import com.nostr.torinos.journal.embeddedRepostTarget
 import com.nostr.torinos.journal.JournalActivity
 import com.nostr.torinos.journal.JournalActivityClassifier
 import com.nostr.torinos.journal.JournalActivityKind
@@ -1289,7 +1290,10 @@ internal class JournalController(
             }
         }
         // 本文でメンションされた人も取る。取らないと名前の代わりに公開鍵が出る。
-        watchProfiles((events + inTimeline + fetched).withMentionedPubkeys())
+        // リポスト・リアクションの行は対象の作者を主役にするので、対象が取れなくても作者は取る。
+        val targetAuthors = events.filter { it.kind in listOf(6, 7, 16) }
+            .mapNotNull { activityTargetAuthor(it, it.embeddedRepostTarget()) }
+        watchProfiles((events + inTimeline + fetched).withMentionedPubkeys() + targetAuthors)
     }
 
     /**

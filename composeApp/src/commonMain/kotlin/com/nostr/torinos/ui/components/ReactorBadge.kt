@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nostr.torinos.model.ReactionOption
@@ -24,10 +25,14 @@ import com.nostr.torinos.model.ReactionOption
  * 置き方（`align(BottomEnd)` など）は [modifier] で渡す。
  */
 @Composable
-internal fun ReactorBadge(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+internal fun ReactorBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = ReactorBadgeSize,
+    content: @Composable BoxScope.() -> Unit,
+) {
     Box(
         modifier = modifier
-            .size(16.dp)
+            .size(size)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surface),
         contentAlignment = Alignment.Center,
@@ -37,14 +42,14 @@ internal fun ReactorBadge(modifier: Modifier = Modifier, content: @Composable Bo
 
 /** [reaction] を [ReactorBadge] に入れて出す。いいね（`+`）はハート、`-` は 👎。 */
 @Composable
-internal fun ReactorBadge(reaction: ReactionOption, modifier: Modifier = Modifier) {
-    ReactorBadge(modifier) {
+internal fun ReactorBadge(reaction: ReactionOption, modifier: Modifier = Modifier, size: Dp = ReactorBadgeSize) {
+    ReactorBadge(modifier, size) {
         when (reaction) {
             is ReactionOption.Custom -> CustomEmojiImage(
                 url = reaction.imageUrl,
                 shortcode = reaction.shortcode,
                 contentDescription = null,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(size - 2.dp),
             )
             is ReactionOption.Unicode -> ReactorBadgeEmoji(
                 when (reaction.value) {
@@ -52,6 +57,7 @@ internal fun ReactorBadge(reaction: ReactionOption, modifier: Modifier = Modifie
                     "-" -> "👎"
                     else -> reaction.value
                 },
+                badgeSize = size,
             )
         }
     }
@@ -62,12 +68,14 @@ internal fun ReactorBadge(reaction: ReactionOption, modifier: Modifier = Modifie
  * 切れる。行の高さを文字サイズに合わせて上下の余白を削り、丸の大きさに縛らず中央に置く。
  */
 @Composable
-internal fun ReactorBadgeEmoji(text: String) {
+internal fun ReactorBadgeEmoji(text: String, badgeSize: Dp = ReactorBadgeSize) {
+    // 16dp の丸に 10sp。大きくするときも同じ割合にする。
+    val fontSize = (badgeSize.value * 0.625f).sp
     Text(
         text = text,
         style = TextStyle(
-            fontSize = 10.sp,
-            lineHeight = 10.sp,
+            fontSize = fontSize,
+            lineHeight = fontSize,
             lineHeightStyle = LineHeightStyle(
                 alignment = LineHeightStyle.Alignment.Center,
                 trim = LineHeightStyle.Trim.Both,
@@ -79,3 +87,5 @@ internal fun ReactorBadgeEmoji(text: String) {
         modifier = Modifier.wrapContentSize(unbounded = true),
     )
 }
+
+private val ReactorBadgeSize = 16.dp

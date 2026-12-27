@@ -58,3 +58,11 @@ fun formatTimestamp(
 } catch (_: Exception) {
     ""
 }
+
+/** 時刻だけ（`18:08`）。日付を見出しで示す一覧で使う。 */
+fun formatTimeOfDay(epochSeconds: Long, timeZone: TimeZone = TimeZone.currentSystemDefault()): String = try {
+    val local = Instant.fromEpochSeconds(epochSeconds).toLocalDateTime(timeZone)
+    local.hour.toString().padStart(2, '0') + ":" + local.minute.toString().padStart(2, '0')
+} catch (_: Exception) {
+    ""
+}

@@ -7,6 +7,7 @@ import com.nostr.torinos.interaction.NostrInteractionSource
 import com.nostr.torinos.interaction.loadPairInteractions
 import com.nostr.torinos.model.NostrEvent
 import com.nostr.torinos.model.NostrProfile
+import com.nostr.torinos.model.extractMentionedPubkeys
 import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.ui.SafeViewModel
@@ -66,7 +67,8 @@ class InteractionTimelineViewModel internal constructor(
                     "refs=${referenced.size} items=${items.size} answered=${loaded.answered}"
             }
             _state.update { it.copy(isLoading = false, items = items, referencedEvents = referenced) }
-            watchProfiles(referenced.values.mapTo(mutableSetOf()) { it.pubkey })
+            // 本文でメンションされた人も取る。取らないと名前の代わりに公開鍵が出る。
+            watchProfiles(referenced.values.flatMapTo(mutableSetOf()) { extractMentionedPubkeys(it.content) + it.pubkey })
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Throwable) {
