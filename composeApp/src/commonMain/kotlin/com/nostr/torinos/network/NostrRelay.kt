@@ -309,8 +309,8 @@ class NostrRelay(
      * 待ちが最大まで延びていることがあり、そのままだと戻ってからしばらくつながらない。
      */
     fun retryNow() {
-        // つながっている間の知らせは残さない（ずっと後に切れたときに、待たずにつなぎ直してしまう）。
-        if (_connectionState.value != RelayConnectionState.Connected) backoff.wake()
+        // つながっている間の知らせは長く残さない（ずっと後に切れたときに、待たずにつなぎ直してしまう）。
+        if (_connectionState.value == RelayConnectionState.Connected) backoff.expectDrop() else backoff.wake()
     }
 
     fun disconnect() {

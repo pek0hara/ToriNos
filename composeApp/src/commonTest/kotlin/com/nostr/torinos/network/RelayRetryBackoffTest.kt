@@ -78,4 +78,31 @@ class RelayRetryBackoffTest {
 
         assertEquals(2_000L, currentTime - before)
     }
+
+    /** iOS では、背面にいた間に切れたことが分かるのは前面に戻った直後で、戻った時点ではまだ接続中に見える。 */
+    @Test
+    fun dropRightAfterReturningToTheForegroundReconnectsWithoutWaitingOnce() = runTest {
+        val backoff = RelayRetryBackoff(initialMillis = 2_000, maxMillis = 30_000, nowMillis = { currentTime })
+        backoff.expectDrop()
+        advanceTimeBy(40)
+
+        val before = currentTime
+        backoff.await()
+        assertEquals(before, currentTime)
+
+        // つなぎ直しも失敗したら、いつもどおり待つ。
+        backoff.await()
+        assertEquals(2_000L, currentTime - before)
+    }
+
+    @Test
+    fun dropLongAfterReturningToTheForegroundWaitsAsUsual() = runTest {
+        val backoff = RelayRetryBackoff(initialMillis = 2_000, maxMillis = 30_000, nowMillis = { currentTime })
+        backoff.expectDrop()
+        advanceTimeBy(5_001)
+
+        val before = currentTime
+        backoff.await()
+        assertEquals(2_000L, currentTime - before)
+    }
 }
