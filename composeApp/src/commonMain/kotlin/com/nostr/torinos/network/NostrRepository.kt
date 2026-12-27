@@ -483,6 +483,12 @@ object NostrRepository {
         handles.forEach { it.close() }
     }
 
+    /** つながっているリレーに、条件に合う件数だけを聞く（NIP-45）。断られた・つながっていないときは null。 */
+    internal suspend fun countOnRelay(relayUrl: String, filter: NostrFilter): Long? {
+        val relay = stateMutex.withLock { activeRelays[relayUrl]?.relay } ?: return null
+        return relay.count("count-" + kotlin.random.Random.nextLong().toULong().toString(36), filter)
+    }
+
     fun observedEventRelay(eventId: String): String? = eventRelayHints.get(eventId)
 
     fun observedEventRelays(eventId: String): Set<String> = eventRelayHints.getAll(eventId)

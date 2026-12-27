@@ -6,7 +6,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -18,6 +20,8 @@ sealed class RelayMessage {
     data class Notice(val message: String) : RelayMessage()
     /** NIP-42 のチャレンジ。 */
     data class Auth(val challenge: String) : RelayMessage()
+    /** NIP-45 の件数。 */
+    data class Count(val subscriptionId: String, val count: Long) : RelayMessage()
     data class Unknown(val raw: String) : RelayMessage()
 }
 
@@ -26,6 +30,16 @@ fun buildAuthMessage(event: NostrEvent): String {
     val array = buildJsonArray {
         add(kotlinx.serialization.json.JsonPrimitive("AUTH"))
         add(json.encodeToJsonElement(event))
+    }
+    return json.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), array)
+}
+
+/** NIP-45 の ["COUNT", <id>, <filter>] メッセージを構築する。 */
+fun buildCountMessage(id: String, filter: NostrFilter): String {
+    val array = buildJsonArray {
+        add(kotlinx.serialization.json.JsonPrimitive("COUNT"))
+        add(kotlinx.serialization.json.JsonPrimitive(id))
+        add(json.encodeToJsonElement(filter))
     }
     return json.encodeToString(kotlinx.serialization.json.JsonArray.serializer(), array)
 }
@@ -62,6 +76,10 @@ fun parseRelayMessage(raw: String): RelayMessage = try {
             eventId = array[1].jsonPrimitive.content,
             accepted = array[2].jsonPrimitive.content.toBooleanStrict(),
             message = array.getOrNull(3)?.jsonPrimitive?.content ?: "",
+        )
+        "COUNT" -> RelayMessage.Count(
+            subscriptionId = array[1].jsonPrimitive.content,
+            count = array[2].jsonObject.getValue("count").jsonPrimitive.long.also { require(it >= 0) },
         )
         "NOTICE" -> RelayMessage.Notice(array[1].jsonPrimitive.content)
         "AUTH" -> {

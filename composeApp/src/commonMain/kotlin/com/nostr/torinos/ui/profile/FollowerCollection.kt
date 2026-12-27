@@ -51,7 +51,9 @@ internal class FollowerCollection(
             mutableState.update { it.copy(followers = followers.toMap(), isLoaded = it.isLoaded || answered) }
             // 画面を閉じて中断したときはここに来ない。
             if (shouldRecordFollowerCount(cancelled = false, count = followers.size)) {
-                store.record(pubkey, followers.size, limited = pager.isTruncated, followers = followers.keys.toSet())
+                store.record(
+                    pubkey, followers.size, limited = pager.isTruncated, followers = followers.keys.toSet(), keepLarger = true,
+                )
             }
         } finally {
             mutableState.update { it.copy(isLoading = false, hasMore = pager.hasMore, isTruncated = pager.isTruncated) }

@@ -77,7 +77,7 @@ class RelayMessageTest {
 
     @Test
     fun parse_unknownType_returnsUnknown() {
-        val raw = """["COUNT","sub",{"count":3}]"""
+        val raw = """["FUTURE","sub",{"count":3}]"""
         val parsed = parseRelayMessage(raw)
         assertIs<RelayMessage.Unknown>(parsed)
         assertEquals(raw, parsed.raw)
@@ -150,5 +150,20 @@ class RelayMessageTest {
             .trimEnd(']')
             .trim()
         return """["EVENT","$subId",$eventObject]"""
+    }
+
+    @Test
+    fun parsesCountResponse() {
+        assertEquals(RelayMessage.Count("c1", 42893), parseRelayMessage("""["COUNT","c1",{"count":42893}]"""))
+        assertTrue(parseRelayMessage("""["COUNT","c1",{"count":-1}]""") is RelayMessage.Unknown)
+        assertTrue(parseRelayMessage("""["COUNT","c1",{}]""") is RelayMessage.Unknown)
+    }
+
+    @Test
+    fun buildsCountRequestWithoutEmptyFields() {
+        assertEquals(
+            """["COUNT","c1",{"kinds":[3],"#p":["me"]}]""",
+            buildCountMessage("c1", NostrFilter(kinds = listOf(3), pTags = listOf("me"))),
+        )
     }
 }

@@ -50,11 +50,21 @@ internal class FollowerCountStore(
         mutex.withLock { loadLocked() }
     }
 
-    /** 全部数え終わった結果を残す。[followers] は数えた相手の pubkey（分かるときだけ）。 */
-    suspend fun record(pubkey: String, count: Int, limited: Boolean, followers: Set<String> = emptySet()) {
+    /**
+     * 全部数え終わった結果を残す。[followers] は数えた相手の pubkey（分かるときだけ）。
+     * [keepLarger] なら、前の数より多いときだけ書く。一覧は一部のリレーの分しか取らないので、数え直した数を減らさない。
+     */
+    suspend fun record(
+        pubkey: String,
+        count: Int,
+        limited: Boolean,
+        followers: Set<String> = emptySet(),
+        keepLarger: Boolean = false,
+    ) {
         mutex.withLock {
             loadLocked()
-            putLocked(pubkey, FollowerCountSnapshot(count, limited, now()))
+            val current = mutableCounts.value[pubkey]
+            if (!keepLarger || current == null || count > current.count) putLocked(pubkey, FollowerCountSnapshot(count, limited, now()))
         }
         if (followers.isNotEmpty()) mutableCompletedCounts.tryEmit(CompletedFollowerCount(pubkey, followers))
     }

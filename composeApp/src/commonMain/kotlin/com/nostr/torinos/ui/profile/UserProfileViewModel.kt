@@ -60,7 +60,7 @@ class UserProfileViewModel(
     private val followerCountStore = FollowerCountStore.shared
     private val followerCountLoader = FollowerCountLoader(
         launch = { block -> launch(block = block) },
-        newCollection = { FollowerCollection.shared.renew(pubkey) },
+        pubkey = pubkey,
         store = followerCountStore,
     )
 

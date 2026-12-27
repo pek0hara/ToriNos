@@ -1,8 +1,11 @@
 package com.nostr.torinos.network
 
 import com.nostr.torinos.model.NostrEvent
+import com.nostr.torinos.model.NostrFilter
 import com.nostr.torinos.model.RelayMessage
 import com.nostr.torinos.model.buildAuthMessage
+import com.nostr.torinos.model.buildCloseMessage
+import com.nostr.torinos.model.buildCountMessage
 import com.nostr.torinos.model.parseRelayMessage
 import com.nostr.torinos.util.appLog
 import com.nostr.torinos.util.logException
@@ -66,6 +69,8 @@ class NostrRelay(
     private val outboxLock = SynchronousLock()
     private val okWaiters = mutableMapOf<String, MutableList<CompletableDeferred<RelayMessage.Ok>>>()
     private val okWaitersMutex = Mutex()
+    private val countWaiters = mutableMapOf<String, CompletableDeferred<Long?>>()
+    private val countWaitersLock = SynchronousLock()
     private val sendSignal = Channel<Unit>(Channel.CONFLATED)
     private var job: Job? = null
     private val backoff = RelayRetryBackoff()
@@ -131,6 +136,11 @@ class NostrRelay(
                                         okWaitersMutex.withLock {
                                             okWaiters.remove(message.eventId).orEmpty()
                                         }.forEach { it.complete(message) }
+                                    }
+                                    when (message) {
+                                        is RelayMessage.Count -> completeCount(message.subscriptionId, message.count)
+                                        is RelayMessage.Closed -> completeCount(message.subscriptionId, null)
+                                        else -> Unit
                                     }
                                     _messages.emit(message)
                                 }
@@ -237,6 +247,33 @@ class NostrRelay(
                 }
             }
         }
+    }
+
+    /**
+     * 今の接続で件数を聞く（NIP-45）。断られた・つながっていないときは null。答えないリレーもあるので、呼び出し側で時間を区切る。
+     */
+    suspend fun count(id: String, filter: NostrFilter): Long? {
+        val generation = connectedGeneration() ?: return null
+        val response = CompletableDeferred<Long?>()
+        countWaitersLock.withLock { countWaiters[id] = response }
+        val pending = buildPendingMessage(buildCountMessage(id, filter)).copy(session = generation)
+        var answered = false
+        try {
+            if (!outboxLock.withLock { outbox.offerForSession(pending, generation) }) return null
+            sendSignal.trySend(Unit)
+            return response.await().also { answered = true }
+        } finally {
+            countWaitersLock.withLock { countWaiters.remove(id) }
+            if (!answered) {
+                outboxLock.withLock { outbox.remove(pending) }
+                // 数えるのをやめてもらう。
+                sendControl(buildCloseMessage(id), generation)
+            }
+        }
+    }
+
+    private fun completeCount(id: String, count: Long?) {
+        countWaitersLock.withLock { countWaiters[id] }?.complete(count)
     }
 
     private fun enqueue(pending: PendingMessage) {

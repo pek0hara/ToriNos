@@ -1,7 +1,10 @@
 package com.nostr.torinos.ui.profile
 
+import com.nostr.torinos.model.NostrFilter
+import com.nostr.torinos.network.EventCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,12 +23,16 @@ internal data class FollowerCountLoadState(
 )
 
 /**
- * プロフィールのフォロワー数を数える。押されたときだけ動き、数え終わると [FollowerCollection] が人数を残す。
+ * プロフィールのフォロワー数を数える。押されたときだけ動き、終わったら [FollowerCountStore] に残す。
+ * まず人数だけをリレーに聞き（NIP-45）、いちばん多い数を使う。リレーごとに持っている量が違うため。
+ * どのリレーも答えないか0人なら、フォロワーそのものを取って数える（1回で20MBほどになることがある）。
  * 自分・他人のプロフィールで共通。[launch] には ViewModel の launch を渡す。
  */
 internal class FollowerCountLoader(
     private val launch: (suspend CoroutineScope.() -> Unit) -> Job,
-    private val newCollection: () -> FollowerCollection,
+    private val pubkey: String,
+    private val newCollection: () -> FollowerCollection = { FollowerCollection.shared.renew(pubkey) },
+    private val counter: EventCounter = EventCounter(),
     private val store: FollowerCountStore = FollowerCountStore.shared,
     private val now: () -> Long = { Clock.System.now().epochSeconds },
 ) {
@@ -41,20 +48,43 @@ internal class FollowerCountLoader(
         if (job?.isActive == true) return
         mutableState.value = FollowerCountLoadState(liveCount = 0, isLoading = true)
         job = launch {
-            val collection = newCollection()
-            val progress = launch {
-                collection.state.collect { current -> mutableState.update { it.copy(liveCount = current.followers.size) } }
-            }
             try {
-                collection.loadFirst()
-                val count = collection.state.value.followers.size
-                mutableState.update { it.copy(liveCount = count, unsavedResult = unsavedFollowerCountResult(count, now())) }
+                if (!countOnRelays()) countByFetching()
             } finally {
-                progress.cancel()
                 mutableState.update { it.copy(isLoading = false) }
             }
         }
     }
+
+    private suspend fun countOnRelays(): Boolean {
+        val filter = NostrFilter(kinds = listOf(3), pTags = listOf(pubkey))
+        val counts = counter.count(filter) { count ->
+            mutableState.update { it.copy(liveCount = maxOf(it.liveCount, count.toFollowerCount())) }
+        }
+        val count = counts.values.maxOrNull()?.toFollowerCount() ?: 0
+        if (count == 0) return false
+        store.record(pubkey, count, limited = false)
+        return true
+    }
+
+    private suspend fun countByFetching() = coroutineScope {
+        val collection = newCollection()
+        val progress = launch {
+            collection.state.collect { current -> mutableState.update { it.copy(liveCount = current.followers.size) } }
+        }
+        try {
+            collection.loadFirst()
+        } finally {
+            progress.cancel()
+        }
+        val result = collection.state.value
+        val count = result.followers.size
+        // 数え直しなので、前より少なくても書く。
+        if (shouldRecordFollowerCount(cancelled = false, count = count)) store.record(pubkey, count, limited = result.isTruncated)
+        mutableState.update { it.copy(liveCount = count, unsavedResult = unsavedFollowerCountResult(count, now())) }
+    }
+
+    private fun Long.toFollowerCount(): Int = coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     fun close() {
         job?.cancel()
