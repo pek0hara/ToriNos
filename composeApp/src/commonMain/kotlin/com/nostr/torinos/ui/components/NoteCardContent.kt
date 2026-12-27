@@ -507,6 +507,7 @@ internal fun NoteCardContent(
                         onNoteClick = onReplyParentClick,
                         showImagePreview = showImagePreviews,
                         hostEventId = event.id,
+                        onUserClick = onUserClick,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                 }
@@ -528,7 +529,7 @@ internal fun NoteCardContent(
                         imageSpacing = 8.dp,
                     )
                     if (event.kind == POLL_EVENT_KIND) {
-                        PollCard(event, autoLoad = model.policy.loadPollResults, modifier = Modifier.padding(top = 8.dp))
+                        PollCard(event, autoLoad = model.policy.loadPollResults, modifier = Modifier.padding(top = 8.dp), onUserClick = onUserClick)
                     }
                     parsedContent.playableMedia.forEach { media ->
                         Spacer(modifier = Modifier.height(8.dp))
@@ -563,6 +564,7 @@ internal fun NoteCardContent(
                             onNoteClick = onQuotedNoteClick,
                             showImagePreview = showImagePreviews,
                             hostEventId = event.id,
+                            onUserClick = onUserClick,
                         )
                     }
                     val hiddenQuoteCount = quotedEvents.size - visibleQuotes.size

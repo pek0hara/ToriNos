@@ -68,6 +68,8 @@ internal fun QuotePreview(
     showImagePreview: Boolean = true,
     /** 同じ引用が複数のカードに出ても再生状態を共有しないよう、引用元カードのIDを渡す。 */
     hostEventId: String = "",
+    /** 投票した人の一覧から、その人のプロフィールを開く。 */
+    onUserClick: ((String) -> Unit)? = null,
 ) {
     var sensitiveContentRevealed by remember(event.id) { mutableStateOf(false) }
     var imagePreviewRevealed by remember(event.id) { mutableStateOf(false) }
@@ -159,7 +161,7 @@ internal fun QuotePreview(
                 singleImageMaxHeight = 180.dp,
                 fillWidthWhenHeightCapped = true,
             )
-            PollCard(event, autoLoad = false)
+            PollCard(event, autoLoad = false, onUserClick = onUserClick)
             parsedContent.playableMedia.forEach { media ->
                 InlineMediaPlayer(
                     media = media,

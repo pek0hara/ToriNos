@@ -1,5 +1,6 @@
 package com.nostr.torinos.model
 
+import com.nostr.torinos.ui.components.pollVoterGroups
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -68,5 +69,15 @@ class PollTest {
         val multiple = tallyPoll("poll", single.copy(allowsMultiple = true), votes)
         assertEquals(mapOf("alice" to listOf("a", "b")), multiple.choices)
         assertEquals(1f, multiple.shareOf("a"))
+    }
+
+    @Test
+    fun votersAreGroupedByOptionNewestFirst() {
+        val poll = single.copy(options = single.options + PollOption("c", "C"), allowsMultiple = true)
+        val tally = tallyPoll("poll", poll, listOf(vote("1", "alice", 10, "a"), vote("2", "bob", 30, "a", "c"), vote("3", "carol", 20, "a")))
+        assertEquals(
+            listOf("A" to listOf("bob", "carol", "alice"), "C" to listOf("bob")),
+            pollVoterGroups(poll, tally).map { (option, voters) -> option.label to voters },
+        )
     }
 }

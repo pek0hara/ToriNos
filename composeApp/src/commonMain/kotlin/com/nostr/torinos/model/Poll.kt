@@ -32,7 +32,7 @@ fun NostrEvent.pollDetails(): PollDetails? {
     )
 }
 
-/** 集計の結果。[choices] は投票した人 → 選んだ選択肢の ID。 */
+/** 集計の結果。[choices] は投票した人 → 選んだ選択肢の ID。票の新しい順。 */
 data class PollTally(val choices: Map<String, List<String>>) {
     val voterCount: Int get() = choices.size
     private val counts = choices.values.flatten().groupingBy { it }.eachCount()
@@ -52,6 +52,7 @@ fun tallyPoll(pollId: String, poll: PollDetails, responses: Collection<NostrEven
                 event.tags.any { it.firstOrNull() == "e" && it.getOrNull(1) == pollId } &&
                 (poll.endsAt == null || event.createdAt <= poll.endsAt)
         }
+        .sortedByDescending { it.createdAt }
         .groupBy { it.pubkey }
         .mapValues { (_, events) -> events.minWith(compareByDescending<NostrEvent> { it.createdAt }.thenBy { it.id }) }
     return PollTally(

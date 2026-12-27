@@ -47,7 +47,12 @@ import kotlinx.coroutines.flow.map
  * 結果は [autoLoad]（ポスト詳細）なら自動で、そうでなければ「結果を見る」を押したときに集める。
  */
 @Composable
-internal fun PollCard(event: NostrEvent, autoLoad: Boolean, modifier: Modifier = Modifier) {
+internal fun PollCard(
+    event: NostrEvent,
+    autoLoad: Boolean,
+    modifier: Modifier = Modifier,
+    onUserClick: ((String) -> Unit)? = null,
+) {
     val poll = remember(event) { event.pollDetails() } ?: return
     val store = PollResultStore.shared
     val result by remember(event.id) { store.results.map { it[event.id] }.distinctUntilChanged() }
@@ -66,6 +71,7 @@ internal fun PollCard(event: NostrEvent, autoLoad: Boolean, modifier: Modifier =
     LaunchedEffect(ownChoices) { if (selection == ownChoices.toSet()) selection = null }
     val chosen = selection ?: ownChoices.toSet()
     val haptic = LocalHapticFeedback.current
+    var showVoters by remember(event.id) { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         poll.options.forEach { option ->
@@ -123,8 +129,13 @@ internal fun PollCard(event: NostrEvent, autoLoad: Boolean, modifier: Modifier =
                     label = if (result?.failed == true) "もう一度" else "結果を見る",
                     onClick = { store.load(event, force = true) },
                 )
+                result?.tally?.voterCount != 0 -> InlineTextAction(label = "投票した人", onClick = { showVoters = true })
             }
         }
+    }
+    val tally = result?.tally
+    if (showVoters && tally != null) {
+        PollVotersSheet(poll, tally, onUserClick, onDismiss = { showVoters = false })
     }
 }
 
