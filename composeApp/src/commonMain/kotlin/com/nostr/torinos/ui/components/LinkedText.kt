@@ -298,8 +298,7 @@ fun LinkedText(
                             url = emoji.imageUrl,
                             contentDescription = ":${emoji.shortcode}:",
                             contentScale = ContentScale.Fit,
-                            // 横長なら幅に合わせて大きめに読む（正方形の枠で読むと高さが足りずぼやける）。
-                            maxDecodeSizePx = (emojiDecodeSizePx * ratio).roundToInt(),
+                            maxDecodeSizePx = rememberEmojiDecodeSizePx(emoji.imageUrl, emojiDecodeSizePx),
                             onSuccessSize = { size -> EmojiAspectRatios.record(emoji.imageUrl, size.width, size.height) },
                             modifier = Modifier
                                 .fillMaxSize()

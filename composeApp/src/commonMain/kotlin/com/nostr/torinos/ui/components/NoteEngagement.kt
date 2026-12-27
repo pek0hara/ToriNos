@@ -450,6 +450,10 @@ internal fun ReactionSummaryRow(
                             url = reaction.imageUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Fit,
+                            maxDecodeSizePx = rememberEmojiDecodeSizePx(
+                                reaction.imageUrl,
+                                with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.roundToPx() },
+                            ),
                             onSuccessSize = { size -> EmojiAspectRatios.record(reaction.imageUrl, size.width, size.height) },
                             modifier = Modifier.size(width = 20.dp * ratio, height = 20.dp),
                         )

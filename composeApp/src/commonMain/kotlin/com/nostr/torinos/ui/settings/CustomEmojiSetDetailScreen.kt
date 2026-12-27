@@ -56,6 +56,7 @@ import com.nostr.torinos.network.ProfileFetchPolicy
 import com.nostr.torinos.network.ProfileRepository
 import com.nostr.torinos.ui.components.AppTopBar
 import com.nostr.torinos.ui.components.EmojiAspectRatios
+import com.nostr.torinos.ui.components.rememberEmojiDecodeSizePx
 import com.nostr.torinos.ui.components.ExpandedImageDialog
 import com.nostr.torinos.ui.components.NetworkImage
 import com.nostr.torinos.ui.components.swipeBack
@@ -336,6 +337,10 @@ private fun EmojiGridCell(emoji: CustomEmoji, selected: Boolean, favorite: Boole
             url = emoji.imageUrl,
             contentDescription = emoji.shortcode,
             contentScale = ContentScale.Fit,
+            maxDecodeSizePx = rememberEmojiDecodeSizePx(
+                emoji.imageUrl,
+                with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.roundToPx() },
+            ),
             onSuccessSize = { size -> EmojiAspectRatios.record(emoji.imageUrl, size.width, size.height) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(56.dp),
         )
