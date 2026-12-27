@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.components
 
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.model.*
 
 
@@ -526,6 +527,9 @@ internal fun NoteCardContent(
                         onImageClick = { urls, index -> expandedImageState = ExpandedImageState(urls, index) },
                         imageSpacing = 8.dp,
                     )
+                    if (event.kind == POLL_EVENT_KIND) {
+                        PollCard(event, autoLoad = model.policy.loadPollResults, modifier = Modifier.padding(top = 8.dp))
+                    }
                     parsedContent.playableMedia.forEach { media ->
                         Spacer(modifier = Modifier.height(8.dp))
                         InlineMediaPlayer(

@@ -12,10 +12,10 @@ sealed interface NoteContext {
 
     data object Timeline : NoteContext {
         override val eventKind: Int = 1
-        override val readableEventKinds: List<Int> = listOf(eventKind, COMMENT_EVENT_KIND)
+        override val readableEventKinds: List<Int> = listOf(eventKind, COMMENT_EVENT_KIND, POLL_EVENT_KIND)
 
         override fun matches(event: NostrEvent): Boolean =
-            event.kind == eventKind || event.isSupportedTimelineComment()
+            event.kind == eventKind || event.kind == POLL_EVENT_KIND || event.isSupportedTimelineComment()
 
         override fun replyTargetId(event: NostrEvent): String? =
             event.replyTargetId()

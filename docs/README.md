@@ -40,6 +40,7 @@
 - [`search-performance-fix-plan.md`](./search-performance-fix-plan.md) — 検索性能の設計と導入状況、キャッシュ・購読・WebSocketのライフサイクル
 - [`post-search-refactor-design.md`](./post-search-refactor-design.md) — 投稿検索のページ状態機械、有限購読、付随情報（プロフィール・集計）の取得と中断・再開、同秒境界の扱い
 - [`notification-target-resolution-design.md`](./notification-target-resolution-design.md) — 通知対象のKind非依存取得、取得状態とKind別表示・遷移の境界
+- [`poll-design.md`](./poll-design.md) — 投票（NIP-88）をフィード・引用・詳細に出す設計。結果を集めるリレーと時機、1人1票の数え方、投票への返信（投票することは未対応）
 - [`post-auto-translation-design.md`](./post-auto-translation-design.md) — OS機能を使う投稿言語判定、自動翻訳、言語モデル準備と安全なフォールバック
 - [`web-private-key-login-design.md`](./web-private-key-login-design.md) — Web版(Kotlin/Wasm)の署名実装、ブラウザでの秘密鍵保存、未対応機能とテスト方針
 - [`signer-abstraction-design.md`](./signer-abstraction-design.md) — `AccountSigner`のsuspend化と署名方式の保存、Web版のNIP-07とパスキーによる秘密鍵の保護、NIP-46（段階1〜3は実装済み、NIP-55は未着手）

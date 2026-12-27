@@ -135,6 +135,9 @@ fun NostrEvent.replyTargetId(): String? {
 
 const val COMMENT_EVENT_KIND = 1111
 
+/** タイムラインの返信として読むコメントの、スレッドの元（`K`）の種類。投稿と投票。 */
+val TIMELINE_COMMENT_ROOT_KINDS = listOf("1", POLL_EVENT_KIND.toString())
+
 fun NostrEvent.channelRootId(): String? {
     val eTags = tags.filter { it.firstOrNull() == "e" }
     return eTags.firstOrNull { it.getOrNull(3) == "root" }?.getOrNull(1)

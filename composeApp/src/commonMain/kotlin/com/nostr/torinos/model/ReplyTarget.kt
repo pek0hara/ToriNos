@@ -70,18 +70,18 @@ sealed interface ReplyTarget {
 }
 
 /**
- * ToriNos が通常タイムラインの返信として扱う、kind 1 配下の NIP-22 コメントかを検証する。
+ * ToriNos が通常タイムラインの返信として扱う、kind 1 か投票の配下の NIP-22 コメントかを検証する。
  * 作者の手がかり（E/e の4番目、P/p）は省くクライアントがあるので必須にしない。あって食い違うときだけ断る。
  * 返信するときに足りない root の作者は [com.nostr.torinos.network.resolveReplyTarget] が root から補う。
  */
 fun NostrEvent.isSupportedTimelineComment(): Boolean {
     if (kind != COMMENT_EVENT_KIND) return false
     val rootEvent = tags.firstOrNull { it.firstOrNull() == "E" } ?: return false
-    val rootKind = tags.firstOrNull { it.firstOrNull() == "K" }?.getOrNull(1)?.toIntOrNull()
+    val rootKind = tags.firstOrNull { it.firstOrNull() == "K" }?.getOrNull(1)
     val parentEvent = tags.lastOrNull { it.firstOrNull() == "e" } ?: return false
-    val parentKind = tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1)?.toIntOrNull()
-    return rootKind == 1 &&
-        (parentKind == 1 || parentKind == COMMENT_EVENT_KIND) &&
+    val parentKind = tags.firstOrNull { it.firstOrNull() == "k" }?.getOrNull(1)
+    return rootKind in TIMELINE_COMMENT_ROOT_KINDS &&
+        (parentKind == rootKind || parentKind == COMMENT_EVENT_KIND.toString()) &&
         rootEvent.getOrNull(1)?.isNotBlank() == true &&
         parentEvent.getOrNull(1)?.isNotBlank() == true &&
         authorHintAgrees(rootEvent, "P") &&
@@ -106,6 +106,7 @@ fun NostrEvent.toReplyTarget(noteContext: NoteContext): ReplyTarget? = when (not
 }
 
 fun NostrEvent.toTimelineReplyTarget(): ReplyTarget.Timeline? = when (kind) {
+    POLL_EVENT_KIND -> ReplyEventReference(id = id, kind = kind, pubkey = pubkey).let { ReplyTarget.Timeline(root = it, parent = it) }
     1 -> {
         val parent = ReplyEventReference(id = id, kind = kind, pubkey = pubkey)
         if (tags.none { it.firstOrNull() == "e" }) {

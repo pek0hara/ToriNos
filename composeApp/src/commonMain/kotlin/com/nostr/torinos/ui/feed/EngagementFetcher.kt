@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.feed
 
+import com.nostr.torinos.model.TIMELINE_COMMENT_ROOT_KINDS
 import com.nostr.torinos.network.collectRecovering
 
 import com.nostr.torinos.engagement.EngagementStore
@@ -710,7 +711,7 @@ private enum class EngagementPartition {
         KindOneReply -> NostrFilter(kinds = listOf(1), eTags = ids, since = since, until = until, limit = limit)
         Nip22Reply -> NostrFilter(
             kinds = listOf(COMMENT_EVENT_KIND),
-            rootKindTags = listOf("1"),
+            rootKindTags = TIMELINE_COMMENT_ROOT_KINDS,
             eTags = ids,
             since = since,
             until = until,
@@ -718,7 +719,7 @@ private enum class EngagementPartition {
         )
         Nip22RootReply -> NostrFilter(
             kinds = listOf(COMMENT_EVENT_KIND),
-            rootKindTags = listOf("1"),
+            rootKindTags = TIMELINE_COMMENT_ROOT_KINDS,
             rootEventTags = ids,
             since = since,
             until = until,

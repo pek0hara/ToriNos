@@ -596,7 +596,7 @@ class FeedControllerAsyncRegressionTest {
         gateway.sessions.forEach { session ->
             assertEquals(listOf(1), session.filters[0].kinds)
             assertEquals(listOf(COMMENT_EVENT_KIND), session.filters[1].kinds)
-            assertEquals(listOf("1"), session.filters[1].rootKindTags)
+            assertEquals(listOf("1", "1068"), session.filters[1].rootKindTags)
         }
         gateway.liveSessions.single().event(
             event(
@@ -3472,6 +3472,27 @@ class FeedControllerAsyncRegressionTest {
         assertTrue(requests.all { filter -> filter.ids!!.all(::isFullEventId) })
         // 引用された投票（kind 1068）も取る。取らないと、引用だけの投稿が空白になる（実機、2026-12-27）。
         assertTrue(requests.all { filter -> 1068 in filter.kinds.orEmpty() })
+        controller.close()
+    }
+
+    /** 投票は投稿と同じフィルターで取り、一覧に並べる（docs/poll-design.md V1）。 */
+    @Test
+    fun pollsAreListedWithNotes() = runTest {
+        val gateway = FakeGateway()
+        val controller = FeedController(computeDispatcher = Dispatchers.Unconfined, scope = backgroundScope,
+            subscriptions = gateway, feedEventKinds = setOf(1, 1068))
+        runCurrent()
+        val page = gateway.feedFetchSessions.single()
+        assertEquals(1, page.filters.size)
+        assertTrue(page.filters.single().kinds!!.containsAll(listOf(1, 1068)))
+        page.event(event("poll", 100, 1068, listOf(listOf("option", "a", "A"))))
+        page.event(event("note", 90))
+        page.complete()
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        assertEquals(listOf("poll", "note"), controller.state.value.events.map { it.id })
         controller.close()
     }
 

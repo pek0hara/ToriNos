@@ -213,4 +213,18 @@ class ReplyTargetTest {
         content = "content",
         sig = "sig",
     )
+
+    /** 投票は kind 1 ではないので、kind 1 で返信する設定でも NIP-22 のコメントにする（docs/poll-design.md V10）。 */
+    @Test
+    fun replyToAPollIsACommentThatIsReadBackAsAReply() {
+        val poll = NostrEvent(id = "poll", pubkey = "author", createdAt = 1, kind = 1068, tags = emptyList(), content = "", sig = "")
+        val target = poll.toTimelineReplyTarget()!!.copy(replyKind = TimelineReplyKind.Note)
+        assertEquals(1111, target.eventKind)
+        assertTrue(listOf("K", "1068") in target.tags())
+        assertTrue(listOf("k", "1068") in target.tags())
+
+        val reply = NostrEvent(id = "r", pubkey = "me", createdAt = 2, kind = 1111, tags = target.tags(), content = "", sig = "")
+        assertTrue(reply.isSupportedTimelineComment())
+        assertEquals("poll", reply.replyTargetId())
+    }
 }

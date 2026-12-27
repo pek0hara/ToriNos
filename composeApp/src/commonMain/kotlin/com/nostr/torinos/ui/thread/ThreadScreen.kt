@@ -280,6 +280,7 @@ fun ThreadScreen(
                                         },
                                     ),
                                     policy = NoteCardPolicy(
+                                    loadPollResults = true,
                                     ),
                                 ),
                                 actions = NoteCardActions(

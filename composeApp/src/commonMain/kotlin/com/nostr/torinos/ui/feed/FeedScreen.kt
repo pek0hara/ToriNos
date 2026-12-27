@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.feed
 
+import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.ui.components.HeaderAccountAvatarSize
 import com.nostr.torinos.ui.components.AppTab
 import androidx.compose.animation.core.Animatable
@@ -1065,6 +1066,7 @@ internal fun FeedTimelinePane(
             filterMutedUsers = filterMutedUsers,
             startupTraceName = startupTraceName,
             reactionTimeline = reactionTimeline,
+            feedEventKinds = setOf(1, POLL_EVENT_KIND),
             historyUntil = historyUntil,
             historyNewerUntil = historyNewerUntil,
             outboxRouting = outboxRouting,

@@ -43,6 +43,8 @@ internal data class NoteCardPolicy(
     val showReactions: Boolean = showEngagement,
     val showImagePreviews: Boolean = true,
     val showXPreviews: Boolean = true,
+    /** 投票の結果を自動で集める（ポスト詳細の投稿だけ。docs/poll-design.md V3）。 */
+    val loadPollResults: Boolean = false,
 )
 
 internal data class NoteCardModel(

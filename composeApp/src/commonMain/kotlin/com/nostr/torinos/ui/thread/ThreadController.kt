@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.thread
 
+import com.nostr.torinos.model.TIMELINE_COMMENT_ROOT_KINDS
 import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.model.isLikeReaction
 import com.nostr.torinos.account.AccountSession
@@ -548,7 +549,7 @@ internal class ThreadController(
             try {
                 val resolution = quoteResolver.resolve(
                     eventIds = missingIds.toSet(),
-                    kinds = noteContext.readableEventKinds + POLL_EVENT_KIND,
+                    kinds = (noteContext.readableEventKinds + POLL_EVENT_KIND).distinct(),
                     onEvent = { event ->
                         val cur = _state.value
                         if (!cur.quotedEvents.containsKey(event.id)) {
@@ -727,13 +728,13 @@ internal class ThreadController(
                 NostrFilter(kinds = listOf(1), eTags = ids, limit = limit),
                 NostrFilter(
                     kinds = listOf(COMMENT_EVENT_KIND),
-                    rootKindTags = listOf("1"),
+                    rootKindTags = TIMELINE_COMMENT_ROOT_KINDS,
                     eTags = ids,
                     limit = limit,
                 ),
                 NostrFilter(
                     kinds = listOf(COMMENT_EVENT_KIND),
-                    rootKindTags = listOf("1"),
+                    rootKindTags = TIMELINE_COMMENT_ROOT_KINDS,
                     rootEventTags = ids,
                     limit = limit,
                 ),

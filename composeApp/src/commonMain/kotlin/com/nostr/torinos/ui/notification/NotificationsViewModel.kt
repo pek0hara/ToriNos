@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.notification
 
+import com.nostr.torinos.model.TIMELINE_COMMENT_ROOT_KINDS
 import com.nostr.torinos.badge.badgeAwardAddress
 import com.nostr.torinos.crypto.isValidEvent
 import com.nostr.torinos.model.NostrEvent
@@ -245,8 +246,8 @@ class NotificationsViewModel(
     private fun activityFilters(limit: Int): List<NostrFilter> = listOfNotNull(
         NostrFilter(kinds = listOf(1, 6, 16, 7), pTags = listOf(ownPubkey), limit = limit),
         NostrFilter(kinds = listOf(8), pTags = listOf(ownPubkey), limit = limit),
-        NostrFilter(kinds = listOf(COMMENT_EVENT_KIND), rootKindTags = listOf("1"), pTags = listOf(ownPubkey), limit = limit),
-        NostrFilter(kinds = listOf(COMMENT_EVENT_KIND), rootKindTags = listOf("1"), rootPubkeyTags = listOf(ownPubkey), limit = limit),
+        NostrFilter(kinds = listOf(COMMENT_EVENT_KIND), rootKindTags = TIMELINE_COMMENT_ROOT_KINDS, pTags = listOf(ownPubkey), limit = limit),
+        NostrFilter(kinds = listOf(COMMENT_EVENT_KIND), rootKindTags = TIMELINE_COMMENT_ROOT_KINDS, rootPubkeyTags = listOf(ownPubkey), limit = limit),
         quoteFilter(ownRecentPosts.map { it.id }, limit),
     )
 

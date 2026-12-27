@@ -1,5 +1,6 @@
 package com.nostr.torinos.ui.feed
 
+import com.nostr.torinos.model.TIMELINE_COMMENT_ROOT_KINDS
 import com.nostr.torinos.model.POLL_EVENT_KIND
 import com.nostr.torinos.network.collectRecovering
 
@@ -813,7 +814,7 @@ internal class FeedController(
         // 引用先イベント受信（nostr:note/nevent または q タグ）
         subscriptionJobs += launch {
             subscriptions.events(ids.quote).collect { event ->
-                if (event.kind !in QUOTABLE_EVENT_KINDS) return@collect
+                if (event.kind !in DISPLAY_EVENT_KINDS) return@collect
                 if (event.kind == COMMENT_EVENT_KIND && !event.isSupportedTimelineComment()) return@collect
                 val cur = currentFeedState()
                 if (cur.quotedEvents.containsKey(event.id)) {
@@ -1148,7 +1149,7 @@ internal class FeedController(
     private fun prepareHistoryEvent(event: NostrEvent) {
         startupMark("firstHistoryEvent")
         // 履歴ページの表示はcommit後。付随情報の取得は遅いリレーの完了を待たない。
-        if (event.kind != 1 && event.kind != COMMENT_EVENT_KIND) return
+        if (event.kind !in DISPLAY_EVENT_KINDS) return
         if (event.kind == COMMENT_EVENT_KIND && !event.isSupportedTimelineComment()) return
         // 表示しない返信は、commit 時に返信先の取得だけを行う（appendFeedEvent と同じ扱い）。
         if (!includeRepliesInFeed && event.replyTargetId() != null) return
@@ -1608,7 +1609,7 @@ internal class FeedController(
                 NostrFilter(
                     kinds = listOf(COMMENT_EVENT_KIND),
                     authors = authorPubkeys,
-                    rootKindTags = listOf("1"),
+                    rootKindTags = TIMELINE_COMMENT_ROOT_KINDS,
                     tTags = hashtag?.let { listOf(it) },
                     since = since,
                     until = until,
@@ -1647,7 +1648,7 @@ internal class FeedController(
 
     /** ポスト/リポストをフィード用に処理し、追加できた件数（0 or 1）を返す */
     private fun appendFeedEvent(event: NostrEvent): Int = if (reactionTimeline) appendReaction(event) else when (event.kind) {
-        1, COMMENT_EVENT_KIND -> {
+        1, COMMENT_EVENT_KIND, POLL_EVENT_KIND -> {
             if (event.kind == COMMENT_EVENT_KIND && !event.isSupportedTimelineComment()) return 0
             val parentId = event.replyTargetId()
             if (event.kind == 1 && parentId != null) shareFollowedReply(event)
@@ -2244,7 +2245,7 @@ internal class FeedController(
         trace.log { "quote REQ ${ids.quote} ids=${pendingQuoteIds.size} new=$newCount" }
         subscriptions.subscribe(
             ids.quote,
-            NostrFilter(ids = pendingQuoteIds.toList(), kinds = QUOTABLE_EVENT_KINDS.toList()),
+            NostrFilter(ids = pendingQuoteIds.toList(), kinds = DISPLAY_EVENT_KINDS.toList()),
             target = relayTarget,
         )
     }
@@ -2261,9 +2262,7 @@ internal class FeedController(
     }
 
     companion object {
-        private val DISPLAY_EVENT_KINDS = linkedSetOf(1, COMMENT_EVENT_KIND)
-        /** 引用カードに出せる種類。投票はタイムラインには並べず、引用されたときだけ内容を見せる。 */
-        private val QUOTABLE_EVENT_KINDS = DISPLAY_EVENT_KINDS + POLL_EVENT_KIND
+        private val DISPLAY_EVENT_KINDS = linkedSetOf(1, COMMENT_EVENT_KIND, POLL_EVENT_KIND)
         private const val FEED_PAGE_SIZE = 30
         /** [loadThrough] の1回の件数。多くのリレーが1回に返す上限に合わせる。 */
         private const val WINDOW_PAGE_SIZE = 500
