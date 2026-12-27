@@ -24,7 +24,7 @@ internal sealed interface ReplyPublishResult {
 
 internal class ReplyPublisher(
     private val signer: AccountSigner?,
-    private val publisher: suspend (NostrEvent) -> RelayPublishResult = NostrRepository::publish,
+    private val publisher: suspend (NostrEvent) -> RelayPublishResult = NostrRepository::publishUntilFirstSuccess,
 ) {
     suspend fun publish(command: ReplyCommand): ReplyPublishResult {
         val content = command.content.trim()

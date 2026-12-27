@@ -492,7 +492,7 @@ class ArticleEditorViewModel(
             val event = session.signer.sign(note.content, 1, note.tags)
             val targets = session.relayStore.writableRelayUrlsSnapshot()
             check(targets.isNotEmpty()) { "書き込み可能なリレーがありません" }
-            val result = NostrRepository.publishToRelaysWithResult(event, targets)
+            val result = NostrRepository.publishToRelaysUntilFirstSuccess(event, targets)
             check(result.succeededRelays.isNotEmpty()) {
                 "すべてのリレーへの送信に失敗しました: " + result.failedRelays.keys.joinToString()
             }

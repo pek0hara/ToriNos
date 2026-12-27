@@ -614,7 +614,7 @@ class ChatAccount internal constructor(
                 base?.content.orEmpty()
             }
             val event = signer.sign(content = content, kind = SIMPLE_GROUPS_LIST_KIND, tags = update.publicTags)
-            NostrRepository.publish(event)
+            NostrRepository.publishUntilFirstSuccess(event)
             latestList = event
             _joined.value = parseJoinedGroups(event.tags + update.privateTags)
             // 自分で書いた版は中身が分かっているので、次にタブを開いたときに復号し直さない。

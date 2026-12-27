@@ -386,7 +386,7 @@ class ChannelListViewModel(
                             listOf("client", "ToriNos"),
                         ),
                     )
-                    NostrRepository.publish(deletion)
+                    NostrRepository.publishUntilFirstSuccess(deletion)
                     ChannelLocalStore.deleteChannel(dialog.channelId)
                 }.onSuccess {
                     channelMap.remove(dialog.channelId)

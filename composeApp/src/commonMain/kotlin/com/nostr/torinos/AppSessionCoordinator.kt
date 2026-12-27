@@ -294,7 +294,7 @@ internal fun AppSessionCoordinator(
                 // 表示は閉じるまで戻らないので、次の知らせを受け取れるよう別に出す。
                 launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(PublishResultSnackbarVisuals(notice.result, subject = "リポスト"))
+                    snackbarHostState.showSnackbar(PublishResultSnackbarVisuals(notice.result, subject = notice.subject))
                 }
             }
         }

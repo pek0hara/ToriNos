@@ -289,7 +289,7 @@ class EditProfileViewModel(
                     kind = 0,
                     tags = emojiTags,
                 )
-                NostrRepository.publish(event)
+                NostrRepository.publishUntilFirstSuccess(event)
                 // Buzz のコミュニティは自分のリレーの kind 0 しか見ないので、そちらにも送る。
                 accountSession.chat.publishProfileToBuzzCommunities(event)
                 event

@@ -44,7 +44,7 @@ internal class SignedEventPublisher(
         )
     },
     // 既存の呼び出し側が末尾ラムダで渡すため最後に置く。
-    private val publisher: suspend (NostrEvent) -> RelayPublishResult = NostrRepository::publish,
+    private val publisher: suspend (NostrEvent) -> RelayPublishResult = NostrRepository::publishUntilFirstSuccess,
 ) {
     val signerPubkey: String? get() = signer?.pubkey
 

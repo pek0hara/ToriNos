@@ -31,7 +31,7 @@ internal fun defaultYoSender(signer: AccountSigner) = YoSender(
     },
     relayHint = NostrRepository::observedEventRelay,
     publish = { event, extraRelays ->
-        NostrRepository.publishToRelaysWithResult(event, RelayStore.writableRelayUrlsSnapshot() + extraRelays)
+        NostrRepository.publishToRelaysUntilFirstSuccess(event, RelayStore.writableRelayUrlsSnapshot() + extraRelays)
     },
 )
 

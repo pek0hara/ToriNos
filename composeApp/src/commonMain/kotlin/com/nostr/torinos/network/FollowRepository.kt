@@ -285,7 +285,7 @@ class FollowRepository internal constructor(
             }
         }
         return runCatching {
-            NostrRepository.publish(event)
+            NostrRepository.publishUntilFirstSuccess(event)
         }
     }
 

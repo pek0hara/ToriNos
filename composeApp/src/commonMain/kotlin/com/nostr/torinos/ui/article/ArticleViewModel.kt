@@ -1,5 +1,7 @@
 package com.nostr.torinos.ui.article
 
+import com.nostr.torinos.engagement.RepostNotice
+import com.nostr.torinos.engagement.RepostNotices
 import com.nostr.torinos.account.AccountSession
 import com.nostr.torinos.article.toEngagementState
 import com.nostr.torinos.engagement.EngagementOperationId
@@ -629,7 +631,15 @@ class ArticleDetailViewModel internal constructor(
                 if (deletion.pubkey != article.event.pubkey) {
                     error("この記事を投稿したアカウントでログインしてください")
                 }
-                NostrRepository.publishToRelays(deletion, relayUrls)
+                // 1つに送れたら画面を閉じる。届かなかったリレーには記事が残るので、結果がそろったら知らせる。
+                val result = NostrRepository.publishToRelaysUntilFirstSuccess(deletion, relayUrls, onAllCompleted = { all ->
+                    if (all.succeededRelays.isNotEmpty() && all.failureCount > 0) {
+                        RepostNotices.report(RepostNotice(deletion.pubkey, all, subject = "記事の削除要求"))
+                    }
+                })
+                check(result.succeededRelays.isNotEmpty()) {
+                    "すべてのリレーへの送信に失敗しました: ${result.failedRelays.keys.joinToString()}"
+                }
                 ArticleMemoryCache.deleteArticle(article, relayUrls)
                 _state.value = _state.value.copy(
                     article = null,

@@ -1214,7 +1214,10 @@ object NostrRepository {
         routingRelayUrls.first { it == urls }
     }
 
-    /** 署名済みイベントを有効な全リレーへ送信し、全送信先の結果を返す。 */
+    /**
+     * 署名済みイベントを有効な全リレーへ送信し、全送信先の結果を返す。つながらないリレーがあると時間切れまで戻らないので、
+     * 画面の操作では [publishUntilFirstSuccess] を使う。
+     */
     suspend fun publish(event: NostrEvent): RelayPublishResult {
         val targets = RelayStore.writableRelayUrlsSnapshot()
         check(targets.isNotEmpty()) { "書き込み可能なリレーがありません" }
