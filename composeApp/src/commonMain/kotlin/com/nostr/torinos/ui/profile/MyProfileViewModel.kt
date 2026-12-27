@@ -157,7 +157,12 @@ class MyProfileViewModel(
         }
     }
 
-    /** 押されたときだけ数える。保存済みの数があればそれを出したまま数え直す。 */
+    /** 画面を開いたときに、人数だけをリレーに聞く（NIP-45）。 */
+    fun countFollowersOnOpen() {
+        followerCountLoader.countOnOpen()
+    }
+
+    /** 押されたときに数える。保存済みの数があればそれを出したまま数え直す。 */
     fun fetchFollowers() {
         followerCountLoader.start()
     }

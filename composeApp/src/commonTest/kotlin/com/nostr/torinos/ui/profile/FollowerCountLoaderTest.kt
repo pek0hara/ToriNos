@@ -59,6 +59,42 @@ class FollowerCountLoaderTest {
     }
 
     @Test
+    fun openingTheProfileCountsOnRelays() = runTest {
+        val loader = loader(mapOf("a" to 900L))
+        loader.countOnOpen()
+        advanceUntilIdle()
+
+        assertEquals(900, store.counts.value.getValue("me").count)
+        assertFalse(loader.state.value.isLoading)
+    }
+
+    @Test
+    fun openingTheProfileNeverFetchesFollowers() = runTest {
+        val loader = loader(mapOf("unsupported" to null, "empty" to 0L))
+        loader.countOnOpen()
+        advanceUntilIdle()
+
+        assertEquals(0, fetches)
+        assertEquals(null, store.counts.value["me"])
+        assertFalse(loader.state.value.isLoading)
+
+        // 取れなかったときは、押せば取って数える。
+        loader.start()
+        advanceUntilIdle()
+        assertEquals(1, fetches)
+        assertEquals(1, store.counts.value.getValue("me").count)
+    }
+
+    @Test
+    fun openingTheProfileAgainSoonKeepsTheCount() = runTest {
+        store.record("me", 50, limited = false)
+        loader(mapOf("a" to 900L)).countOnOpen()
+        advanceUntilIdle()
+
+        assertEquals(50, store.counts.value.getValue("me").count)
+    }
+
+    @Test
     fun openingTheListDoesNotLowerTheCount() = runTest {
         store.record("me", 42_893, limited = false)
         collection().loadFirst()

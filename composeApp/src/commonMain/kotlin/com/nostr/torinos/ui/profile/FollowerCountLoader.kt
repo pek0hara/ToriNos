@@ -23,9 +23,10 @@ internal data class FollowerCountLoadState(
 )
 
 /**
- * プロフィールのフォロワー数を数える。押されたときだけ動き、終わったら [FollowerCountStore] に残す。
+ * プロフィールのフォロワー数を数え、終わったら [FollowerCountStore] に残す。
  * まず人数だけをリレーに聞き（NIP-45）、いちばん多い数を使う。リレーごとに持っている量が違うため。
- * どのリレーも答えないか0人なら、フォロワーそのものを取って数える（1回で20MBほどになることがある）。
+ * 画面を開いたとき（[countOnOpen]）はここまで。押されたとき（[start]）は、どのリレーも答えないか0人なら、
+ * フォロワーそのものを取って数える（1回で20MBほどになることがある）。
  * 自分・他人のプロフィールで共通。[launch] には ViewModel の launch を渡す。
  */
 internal class FollowerCountLoader(
@@ -42,6 +43,22 @@ internal class FollowerCountLoader(
 
     init {
         launch { store.ensureLoaded() }
+    }
+
+    /** 画面を開いたときに人数だけを聞く。取れなければ何も変えず、押されるのを待つ。数えたばかりなら聞き直さない。 */
+    fun countOnOpen() {
+        if (job?.isActive == true) return
+        job = launch {
+            store.ensureLoaded()
+            val countedAt = store.counts.value[pubkey]?.countedAt
+            if (countedAt != null && now() - countedAt < RECOUNT_ON_OPEN_SECONDS) return@launch
+            mutableState.update { it.copy(liveCount = 0, isLoading = true) }
+            try {
+                countOnRelays()
+            } finally {
+                mutableState.update { it.copy(isLoading = false) }
+            }
+        }
     }
 
     fun start() {
@@ -88,6 +105,10 @@ internal class FollowerCountLoader(
 
     fun close() {
         job?.cancel()
+    }
+
+    private companion object {
+        const val RECOUNT_ON_OPEN_SECONDS = 10 * 60L
     }
 }
 

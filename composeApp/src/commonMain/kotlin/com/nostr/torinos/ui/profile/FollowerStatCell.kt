@@ -68,7 +68,8 @@ internal fun FollowerStatCell(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
-                is FollowerStatDisplay.Counting -> CountText(display.liveCount.toString())
+                // まだ1つも答えがないうちは「0」と出さない。
+                is FollowerStatDisplay.Counting -> CountText(if (display.liveCount > 0) display.liveCount.toString() else "")
                 is FollowerStatDisplay.Known -> Text(
                     text = buildAnnotatedString {
                         append(display.count.toString())

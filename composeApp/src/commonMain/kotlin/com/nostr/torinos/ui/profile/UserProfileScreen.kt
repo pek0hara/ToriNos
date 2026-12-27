@@ -72,6 +72,7 @@ fun UserProfileScreen(
 
     LaunchedEffect(viewModel) {
         viewModel.refreshProfile()
+        viewModel.countFollowersOnOpen()
     }
 
     LaunchedEffect(state.profile) {
